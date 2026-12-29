@@ -28,7 +28,9 @@ type upgradeResult struct {
 	Path     string `json:"path"`
 	Upgraded bool   `json:"upgraded"`
 	Version  string `json:"version,omitempty"`
-	Note     string `json:"note,omitempty"`
+	// BinarySHA256 is the sum of the program put in place, from the release's signed statement.
+	BinarySHA256 string `json:"binary_sha256,omitempty"`
+	Note         string `json:"note,omitempty"`
 }
 
 // The upgrade command is built here (UpgradeCommand is in every cli command set), so this binary says it has the capability.
@@ -235,8 +237,8 @@ func runUpgrade(ctx context.Context, c upgrade.Client, dpkgInfo, current, exe, g
 	if err != nil && !errors.As(err, &notRecorded) {
 		return r, err
 	}
-	r.Upgraded, r.Version = true, got
-	r.Note = "installed " + got + "; previous kept as " + filepath.Base(exe) + upgrade.PreviousSuffix + " (ahto upgrade --rollback); restart a running `ahto serve` to use it (ahto service restart once a service is installed)"
+	r.Upgraded, r.Version, r.BinarySHA256 = true, got.Version, got.SHA256
+	r.Note = "installed " + got.Version + "; previous kept as " + filepath.Base(exe) + upgrade.PreviousSuffix + " (ahto upgrade --rollback); restart a running `ahto serve` to use it (ahto service restart once a service is installed)"
 	if notRecorded != nil {
 		r.Note += "; WARNING: " + notRecorded.Error()
 	}
@@ -248,12 +250,12 @@ func rollback(c upgrade.Client, dpkgInfo string, r upgradeResult, exe, goos, goa
 	if pkg, managed := upgrade.PackageManaged(exe, dpkgInfo); managed && !o.Force {
 		return r, fmt.Errorf("a package manager owns %s; update it with `%s`, or replace it anyway with --force", exe, pkg)
 	}
-	tag, err := c.Trust.Rollback(exe, goos, goarch)
+	got, err := c.Trust.Rollback(exe, goos, goarch)
 	if err != nil {
 		return r, err
 	}
-	r.Upgraded, r.Version = true, tag
-	r.Note = "rolled back from " + r.Current + " to " + tag + "; restart a running `ahto serve` to use it"
+	r.Upgraded, r.Version, r.BinarySHA256 = true, got.Version, got.SHA256
+	r.Note = "rolled back from " + r.Current + " to " + got.Version + "; restart a running `ahto serve` to use it"
 	return r, nil
 }
 

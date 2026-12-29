@@ -16,6 +16,7 @@ import (
 // TestREST calls the service through the gateway's REST surface: the literal routes
 // (/v1/tasks/tree, /next) are not taken for GetTask's /v1/tasks/{id}.
 func TestREST(t *testing.T) {
+	t.Parallel()
 	local, err := NewServer(openStore(t), nil).Local()
 	if err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 // A task is about its own repository, its issue's and those of every task above it, removed ones
 // and a loop of parents included.
 func TestRepositoriesOfParents(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	about := func(repo string) func(*taskv1.AddTaskRequest) {
 		return func(r *taskv1.AddTaskRequest) { r.RepositoryId = repo }

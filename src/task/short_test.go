@@ -87,6 +87,7 @@ func TestShortColumns(t *testing.T) {
 // A short list with include_deleted says which of its tasks were removed, so none of them reads
 // as work to start.
 func TestShortListShowsARemovedTask(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	kept := add(t, st, "", "Kept").GetId()
 	gone := add(t, st, "", "Removed", func(r *taskv1.AddTaskRequest) { r.State = taskv1.State_STATE_READY }).GetId()
@@ -166,6 +167,7 @@ func shortStore(t testing.TB) (*Store, []string) {
 // Over MCP a list, a tree and a write answer short tasks unless the call asks for whole ones;
 // REST stays whole; the redaction judges the whole task before it is cut; a keyed replay stays short.
 func TestShortAnswers(t *testing.T) {
+	t.Parallel()
 	st, ids := shortStore(t)
 	local, err := NewServer(st, nil).Local()
 	if err != nil {
@@ -363,6 +365,7 @@ func gone[Q, R any](t *testing.T, s *Server, req Q, write func(context.Context, 
 // A write that has happened answers, even when the short answer can not be completed: an
 // error would read as "not done", and the agent would do it again.
 func TestShortWriteHasHappened(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	s := NewServer(st, nil).WithIssues(syncer(st, &fakeForge{}))
 	short := taskv1.TaskView_TASK_VIEW_SHORT
@@ -445,6 +448,7 @@ func TestShortWriteHasHappened(t *testing.T) {
 // list without them (Ahto Term: ?tools=core, User-Agent ahto-term, no initialize) needs body,
 // version, evidence and pr, and installed copies send no view: it keeps getting whole tasks.
 func TestShortOnlyWhereTheToolIsListed(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	local, err := NewServer(st, nil).Local()
 	if err != nil {

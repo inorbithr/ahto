@@ -50,8 +50,16 @@ func TestCommandApproverKillsGrandchildren(t *testing.T) {
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	go func() { // the request ends once the grandchild runs, however slowly the machine starts it
+		for ctx.Err() == nil {
+			if b, err := os.ReadFile(pidFile); err == nil && strings.HasSuffix(string(b), "\n") {
+				cancel()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
 	_, err := NewCommandApprover([]string{script}).Ask(ctx, humanRequest())
 	if err == nil {
 		t.Fatal("a command that hangs answered")

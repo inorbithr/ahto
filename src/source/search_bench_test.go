@@ -22,12 +22,18 @@ func benchWord(i int) string {
 // code kind when none are), and fails on a code group with no hits or a partial one.
 func benchSearchCode(b *testing.B, srv *Server, id string, word func(int) string, kinds ...sourcev1.SearchKind) {
 	b.Helper()
+	benchSearchIn(b, srv, id, word, func(int) string { return "" }, kinds...)
+}
+
+// benchSearchIn is benchSearchCode in path(i).
+func benchSearchIn(b *testing.B, srv *Server, id string, word, path func(int) string, kinds ...sourcev1.SearchKind) {
+	b.Helper()
 	if kinds == nil {
 		kinds = []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_CODE}
 	}
 	b.ResetTimer()
 	for i := range b.N {
-		out, err := srv.Search(b.Context(), &sourcev1.SearchRequest{Text: word(i), Repo: id, Kinds: kinds})
+		out, err := srv.Search(b.Context(), &sourcev1.SearchRequest{Text: word(i), Repo: id, Path: path(i), Kinds: kinds})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -51,6 +57,20 @@ func BenchmarkSearchCode(b *testing.B) {
 		srv, id := benchServer(b, w)
 		waitCodeIndex(b, srv, id)
 		benchSearchCode(b, srv, id, benchWord)
+	})
+	// The file of the word, and either of two words: what path and a|b cost beside Index.
+	b.Run("Path", func(b *testing.B) {
+		srv, id := benchServer(b, w)
+		waitCodeIndex(b, srv, id)
+		benchSearchIn(b, srv, id, benchWord, func(i int) string {
+			i %= benchPkgs * benchFiles * benchFuncs
+			return fmt.Sprintf("p%d/f%d.go", i/(benchFiles*benchFuncs), i/benchFuncs%benchFiles)
+		})
+	})
+	b.Run("Or", func(b *testing.B) {
+		srv, id := benchServer(b, w)
+		waitCodeIndex(b, srv, id)
+		benchSearchCode(b, srv, id, func(i int) string { return benchWord(i) + "|" + benchWord(i+401) })
 	})
 	b.Run("Cached", func(b *testing.B) {
 		srv, id := benchServer(b, w)
@@ -81,7 +101,7 @@ func BenchmarkCodeIndex(b *testing.B) {
 	x := waitCodeIndex(b, srv, id)
 	b.Run("Grep", func(b *testing.B) {
 		for i := range b.N {
-			if lines, _, ok := x.grep(b.Context(), []string{benchWord(i)}, grepLines); !ok || len(lines) == 0 {
+			if lines, _, ok := x.grep(b.Context(), []string{benchWord(i)}, "", grepLines); !ok || len(lines) == 0 {
 				b.Fatalf("%s: %d lines, ok %v", benchWord(i), len(lines), ok)
 			}
 		}

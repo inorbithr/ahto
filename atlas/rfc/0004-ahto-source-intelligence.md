@@ -4009,6 +4009,32 @@ answered 504 keep running inside DuckDB.
 - `TestSyncCompactsSmallFiles` in `src/syncer/compact_test.go`.
 - docs/lake.md says that syncs compact the small tables themselves.
 
+### Only the small files count (2026-12-29)
+
+Diagram: art-a9229acba75489e8bdc0 (artifacts/diagrams/only-the-small-files-of-a-table-are-put-together.json)
+
+**Found.** The rule above looked at the average of all files of a table. On a laptop's lake `calls` had
+668 files: 23 over 8 MB, and 635 under 1 MB, one for each parse. The big ones lifted the average to
+1.7 MB, so the small ones were never put together, and every question about a call opened all 668. The same
+held for `comments` (707 files), `symbols` (498), `symbol_refs` (441) and `blob_contents` (1,130).
+
+On a small lake, 16 to 41 more files in each table made a whole `explain_symbol` answer 40 ms slower
+(125 ms against 83, middle of 5 names, three rounds).
+
+**Decided.** The files under 1 MiB are counted, and those are put together (`query.CompactSmall`); the
+larger files of a table are neither read nor written. It is due once a table has more than 64 of them, or
+one of the six tables that questions about a symbol open (`headTables`) more than 16. Every table with more
+than 16 then goes into the same manifest, because kept answers do not outlive a merge (ADR 0096). Those six
+get a file for a parse, not for a sync, so this is rare. The work stays small on
+a big table, and "a table of big files is left to `ahto storage compact`" above now holds for its big files only.
+The new file takes the place of the small ones in one manifest (`ManifestChange.Drop`), after the row
+counts were compared, as before.
+
+**Measured.** On a copy of a lake with seven repositories, `syntax_nodes` (1.29 billion rows, 4 GB) went
+from 276 files to 198 in 1.1 s; a second run found nothing to do.
+
+`TestCompactSmallLeavesBigFiles` holds that the big file stays the same file and that no row is lost.
+
 ### Proof
 
 - `TestSyncCompactsSmallFiles` runs 65 unchanged syncs of a test repository. It checks that
@@ -5231,3 +5257,74 @@ has to hold before it reads a folder an agent worked in; nothing calls it on one
 Tests: `TestGitRunsNothingOfTheFolder` plants all five, `TestApplyRunsNothingOfTheFolder` plants a converter, an
 `ssh` command and a nested repository from an update's own tool, `TestChangeRunsNothingOfANestedRepository` does
 the last for `check affected`, `TestChangeInAPartialClone` covers the missing objects.
+
+## Search in a path, and either of several words (2026-12-29)
+
+Diagram: art-dec3d0aa360a9f33e9d2 (artifacts/diagrams/search-in-a-path-and-either-of-several-words.json)
+
+### Asked
+
+`source_search` should be at least as fast as `git grep`, and better, so an agent has no reason to leave it.
+Three gaps: no way to search one file or folder, no way to ask for either of two words, and a call with a
+wrong argument name failed.
+
+### Decided
+
+- `path` (field 7) is one file or folder, relative to the repository. It is that file or everything below that
+  folder, never a pattern. A trailing slash is fine. It limits files, symbols and code, at the head and at another
+  commit. Commits and people have no path: with `path` and no `kinds` the answer holds only the three kinds, and
+  asking for one of the other two with a path is `InvalidArgument`. A path that does not exist at the commit is
+  `NotFound`, so no lines never means a mistyped path. With several repositories, those without the path are
+  left out, and `NotFound` comes only when none has it.
+- `a|b` means either, by one written rule: a `|` with a letter, digit or `_` on both sides means "or", and grep's
+  `a\|b` is read the same way. Every other `|` is ordinary text, so `||`, `a || b`, a lone `|` and `|x|` still
+  search for themselves. Words separated by spaces must all match a line; each may now be alternatives. The answer
+  says how the text was read in `read_as` ("foo or bar"), only when an "or" was read.
+- The MCP tools take `query` and `pattern` for `text` in `source_search`, and `symbol` for `name`. The real name
+  wins when both are given. One table holds these names.
+
+### Built
+
+- One reading of the words (`query.SearchWords`), used by the matcher, the code index, `git grep`, the search
+  index and the SQL path. The last two are compared by a test, with alternatives and with paths.
+- The code index skips the files outside the path before it reads them. A file passes its trigram filter for
+  alternatives when one of them can be in it.
+- `git grep` gets the path as `:(literal)` after `--`, and each word as a fixed string after `-e`.
+- `--path` on the command line's search.
+
+### Measured
+
+Against `git grep -n -i -F -I <words> HEAD` on a snapshot of ahto itself (3226 files, 48 MB, packed), code kind,
+limit 100, at the same moment, 30 warm runs in turns. "Cold" is the first search after the server starts; the
+operating system's file cache was not emptied. The machine was shared and busy (load about 14).
+
+| case | cold ahto | cold git grep | warm ahto, median / p90 | warm git grep, median / p90 | lines |
+|---|---|---|---|---|---|
+| plain `context` | 22.8 ms | 54.3 ms | 6.27 / 6.50 ms | 45.6 / 48.2 ms | git 11463; ahto counts to 1000 and returns 100 |
+| rare name | 41.7 ms | 45.5 ms | 0.33 / 0.37 ms | 41.5 / 46.5 ms | 4, 4 |
+| `singleflight\|errgroup` | 46.0 ms | 45.5 ms | 4.12 / 4.32 ms | 45.9 / 53.9 ms | 21, 21 |
+| `context` in `src/source` | 22.8 ms | 16.5 ms | 1.56 / 1.83 ms | 17.4 / 29.0 ms | 692, 692 |
+| two words `func ctx` | 29.3 ms | 60.2 ms | 4.11 / 4.28 ms | 48.0 / 54.4 ms | git 3719; ahto counts to 1000 |
+
+ahto is slower in one place: the first search with a path after a start, by 6 ms (5 ms in an earlier run). The
+slow-call log puts it all in the code part (22.7 of 22.8 ms). That search most likely runs `git grep` while the
+code index is still being built; the two were not measured apart.
+
+Plain searches against the code before this change (`go test -bench`, 400 iterations, 5 rounds in turns, median,
+load 13 to 20, so differences in time under a tenth or two say little):
+
+| benchmark | before: ns, B, allocs | after: ns, B, allocs |
+|---|---|---|
+| code at the head, plain | 7391, 4535, 75 | 7430, 4644, 75 |
+| code at the head, with `path` | none | 6165, 4559, 77 |
+| code at the head, `a\|b` | none | 12246, 6787, 127 |
+| code, cached answer | 604, 321, 8 | 719, 338, 8 |
+| code at another commit (`git grep`) | 11.1 ms, 126849, 271 | 11.9 ms, 127097, 270 |
+| all kinds at the head | 40462, 10601, 177 | 29951, 11738, 197 |
+| all kinds at another commit | 20.3 ms, 309815, 893 | 23.0 ms, 310717, 906 |
+| code index alone | 1713, 920, 7 | 1608, 919, 7 |
+
+The number of allocations of a plain search did not change (the runs of "all kinds" fall between 173 and 197 both
+before and after). It allocates about 110 bytes more per uncached answer and 17 more per cached one: the two new
+message fields and the alternatives the matcher now keeps. The arguments `git grep` gets for plain words are the
+same as before.

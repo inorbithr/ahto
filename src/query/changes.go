@@ -18,7 +18,7 @@ import (
 // explain_symbol, impact), so they agree on what "changed along the branch" means with
 // StatsQuery and File's co-changes.
 func (r *Repo) ChangesQuery(ctx context.Context, head git.OID, path string) (Named, error) {
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil {
 		return Named{}, err
 	}

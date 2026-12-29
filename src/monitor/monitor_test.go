@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -435,6 +436,55 @@ func TestPublicGatewayRefusesWritesAndHidesTargets(t *testing.T) {
 	}
 }
 
+// A monitor of the kind a later ahto runs must not stop this one from starting: it is
+// kept in the file, listed as paused, never checked, and can be removed.
+func TestAMonitorOfALaterKindIsKeptAndNotChecked(t *testing.T) {
+	const target = "grpcs://example.com:443/shop.v1.Cart"
+	row := map[string]any{"id": "mon_later", "name": "cart", "kind": "grpc", "target": target, "interval_secs": 60}
+	st := &memStore{items: []any{row}}
+	items, err := fromMaps(st.items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := Settings{Max: DefaultMax, Concurrency: DefaultWorkers, Dir: t.TempDir(), Items: items}
+	if err := set.Validate(); err != nil {
+		t.Fatalf("the settings are refused: %v", err)
+	}
+	s := newService(t, st, set)
+	out, err := s.GetMonitor(t.Context(), &monitorv1.GetMonitorRequest{Id: "cart"})
+	if m := out.GetMonitor(); err != nil || m.GetHealth() != monitorv1.Health_HEALTH_PAUSED || m.GetTarget() != target || m.GetNextRunAt() != nil || !m.GetRemovable() {
+		t.Fatalf("it is listed as %+v, %v", m, err)
+	}
+	if _, err := s.RunOnce(t.Context(), &monitorv1.RunOnceRequest{Id: "cart"}); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("run once: %v", err)
+	}
+	if err := add(s, "demo", "https://example.com/", 60, false); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(st.items[0], any(row)) || len(st.items) != 2 {
+		t.Errorf("adding another changed the saved one: %v", st.items)
+	}
+	s.run.scan(time.Now().Add(time.Hour).UnixNano())
+	if m := s.Runner().Find("cart"); m.busy.Load() || !s.Runner().Find("demo").busy.Load() {
+		t.Error("the scan took the later kind, or not the other one")
+	}
+	if _, err := s.RemoveMonitor(t.Context(), &monitorv1.RemoveMonitorRequest{Id: "cart"}); err != nil || len(st.items) != 1 {
+		t.Errorf("remove: %v, %d saved", err, len(st.items))
+	}
+
+	// A misspelt kind still stops the start, and so does any other bad field of this one.
+	for _, change := range []func(*Item){
+		func(it *Item) { it.Kind = "htpp" }, func(it *Item) { it.Kind = "" }, func(it *Item) { it.IntervalSecs = 1 },
+	} {
+		bad := set
+		bad.Items = append([]Item(nil), items...)
+		change(&bad.Items[0])
+		if bad.Validate() == nil {
+			t.Errorf("accepted: %+v", bad.Items[0])
+		}
+	}
+}
+
 func TestSeriesAndSummaryFromTheRing(t *testing.T) {
 	c := &clock{t: time.Unix(1_800_000_000, 0)}
 	s := newService(t, &memStore{}, Settings{})
@@ -557,5 +607,15 @@ func TestRedirectNotFollowed(t *testing.T) {
 	res := NewNetProber().Probe(context.Background(), it, true)
 	if res.StatusClass != 3 || hits.Load() != 1 {
 		t.Fatalf("status class %d, hits %d: want 3 and 1", res.StatusClass, hits.Load())
+	}
+}
+
+// A check made in the second the series is read in is in its last bucket, one before the window in none.
+func TestSeriesHasTheCheckJustMade(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	at := func(age int64) Sample { return Sample{At: uint32(now.Unix() - age)} }
+	bs, width := series([]Sample{at(60), at(59), at(1), at(0)}, now, 60, 6)
+	if len(bs) != 6 || width != 10 || bs[0].Runs != 1 || bs[5].Runs != 2 {
+		t.Errorf("%d buckets of %d s: %+v, want the check of 59 s ago in the first and the last two in the last", len(bs), width, bs)
 	}
 }

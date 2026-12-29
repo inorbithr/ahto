@@ -124,7 +124,9 @@ not install them (it says so); the one-line install script does. `ahto upgrade -
 It keeps the old binary as `ahto.previous`: `ahto upgrade --rollback` puts it back after checking
 the statement it was installed under. A release older than your ahto is refused;
 `--version v0.2.0 --allow-downgrade` installs it on purpose. `ahto upgrade --verify-only --from
-<folder>` checks a copy of the release files and installs nothing. The one-line install script
+<folder>` checks a copy of the release files and installs nothing. With `-o json` an upgrade and a
+rollback answer `binary_sha256`, the sum of the program now in place as the signed statement has it:
+a script compares the file with it before it starts it. The one-line install script
 takes `--version` too, and does not check the signature (the first install is TLS and GitHub; run
 `gh attestation verify` or `ahto upgrade --verify-only` to check it by hand).
 

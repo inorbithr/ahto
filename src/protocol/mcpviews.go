@@ -350,7 +350,7 @@ func (g *Gateway) scopeRepo(repo string, pin bool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
-				key, _ := g.repoArg(call.Params.Name)
+				key := g.repoArg(call.Params.Name)
 				var a *argSet
 				if key != "" || pin {
 					a, ctx = argsFor(ctx, call.Params.Arguments)
@@ -429,39 +429,61 @@ func (g *Gateway) samePin(pin, name string) bool {
 }
 
 // repoArg is the argument that names a tool's repository, repo or repository; "" when
-// the tool takes none or is unknown. alias is the other name, which aliasRepo accepts
-// for it; "" when the tool has both names (or neither) in its schema.
-func (g *Gateway) repoArg(tool string) (key, alias string) {
+// the tool takes none or is unknown. alias is the other name, which aliasArgs accepts
+// it (argAliases).
+func (g *Gateway) repoArg(tool string) string {
+	for _, k := range []string{"repo", "repository"} {
+		if g.hasArg(tool, k) {
+			return k
+		}
+	}
+	return ""
+}
+
+// argAlias is another name agents write for an argument: a call of a tool that has key in
+// its schema, and not alias, reads alias as key.
+type argAlias struct {
+	alias, key string
+	tool       string // the only tool the alias is for; "" is every tool with key
+	// same refuses both names with different values; otherwise key wins.
+	same bool
+}
+
+var argAliases = []argAlias{
+	{alias: "repository", key: "repo", same: true},
+	{alias: "repo", key: "repository", same: true},
+	{alias: "query", key: "text", tool: "source_search"},
+	{alias: "pattern", key: "text", tool: "source_search"},
+	{alias: "symbol", key: "name"},
+}
+
+// hasArg says whether the schema of tool has the argument name.
+func (g *Gateway) hasArg(tool, name string) bool {
 	e, ok := g.entry(tool)
 	if !ok {
-		return "", ""
+		return false
 	}
 	in, _ := e.full.InputSchema.(map[string]any)
 	props, _ := in["properties"].(map[string]any)
-	names := []string{"repo", "repository"}
-	for i, k := range names {
-		if _, ok := props[k]; ok {
-			if _, both := props[names[1-i]]; both {
-				return k, ""
-			}
-			return k, names[1-i]
-		}
-	}
-	return "", ""
+	_, ok = props[name]
+	return ok
 }
 
-// aliasRepo lets every tool that reads one repository take either name: a call that
-// writes the alias (repository for a tool that advertises repo, repo for one that
-// advertises repository) is read as the advertised name. Both names with different
-// values is refused. It runs before scopeRepo and before the tool decodes its arguments,
-// so the source_*, security_* and direct built-in tools share this one rule.
-func (g *Gateway) aliasRepo(next mcp.MethodHandler) mcp.MethodHandler {
+// aliasArgs reads the other names of argAliases, so that a call does not fail on the
+// name of an argument. It runs before scopeRepo and before the tool decodes its
+// arguments, so the source_*, security_* and direct built-in tools share this one rule.
+func (g *Gateway) aliasArgs(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
-			if key, alias := g.repoArg(call.Params.Name); alias != "" && mayHaveArg(call.Params.Arguments, alias) {
+			tool := call.Params.Name
+			for _, al := range argAliases {
+				if al.tool != "" && al.tool != tool || !mayHaveArg(call.Params.Arguments, al.alias) ||
+					!g.hasArg(tool, al.key) || g.hasArg(tool, al.alias) {
+					continue
+				}
 				var a *argSet
 				a, ctx = argsFor(ctx, call.Params.Arguments)
-				args, err := renameArg(a, alias, key)
+				args, err := renameArg(a, al.alias, al.key, al.same)
 				if err != nil {
 					return toolError(invalid(err)), nil
 				}
@@ -479,19 +501,23 @@ func mayHaveArg(args json.RawMessage, name string) bool {
 	return bytes.Contains(args, []byte(`"`+name+`"`)) || bytes.Contains(args, []byte(`\`))
 }
 
-// renameArg is the arguments with the argument from written as to. Both with different
-// values is an error. Arguments that are not a JSON object are kept, for the tool to refuse.
-func renameArg(a *argSet, from, to string) (json.RawMessage, error) {
+// renameArg is the arguments with the argument from written as to; to wins when both are
+// given, and with same two different values are an error. Arguments that are not a JSON
+// object are kept, for the tool to refuse.
+func renameArg(a *argSet, from, to string, same bool) (json.RawMessage, error) {
 	m, isObject := a.object()
 	v, ok := m[from]
 	if !isObject || !ok {
-		return a.raw, nil
+		return a.bytes()
 	}
 	if w, both := m[to]; both {
-		var x, y any
-		if json.Unmarshal(v, &x) != nil || json.Unmarshal(w, &y) != nil || !reflect.DeepEqual(x, y) {
-			return nil, fmt.Errorf("%s and %s name the same repository and differ: give one, or the same value", to, from)
+		if same {
+			var x, y any
+			if json.Unmarshal(v, &x) != nil || json.Unmarshal(w, &y) != nil || !reflect.DeepEqual(x, y) {
+				return nil, fmt.Errorf("%s and %s name the same repository and differ: give one, or the same value", to, from)
+			}
 		}
+		v = w
 	}
 	delete(m, from)
 	a.set(to, v)

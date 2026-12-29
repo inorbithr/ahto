@@ -1,0 +1,76 @@
+{
+  "artifact": "art-292678160a5f2b4ec3ee",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "gateway",
+      "id": "serve",
+      "label": "ahto serve"
+    },
+    {
+      "icon": "app",
+      "id": "src",
+      "label": "Source service"
+    },
+    {
+      "icon": "db",
+      "id": "state",
+      "label": "First state"
+    },
+    {
+      "icon": "web",
+      "id": "probe",
+      "label": "readyz"
+    }
+  ],
+  "steps": [
+    {
+      "from": "serve",
+      "text": "which repositories? (never_share list)",
+      "to": "src"
+    },
+    {
+      "from": "src",
+      "text": "opens the lake, not warmed",
+      "to": "state"
+    },
+    {
+      "from": "serve",
+      "text": "Start",
+      "to": "src"
+    },
+    {
+      "from": "src",
+      "mark": "new",
+      "text": "warmOpened: warms the state that serves",
+      "to": "state"
+    },
+    {
+      "from": "probe",
+      "text": "ready?",
+      "to": "src"
+    },
+    {
+      "from": "src",
+      "mark": "changed",
+      "reply": true,
+      "text": "503 until its heads are loaded",
+      "to": "probe"
+    },
+    {
+      "from": "state",
+      "mark": "new",
+      "reply": true,
+      "text": "heads ready",
+      "to": "src"
+    },
+    {
+      "from": "src",
+      "mark": "new",
+      "text": "builds head files and the uses index",
+      "to": "state"
+    }
+  ],
+  "text": "1. ahto serve → Source service: which repositories? (never_share list)\n2. Source service → First state: opens the lake, not warmed\n3. ahto serve → Source service: Start\n4. Source service → First state: warmOpened: warms the state that serves (new)\n5. readyz → Source service: ready?\n6. Source service → readyz (reply): 503 until its heads are loaded (changed)\n7. First state → Source service (reply): heads ready (new)\n8. Source service → First state: builds head files and the uses index (new)",
+  "title": "The state that is open before the start is warmed"
+}

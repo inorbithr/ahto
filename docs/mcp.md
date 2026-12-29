@@ -87,9 +87,9 @@ These 16 are what a bare `/mcp` lists. Agents answering questions about code and
 | `source_get_file_summary` | A file's symbols, owners and co-changes, without its text. |
 | `source_get_commit` | One commit: message, author and the files it changed. |
 | `source_find_files` | Files whose path holds a text. |
-| `source_search` | Files, symbols, commits, people and lines of code that hold every word of a text. |
+| `source_search` | Files, symbols, commits, people and lines of code that hold every word of a text; `a\|b` is either, `path` narrows to a file or folder. |
 | `function_call` | Calls a function by name: a built-in or one you added. |
-| `explain_symbol` | A symbol's definition, callers, callees, tests, commits and owners. |
+| `explain_symbol` | Up to 8 symbols at once: definition, callers, callees, tests; code, commits and owners by `section`. |
 | `explain_change` | Why the code is as it is: what a diff or paths change, with commits and owners. |
 | `impact` | What a diff, paths or a symbol reach: callers, dependents and tests. With `signatures=yes` each changed symbol carries its `signature` (cut at 300 bytes) and `exported` flag; by default both are empty, which keeps the call fast. |
 | `relevant_tests` | The tests to run for a change, with the command for each. |
@@ -231,9 +231,9 @@ These 16 are what a bare `/mcp` lists. Agents answering questions about code and
 | `source_get_file_summary` | A file's symbols, owners and co-changes, without its text. |
 | `source_get_commit` | One commit: message, author and the files it changed. |
 | `source_find_files` | Files whose path holds a text. |
-| `source_search` | Files, symbols, commits, people and lines of code that hold every word of a text. |
+| `source_search` | Files, symbols, commits, people and lines of code that hold every word of a text; `a\|b` is either, `path` narrows to a file or folder. |
 | `function_call` | Calls a function by name: a built-in or one you added. |
-| `explain_symbol` | A symbol's definition, callers, callees, tests, commits and owners. |
+| `explain_symbol` | Up to 8 symbols at once: definition, callers, callees, tests; code, commits and owners by `section`. |
 | `explain_change` | Why the code is as it is: what a diff or paths change, with commits and owners. |
 | `impact` | What a diff, paths or a symbol reach: callers, dependents and tests. With `signatures=yes` each changed symbol carries its `signature` (cut at 300 bytes) and `exported` flag; by default both are empty, which keeps the call fast. |
 | `relevant_tests` | The tests to run for a change, with the command for each. |
@@ -371,7 +371,7 @@ to read code. Three prompts start common tasks, and most clients show them as sl
 | Prompt | Arguments | What it asks the agent to do |
 |---|---|---|
 | `ahto_start` | none | list the repositories, with the order of calls above |
-| `ahto_explain` | `symbol` (required), `repo` | explain a symbol: `explain_symbol`, then its definition with `source_get_file` |
+| `ahto_explain` | `symbol` (required), `repo` | explain a symbol: `explain_symbol` with every section and the code |
 | `ahto_review` | `commit` (default the head), `repo` | review a commit: `source_get_commit`, the `impact` function, `source_get_review` |
 
 ### Transports
@@ -499,7 +499,8 @@ one that points elsewhere is left alone.
 
 `ahto mcp-proxy` stays connected through a gateway restart, so an agent tab or an app that runs
 it as its MCP command does not have to be restarted. When the gateway refuses its session (401,
-403, 404, or the unauthenticated tool result) it signs in again and repeats the call once. When
+403, 404, or the unauthenticated tool result) it signs in again and repeats the call once; when
+that sign-in fails, the session it has stays in use for the next call. When
 the gateway does not answer, a call waits up to 20 seconds with a growing pause, then gets one
 error that says what is down, since when and that the proxy keeps trying (a tool call that may
 already have reached the gateway is not repeated). Started while the gateway is down, it

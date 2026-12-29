@@ -49,7 +49,8 @@ func (st *state) version(id string) string {
 
 // keepVersions fills st.since: a repository keeps the version it had in prev when nothing the
 // lake holds of it changed since (query.SameRepo, Engine.SameSince), and then also its head uses
-// index. When that cannot be told it starts a new version.
+// index. When that cannot be told it starts a new version, and its next index starts from the
+// last one (query.Repo.KeepUses).
 func (s *Server) keepVersions(ctx context.Context, st, prev *state, ms []lake.Manifest) {
 	st.since = map[string]repoVersion{}
 	if len(ms) != 1 {
@@ -63,6 +64,7 @@ func (s *Server) keepVersions(ctx context.Context, st, prev *state, ms []lake.Ma
 		}
 		v, ok := prev.since[id]
 		if !ok || !query.SameRepo(v.m, ms[0], id) {
+			r.KeepUses(prev.repos[id], false)
 			continue
 		}
 		keep, known := same[v.m.Seq]
@@ -75,8 +77,8 @@ func (s *Server) keepVersions(ctx context.Context, st, prev *state, ms []lake.Ma
 		}
 		if keep {
 			st.since[id] = v
-			r.KeepUses(prev.repos[id])
 		}
+		r.KeepUses(prev.repos[id], keep)
 	}
 }
 

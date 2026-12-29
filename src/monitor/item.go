@@ -30,6 +30,9 @@ import (
 const (
 	KindHTTP = "http"
 	KindTCP  = "tcp"
+	// kindGRPC is a kind a later ahto runs. This one keeps such a saved monitor and does
+	// not check it, so a step back to this version still starts (atlas/rfc/0057).
+	kindGRPC = "grpc"
 )
 
 // The bounds of a monitor and of the loop (atlas/rfc/0057 section 2).
@@ -110,7 +113,7 @@ func (s Settings) Validate() error {
 	ids, names := map[string]bool{}, map[string]bool{}
 	for i := range s.Items {
 		it := s.Items[i]
-		if err := it.normalize(s.AllowPrivate); err != nil {
+		if err := it.load(s.AllowPrivate); err != nil {
 			errs = append(errs, fmt.Errorf("monitors.items[%d]: %s", i, status.Convert(err).Message()))
 			continue
 		}
@@ -133,9 +136,39 @@ func invalid(format string, a ...any) error {
 	return status.Errorf(codes.InvalidArgument, "monitor: "+format, a...)
 }
 
+// later reports whether it is of a kind only a later ahto runs.
+func (it *Item) later() bool { return it.Kind == kindGRPC }
+
+// load is normalize for a monitor the settings hold: one of a later kind is paused, and
+// its target, which this ahto cannot read, is not checked.
+func (it *Item) load(allowPrivate bool) error {
+	if !it.later() {
+		return it.normalize(allowPrivate)
+	}
+	it.Paused = true
+	return it.fields(allowPrivate)
+}
+
 // normalize fills the defaults of it and checks every field. An error never repeats the
 // target: a URL may hold a secret.
 func (it *Item) normalize(allowPrivate bool) error {
+	if err := it.fields(allowPrivate); err != nil {
+		return err
+	}
+	host, _, err := it.endpoint()
+	if err != nil {
+		return err
+	}
+	if !it.Private || !allowPrivate {
+		if why := specialHost(host); why != "" {
+			return invalid("the target is a %s address: set private on the monitor and monitors.allow_private in the settings to reach it", why)
+		}
+	}
+	return nil
+}
+
+// fields is the part of normalize that does not read the target.
+func (it *Item) fields(allowPrivate bool) error {
 	it.Name = strings.TrimSpace(it.Name)
 	if n := len([]rune(it.Name)); n < 1 || n > MaxNameLen || strings.ContainsFunc(it.Name, func(r rune) bool { return r < ' ' || r == 0x7f }) {
 		return invalid("name is 1 to %d characters, no control characters", MaxNameLen)
@@ -171,15 +204,6 @@ func (it *Item) normalize(allowPrivate bool) error {
 	}
 	if it.Private && !allowPrivate {
 		return status.Error(codes.FailedPrecondition, "monitor: private is set but monitors.allow_private is off")
-	}
-	host, _, err := it.endpoint()
-	if err != nil {
-		return err
-	}
-	if !it.Private || !allowPrivate {
-		if why := specialHost(host); why != "" {
-			return invalid("the target is a %s address: set private on the monitor and monitors.allow_private in the settings to reach it", why)
-		}
 	}
 	return nil
 }

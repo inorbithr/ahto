@@ -128,7 +128,7 @@ func TestDerive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mt.rewrite(t.Context(), lake.TablePathChanges, "t.path <> 'z.txt'", 0); err != nil {
+	if _, err := mt.rewrite(t.Context(), lake.TablePathChanges, mt.m.Tables[lake.TablePathChanges], "t.path <> 'z.txt'", 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := mt.finish(t.Context(), lake.ManifestChange{Replace: []string{lake.TablePathChanges}}, nil); err != nil {

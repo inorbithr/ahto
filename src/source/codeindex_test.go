@@ -87,11 +87,11 @@ func TestCodeIndexGrepMatchesGitGrep(t *testing.T) {
 		{[]string{"1.2.3"}, 1000},
 		{[]string{"x = 1"}, 1000},
 	} {
-		want, wantFull, err := r.Grep(t.Context(), dir, head, tc.words, tc.max)
+		want, wantFull, err := r.Grep(t.Context(), dir, head, tc.words, "", tc.max)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, more, ok := x.grep(t.Context(), tc.words, tc.max)
+		got, more, ok := x.grep(t.Context(), tc.words, "", tc.max)
 		if !ok {
 			t.Errorf("%q: the index could not answer", tc.words)
 			continue
@@ -100,8 +100,8 @@ func TestCodeIndexGrepMatchesGitGrep(t *testing.T) {
 			t.Errorf("%q max %d:\n index    %v more=%v\n git grep %v full=%v", tc.words, tc.max, got, more, want, wantFull)
 		}
 	}
-	for _, words := range [][]string{{"Ünïcode"}, {"строка"}, {"conn", ""}, {"a\nb"}} {
-		if _, _, ok := x.grep(t.Context(), words, 10); ok {
+	for _, words := range [][]string{{"Ünïcode"}, {"строка"}, {"conn", ""}, {"a\nü"}} {
+		if _, _, ok := x.grep(t.Context(), words, "", 10); ok {
 			t.Errorf("%q: the index answered a search git grep folds differently", words)
 		}
 	}
@@ -118,7 +118,7 @@ func TestCodeIndexTooBig(t *testing.T) {
 	if !x.tooBig || len(x.files) != 0 || len(x.text) != 0 {
 		t.Fatalf("index over the limit: tooBig=%v files=%d text=%d", x.tooBig, len(x.files), len(x.text))
 	}
-	if _, _, ok := x.grep(t.Context(), []string{"conn"}, 10); ok {
+	if _, _, ok := x.grep(t.Context(), []string{"conn"}, "", 10); ok {
 		t.Fatal("a tooBig index answered")
 	}
 }

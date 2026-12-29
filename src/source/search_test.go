@@ -2,10 +2,13 @@ package source
 
 import (
 	"bytes"
+	"cmp"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -15,6 +18,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
@@ -507,6 +512,203 @@ func TestLineOf(t *testing.T) {
 	} {
 		if got := lineOf(c.data, c.n); got != c.want {
 			t.Errorf("lineOf(%q, %d) = %q, want %q", c.data, c.n, got, c.want)
+		}
+	}
+}
+
+// TestSearchPathAndOrMatchesGitGrep: a search in one file or folder, and with a|b, gives the
+// lines git grep gives, at the head (code index) and at an older commit (git grep).
+func TestSearchPathAndOrMatchesGitGrep(t *testing.T) {
+	t.Parallel()
+	w := gittest.Init(t)
+	lines := "foo\nbar\nfoo bar baz\nfoo|bar\nif a || b {\nx := a | b\nabs |x| here\n|x\nc(d)*[e]+ ^f$ g.h\nUPPER Foo BAR\n" +
+		"héllo wörld HÉLLO\nabc_foo|2\ngrep 'foo\\|bar'\nbaz only\nqux foo\n\ttab\tbar\na|b\nstraße\n"
+	files := []string{"a.go", "a/x.go", "a/sub/y.go", "a-b/z.go", "a0/z.go", "w*.txt", "wab.txt", ":(top).txt", "b/[x]/q.txt", "b/x/q.txt"}
+	write := func(msg, content string) {
+		for _, p := range files {
+			if err := os.MkdirAll(filepath.Join(w, filepath.Dir(p)), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(w, p), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		gittest.Git(t, w, "add", "-A")
+		gittest.Git(t, w, "commit", "-q", "-m", msg)
+	}
+	write("one", "foo old\nbar|x\n"+lines)
+	old := gittest.Git(t, w, "rev-parse", "HEAD")
+	write("two", lines)
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	id := gittest.Git(t, w, "rev-parse", "HEAD")
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var repo string
+	for k := range st.repos {
+		repo = k
+	}
+	release()
+	waitCodeIndex(t, f.srv, repo)
+
+	one := func(words ...string) [][]string {
+		var out [][]string
+		for _, w := range words {
+			out = append(out, []string{w})
+		}
+		return out
+	}
+	cases := []struct {
+		text  string
+		terms [][]string // each a line must hold one of
+		read  string
+	}{
+		{"foo", one("foo"), ""},
+		{"FOO Bar", one("foo", "bar"), ""},
+		{"foo|bar", [][]string{{"foo", "bar"}}, "foo or bar"},
+		{`foo\|bar`, [][]string{{"foo", "bar"}}, "foo or bar"},
+		{"foo|bar|baz", [][]string{{"foo", "bar", "baz"}}, "foo or bar or baz"},
+		{"foo|baz only", [][]string{{"foo", "baz"}, {"only"}}, "(foo or baz) and only"},
+		{"tab|qux foo|bar", [][]string{{"tab", "qux"}, {"foo", "bar"}}, "(tab or qux) and (foo or bar)"},
+		{"a || b", one("a", "||", "b"), ""},
+		{"a | b", one("a", "|", "b"), ""},
+		{"||", one("||"), ""},
+		{"|", one("|"), ""},
+		{"|x|", one("|x|"), ""},
+		{"|x", one("|x"), ""},
+		{"c(d)*[e]+", one("c(d)*[e]+"), ""},
+		{"^f$|g.h", [][]string{{"^f$|g.h"}}, ""},
+		{"g.h|zzz", [][]string{{"g.h", "zzz"}}, "g.h or zzz"},
+		{"héllo|qux", [][]string{{"héllo", "qux"}}, "héllo or qux"},
+		{"straße", one("straße"), ""},
+		{"upper|absent", [][]string{{"upper", "absent"}}, "upper or absent"},
+		{"ab|bar", [][]string{{"ab", "bar"}}, "ab or bar"},
+		{"--or|-e", [][]string{{"--or|-e"}}, ""},
+		{"nothing|nowhere", [][]string{{"nothing", "nowhere"}}, "nothing or nowhere"},
+	}
+	paths := []string{"", "a", "a/", "a/x.go", "a.go", "a/sub", "w*.txt", ":(top).txt", "b/[x]"}
+	for _, commit := range []string{"", old} {
+		for _, c := range cases {
+			for _, p := range paths {
+				args := []string{"-c", "core.quotePath=false", "grep", "-I", "-n", "-i", "-F", "--no-color"}
+				for i, alts := range c.terms {
+					if i > 0 {
+						args = append(args, "--and")
+					}
+					args = append(args, "(")
+					for j, a := range alts {
+						if j > 0 {
+							args = append(args, "--or")
+						}
+						args = append(args, "-e", a)
+					}
+					args = append(args, ")")
+				}
+				args = append(args, cmp.Or(commit, id), "--")
+				if p != "" {
+					args = append(args, ":(literal)"+strings.TrimSuffix(p, "/"))
+				}
+				cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", w}, args...)...) //nolint:gosec // test
+				out, err := cmd.Output()
+				if exit := new(exec.ExitError); err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+					t.Fatalf("git %q: %v", args, err)
+				}
+				var want []string
+				for l := range strings.Lines(string(out)) {
+					// <commit>:<path>:<line>:<text>; the path ".:(top).txt" holds a colon itself.
+					_, rest, _ := strings.Cut(l, ":")
+					for _, file := range files {
+						if after, ok := strings.CutPrefix(rest, file+":"); ok {
+							n, _, _ := strings.Cut(after, ":")
+							want = append(want, file+":"+n)
+						}
+					}
+				}
+				res, err := f.srv.Search(t.Context(), &sourcev1.SearchRequest{Text: c.text, Path: p, Commit: commit, Repo: repo,
+					Kinds: []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_CODE}, Limit: 100})
+				if err != nil {
+					t.Fatalf("%q in %q at %q: %v", c.text, p, commit, err)
+				}
+				var got []string
+				var total int64
+				for _, g := range res.GetGroups() {
+					got, total = hitNames(g), g.GetTotal()
+				}
+				if len(want) <= 100 {
+					slices.Sort(got)
+					slices.Sort(want)
+					if !slices.Equal(got, want) {
+						t.Errorf("%q in %q at %q:\n got  %v\n want %v", c.text, p, commit, got, want)
+					}
+				} else if total != int64(len(want)) && len(got) != 100 {
+					t.Errorf("%q in %q at %q: %d hits of %d, want %d", c.text, p, commit, len(got), total, len(want))
+				}
+				if res.GetReadAs() != c.read {
+					t.Errorf("%q: read as %q, want %q", c.text, res.GetReadAs(), c.read)
+				}
+			}
+		}
+		// The files and symbols of a path are those of it and below it, "a0" and "a.go" not.
+		res, err := f.srv.Search(t.Context(), &sourcev1.SearchRequest{Text: "go|txt", Path: "a", Commit: commit, Repo: repo, Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range res.GetGroups() {
+			switch g.GetKind() {
+			case sourcev1.SearchKind_SEARCH_KIND_FILE:
+				if got := hitNames(g); !slices.Equal(sorted(got), []string{"a/sub/y.go", "a/x.go"}) {
+					t.Errorf("files in a at %q: %v", commit, got)
+				}
+			case sourcev1.SearchKind_SEARCH_KIND_COMMIT, sourcev1.SearchKind_SEARCH_KIND_PERSON:
+				t.Errorf("a path search answered %s", g.GetKind())
+			}
+		}
+	}
+	for _, c := range []struct {
+		req  *sourcev1.SearchRequest
+		code codes.Code
+		say  string
+	}{
+		{&sourcev1.SearchRequest{Text: "foo", Path: "nowhere", Repo: repo}, codes.NotFound, "nowhere"},
+		{&sourcev1.SearchRequest{Text: "foo", Path: "nowhere", Repo: repo, Commit: old}, codes.NotFound, "nowhere"},
+		{&sourcev1.SearchRequest{Text: "foo", Path: "nowhere"}, codes.NotFound, "nowhere"},
+		{&sourcev1.SearchRequest{Text: "foo", Path: ":(glob)**"}, codes.NotFound, "**"},
+		{&sourcev1.SearchRequest{Text: "foo", Path: "a/../b", Repo: repo}, codes.InvalidArgument, ".."},
+		{&sourcev1.SearchRequest{Text: "foo", Path: "a", Kinds: []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_COMMIT}}, codes.InvalidArgument, "path limits"},
+		{&sourcev1.SearchRequest{Text: "foo", Path: "a", Kinds: []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_PERSON}}, codes.InvalidArgument, "path limits"},
+	} {
+		_, err := f.srv.Search(t.Context(), c.req)
+		if status.Code(err) != c.code || !strings.Contains(status.Convert(err).Message(), c.say) {
+			t.Errorf("%v: %v, want %s with %q", c.req, err, c.code, c.say)
+		}
+	}
+}
+
+func sorted(s []string) []string { slices.Sort(s); return s }
+
+// TestSearchWords: which | reads as "or".
+func TestSearchWords(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		text  string
+		words []string
+		read  string
+	}{
+		{"Foo|Bar", []string{"foo\nbar"}, "foo or bar"},
+		{`a\|b c`, []string{"a\nb", "c"}, "(a or b) and c"},
+		{"é|_x|9", []string{"é\n_x\n9"}, "é or _x or 9"},
+		{"a || b", []string{"a", "||", "b"}, ""},
+		{"a||b", []string{"a||b"}, ""},
+		{"|x|", []string{"|x|"}, ""},
+		{"a|", []string{"a|"}, ""},
+		{"f(x)|g", []string{"f(x)|g"}, ""},
+		{`a\\|b`, []string{`a\\|b`}, ""},
+	} {
+		words, read := query.SearchWords(c.text)
+		if !slices.Equal(words, c.words) || read != c.read {
+			t.Errorf("%q: %q %q, want %q %q", c.text, words, read, c.words, c.read)
 		}
 	}
 }

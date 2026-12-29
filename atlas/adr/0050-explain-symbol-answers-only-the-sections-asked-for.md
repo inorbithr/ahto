@@ -65,3 +65,13 @@ and references, so a call count could not be read from it.
   defines, through `addSymbols`, and `mbt`, their files' lines. Both are built only when the
   member section is asked for. Tested in `TestAgentTools` and `TestExportedAPIRustModuleForms`; the
   bench run is in Study 0009, "A type's members in `explain_symbol`".
+
+## Amendment, 2026-12-29: a shorter default answer
+
+Diagram: art-3e8ded40566ece8c5706 (artifacts/diagrams/explain-symbol-several-names-code-section-history-on-request.json)
+
+An empty `section` no longer answers every section. It leaves out `history`, `owner` and `co_change`, which read the
+history and are most of a long answer (`askedSections` in `src/source/agenttools.go`). They come when `section` names
+them, or with `section=all`. `member`, and the new `code`, still come only by name, also not with `all`. The last row of
+an answer that asked for no section names what was left out. This replaces the sentence above that an empty `section`
+answers every other section. The reasons and the times are in study 0157 and ADR 0061.

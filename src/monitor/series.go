@@ -54,11 +54,11 @@ func windows(ss []Sample, now time.Time, spans []time.Duration) []Window {
 	return out
 }
 
-// series buckets the samples of the last window seconds into n equal buckets ending at now.
+// series buckets the samples of the last window seconds into n equal buckets, the last one with now in it.
 func series(ss []Sample, now time.Time, window, n int) ([]Bucket, int) {
 	width := max(window/n, 1)
 	n = (window + width - 1) / width
-	end := now.Unix()
+	end := now.Unix() + 1 // the second it is counts, so a check just made is in the last bucket
 	start := end - int64(n*width)
 	out := make([]Bucket, n)
 	lat := make([][]uint16, n)

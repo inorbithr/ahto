@@ -47,6 +47,7 @@ func (f *artFix) put(sha, media string, total, offset int64, data []byte) (BlobP
 // A blob goes in by its hash and comes back whole and by range; the media type is the one
 // the upload gave, and the same bytes again keep one file.
 func TestBlobRoundTripAndRange(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	b, sum := blobBytes(300 << 10)
 	p, err := f.put(sum, "image/png", int64(len(b)), 0, b)
@@ -91,6 +92,7 @@ func TestBlobRoundTripAndRange(t *testing.T) {
 
 // A blob of several chunks is staged, resumed and hashed whole before it is named.
 func TestBlobChunkedUpload(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	b, sum := blobBytes(5 << 20)
 	c := int64(MaxBlobChunk)
@@ -124,6 +126,7 @@ func TestBlobChunkedUpload(t *testing.T) {
 // The hash of a blob another project holds is no proof of its bytes: a chunked upload of it is
 // complete for this project only once this project sent bytes that hash to it.
 func TestBlobHeldHashNeedsItsBytes(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	b, sum := blobBytes(3 << 20)
 	total, c := int64(len(b)), int64(MaxBlobChunk)
@@ -168,6 +171,7 @@ func TestBlobHeldHashNeedsItsBytes(t *testing.T) {
 // A bad hash, a bad size, a bad type and a full project are refused with their codes and keep
 // nothing: no file, no name, no staging.
 func TestBlobRefusals(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{Artifacts: ArtifactLimits{Blob: 50, Project: 100}})
 	b, sum := blobBytes(40)
 	_, wrong := blobBytes(41)
@@ -226,6 +230,7 @@ func TestBlobRefusals(t *testing.T) {
 
 // The 32 MiB and 1 GiB defaults are the owner's, 2026-12-20.
 func TestBlobDefaultLimits(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	_, sum := blobBytes(10)
 	_, err := f.put(sum, "image/png", 32<<20+1, 0, make([]byte, 10))
@@ -242,6 +247,7 @@ func TestBlobDefaultLimits(t *testing.T) {
 // The sweep keeps a blob a live version names and drops the others after the grace period; a
 // removed artifact's blob is dropped after the grace counted from the sweep that saw it idle.
 func TestBlobSweep(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	f := newArtFix(t, Options{Now: func() time.Time { return now }})
 	named, sumNamed := blobBytes(2000)
@@ -295,6 +301,7 @@ func TestBlobSweep(t *testing.T) {
 
 // Two projects holding one blob: the file stays until neither holds it. An old half upload is removed.
 func TestBlobSweepSharedAndStaging(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	f := newArtFix(t, Options{Now: func() time.Time { return now }})
 	other := add(t, f.st, "", "second project").GetId()
@@ -328,6 +335,7 @@ func TestBlobSweepSharedAndStaging(t *testing.T) {
 
 // A blob the store holds with no upload and no version naming it is not served.
 func TestBlobUnnamedFileIsNotServed(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	b, sum := blobBytes(64)
 	if _, _, err := f.st.blobs.cas.Put(t.Context(), bytes.NewReader(b)); err != nil {
@@ -340,6 +348,7 @@ func TestBlobUnnamedFileIsNotServed(t *testing.T) {
 
 // The signed media type wins over the uploaded one, and the stored blob keeps json as a picture's blob.
 func TestBlobSignedMediaTypeWins(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	b, sum := blobBytes(64)
 	if _, err := f.put(sum, "application/json", 64, 0, b); err != nil {
@@ -372,6 +381,7 @@ func BenchmarkBlobPut(b *testing.B) {
 
 // A holder whose repositories cannot be read keeps the blob back.
 func TestBlobBarredUnreadableHolder(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{})
 	b, sum := blobBytes(64)
 	if _, err := f.st.PutBlob(t.Context(), f.project, sum, "image/png", int64(len(b)), 0, b); err != nil {
@@ -447,6 +457,7 @@ func BenchmarkBlobRangeRead(b *testing.B) {
 // A blob that was idle past the grace period and is uploaded again while the sweep is between
 // its check and its remove keeps its file: the sweep holds the hash's lock there.
 func TestBlobSweepRaceWithUpload(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	f := newArtFix(t, Options{Now: func() time.Time { return now }})
 	b, sum := blobBytes(500)
@@ -473,6 +484,7 @@ func TestBlobSweepRaceWithUpload(t *testing.T) {
 
 // Half uploads count against the project's room: many open uploads cannot pass the cap.
 func TestBlobStagedBytesCount(t *testing.T) {
+	t.Parallel()
 	f := newArtFix(t, Options{Artifacts: ArtifactLimits{Project: 5 << 20}})
 	chunk := make([]byte, MaxBlobChunk)
 	open := func(i int) error {

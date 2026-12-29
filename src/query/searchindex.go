@@ -80,12 +80,13 @@ func (s *sizer) add(n int) error {
 	return nil
 }
 
-// SearchIndexStamp names what the rows of the search index of head depend on, apart from head
-// and the snapshot: how many symbol and file_versions rows the files of head's tree have. The
-// parse step adds both after the crawl, with no new snapshot, so a repository whose symbols
-// or languages land gets a new stamp, and one whose lake files only grew because another
-// repository wrote them keeps its own. It runs two counts over the head's files, a share of
-// what a build reads.
+// SearchIndexStamp names what the rows of the search index of head depend on, apart from head:
+// how many symbol and file_versions rows the files of head's tree have, and how many commits its
+// first-parent history. The parse step adds the first two after the crawl, with no new snapshot,
+// and a crawl that goes deeper into a shallow repository the last, so a repository whose symbols,
+// languages or older commits land gets a new stamp. One whose lake files only grew because another
+// repository wrote them keeps its own, and so does one that got commits on another branch. It runs
+// two counts over the head's files, a share of what a build reads.
 func (r *Repo) SearchIndexStamp(ctx context.Context, head git.OID) (string, error) {
 	from, args, err := r.filesOf(ctx, head)
 	if err != nil {
@@ -98,7 +99,11 @@ func (r *Repo) SearchIndexStamp(ctx context.Context, head git.OID) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%v.%v", res.Rows[0][0], res.Rows[0][1]), nil
+	n, err := r.HistoryLen(ctx, head)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%v.%v.%d", res.Rows[0][0], res.Rows[0][1], n), nil
 }
 
 // BuildSearchIndex reads the files, symbols and first-parent commits of head. When the rows
@@ -238,14 +243,31 @@ ORDER BY ch.pos`
 // lowerSQL is s in lower case, as DuckDB's lower gives it.
 func lowerSQL(s string) string { return strings.ToLower(s) }
 
-// matchAll is whether lower holds every word.
-func matchAll(lower string, words []string) bool {
+// matchAll is whether lower holds every word; alt says that words have alternatives.
+func matchAll(lower string, words []string, alt bool) bool {
 	for _, w := range words {
-		if !strings.Contains(lower, w) {
+		if !alt {
+			if !strings.Contains(lower, w) {
+				return false
+			}
+			continue
+		}
+		found := false
+		for a := range strings.SplitSeq(w, Alt) {
+			if found = strings.Contains(lower, a); found {
+				break
+			}
+		}
+		if !found {
 			return false
 		}
 	}
 	return true
+}
+
+// under is whether p is path or lies under it; every p is under "".
+func under(p, path string) bool {
+	return path == "" || strings.HasPrefix(p, path) && (len(p) == len(path) || p[len(path)] == '/')
 }
 
 // top sorts the matches with less and returns the first limit.
@@ -255,15 +277,15 @@ func top[T any](all []T, limit int, less func(a, b T) int) []T {
 }
 
 // Files is SearchFiles from memory.
-func (x *SearchIndex) Files(words []string, limit int) ([]FileHit, int64) {
-	m := NewMatcher(words)
+func (x *SearchIndex) Files(words []string, path string, limit int) ([]FileHit, int64) {
+	m, alt := NewMatcher(words), hasAlt(words)
 	type hit struct {
 		f    *idxFile
 		rank int
 	}
 	var all []hit
 	for i := range x.files {
-		if f := &x.files[i]; matchAll(f.lower, words) {
+		if f := &x.files[i]; under(f.path, path) && matchAll(f.lower, words, alt) {
 			all = append(all, hit{f, m.Rank(f.base, f.lowBase, f.lower)})
 		}
 	}
@@ -278,15 +300,15 @@ func (x *SearchIndex) Files(words []string, limit int) ([]FileHit, int64) {
 }
 
 // Symbols is SearchSymbols from memory.
-func (x *SearchIndex) Symbols(words []string, limit int) ([]SymbolHit, int64) {
-	m := NewMatcher(words)
+func (x *SearchIndex) Symbols(words []string, path string, limit int) ([]SymbolHit, int64) {
+	m, alt := NewMatcher(words), hasAlt(words)
 	type hit struct {
 		s    *idxSymbol
 		rank int
 	}
 	var all []hit
 	for i := range x.symbols {
-		if s := &x.symbols[i]; matchAll(s.lowFull, words) {
+		if s := &x.symbols[i]; under(s.path, path) && matchAll(s.lowFull, words, alt) {
 			all = append(all, hit{s, m.Rank(s.name, s.lowName, s.lowFull)})
 		}
 	}
@@ -308,6 +330,7 @@ func (x *SearchIndex) Commits(words []string, limit int) ([]CommitHit, int64) {
 	if len(words) == 1 && hexID.MatchString(words[0]) {
 		hex = words[0]
 	}
+	alt := hasAlt(words)
 	type hit struct {
 		c    *idxCommit
 		rank int
@@ -319,7 +342,7 @@ func (x *SearchIndex) Commits(words []string, limit int) ([]CommitHit, int64) {
 		switch {
 		case hex != "" && strings.HasPrefix(c.oid, hex):
 			all = append(all, hit{c, 0, i})
-		case c.hasMsg && matchAll(c.lowMsg, words):
+		case c.hasMsg && matchAll(c.lowMsg, words, alt):
 			all = append(all, hit{c, 3, i})
 		}
 	}
@@ -337,14 +360,14 @@ func (x *SearchIndex) Commits(words []string, limit int) ([]CommitHit, int64) {
 
 // People is SearchPeople from memory; lg gives each name the account of its emails.
 func (x *SearchIndex) People(words []string, limit int, lg Logins) ([]PersonHit, int64) {
-	m := NewMatcher(words)
+	m, alt := NewMatcher(words), hasAlt(words)
 	type hit struct {
 		p    *idxPerson
 		rank int
 	}
 	var all []hit
 	for i := range x.people {
-		if p := &x.people[i]; matchAll(p.lower, words) {
+		if p := &x.people[i]; matchAll(p.lower, words, alt) {
 			all = append(all, hit{p, m.Rank(p.name, p.lower, p.lower)})
 		}
 	}

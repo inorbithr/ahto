@@ -1,0 +1,106 @@
+{
+  "artifact": "art-a9229acba75489e8bdc0",
+  "edges": [
+    {
+      "from": "crawl",
+      "style": "call",
+      "to": "small"
+    },
+    {
+      "from": "small",
+      "label": "reads only",
+      "state": "changed",
+      "style": "data",
+      "to": "few"
+    },
+    {
+      "from": "few",
+      "label": "sorted into",
+      "style": "flow",
+      "to": "one"
+    },
+    {
+      "from": "one",
+      "style": "data",
+      "to": "man"
+    },
+    {
+      "from": "big",
+      "label": "kept",
+      "state": "changed",
+      "style": "data",
+      "to": "man"
+    }
+  ],
+  "height": 250,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "syncer.Run, ahto crawl",
+      "h": 64,
+      "id": "crawl",
+      "kind": "app",
+      "name": "A crawl or sync ends",
+      "w": 200,
+      "x": 20,
+      "y": 95
+    },
+    {
+      "detail": "more than 64 files under 1 MiB?",
+      "h": 64,
+      "id": "small",
+      "kind": "app",
+      "name": "CompactSmall",
+      "state": "changed",
+      "w": 230,
+      "x": 300,
+      "y": 95
+    },
+    {
+      "detail": "one for each parse",
+      "h": 64,
+      "id": "few",
+      "kind": "file",
+      "name": "Small files",
+      "w": 200,
+      "x": 620,
+      "y": 20
+    },
+    {
+      "detail": "stay as they are",
+      "h": 64,
+      "id": "big",
+      "kind": "file",
+      "name": "Big files",
+      "state": "changed",
+      "w": 200,
+      "x": 620,
+      "y": 170
+    },
+    {
+      "detail": "the same rows, counted",
+      "h": 64,
+      "id": "one",
+      "kind": "file",
+      "name": "One sorted file",
+      "state": "new",
+      "w": 200,
+      "x": 910,
+      "y": 20
+    },
+    {
+      "detail": "drops the small, adds the one",
+      "h": 64,
+      "id": "man",
+      "kind": "db",
+      "name": "Next manifest",
+      "state": "changed",
+      "w": 220,
+      "x": 910,
+      "y": 170
+    }
+  ],
+  "text": "A crawl or sync ends (syncer.Run, ahto crawl)\nCompactSmall (more than 64 files under 1 MiB?) (changed)\nSmall files (one for each parse)\nBig files (stay as they are) (changed)\nOne sorted file (the same rows, counted) (new)\nNext manifest (drops the small, adds the one) (changed)\nA crawl or sync ends → CompactSmall\nCompactSmall → Small files: reads only (changed)\nSmall files → One sorted file: sorted into\nOne sorted file → Next manifest\nBig files → Next manifest: kept (changed)",
+  "title": "Only the small files of a table are put together",
+  "width": 1146
+}

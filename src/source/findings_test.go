@@ -426,4 +426,39 @@ func TestSecurityFixCommits(t *testing.T) {
 	if got := call(map[string]string{"kev": "only"}); len(got["commit_oid"]) != 0 {
 		t.Fatalf("kev only = %q", got["commit_oid"])
 	}
+
+	// The security rows of a symbol are the same from the kept fix commits as from the tables.
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	r := st.repos[repo]
+	head, err := r.Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := func(q string) (out string) {
+		t.Helper()
+		if err := r.Each(t.Context(), `SELECT commit_oid, advisory_id, cve, severity, kev, rank, author_time, subject FROM (`+q+`) ORDER BY ALL`, nil, func(row []any) error {
+			out += fmt.Sprintln(row...)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, commits := range []string{"SELECT '" + c2 + "' AS commit_oid", "SELECT commit_oid FROM commits", "SELECT '" + strings.Repeat("0", 40) + "' AS commit_oid"} {
+		want := rows(fixesSQL(commits))
+		if err := keepFixes(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		q := fixesOf(t.Context(), r, head, commits)
+		if q == fixesSQL(commits) {
+			t.Fatal("the kept fix commits are not used")
+		}
+		if got := rows(q); got != want || (want == "") != strings.Contains(commits, "0000000") {
+			t.Errorf("%s: kept %s, tables %s", commits, got, want)
+		}
+	}
 }

@@ -13,14 +13,28 @@ import (
 // (ADR 0045). The code lines of source.Search and the in-memory indexes of the other
 // kinds (SearchIndex) rank with it.
 type Matcher struct {
-	Words [][][]rune // per word, per rune, the runes it matches ignoring case
-	upper []rune     // per word, the upper case of its first rune when that differs, else -1
+	Words [][][]rune // per alternative of each word, per rune, the runes it matches ignoring case
+	upper []rune     // per entry of Words, the upper case of its first rune when that differs, else -1
+	ends  []int      // where the alternatives of each word end in Words; nil when no word has two
 	whole string     // the words joined by a space: what the whole-name ranks compare to
+	other []string   // the same for the other choices of alternatives
 }
 
-// NewMatcher is the Matcher of words, as Words gives them.
+// NewMatcher is the Matcher of words, as Words or SearchWords give them.
 func NewMatcher(words []string) *Matcher {
-	m := &Matcher{whole: strings.Join(words, " ")}
+	m := &Matcher{}
+	if hasAlt(words) {
+		all := wholes(words)
+		m.whole, m.other = all[0], all[1:]
+		var alts []string
+		for _, w := range words {
+			alts = append(alts, strings.Split(w, Alt)...)
+			m.ends = append(m.ends, len(alts))
+		}
+		words = alts
+	} else {
+		m.whole = strings.Join(words, " ")
+	}
 	for _, w := range words {
 		var fw [][]rune
 		for _, r := range w {
@@ -74,12 +88,25 @@ func (m *Matcher) startsWord(text string, i int) bool {
 	return false
 }
 
-// StartsAll says whether every word starts a word of text.
+// StartsAll says whether every word, or one of its alternatives, starts a word of text.
 func (m *Matcher) StartsAll(text string) bool {
-	for i := range m.Words {
-		if !m.startsWord(text, i) {
+	if m.ends == nil {
+		for i := range m.Words {
+			if !m.startsWord(text, i) {
+				return false
+			}
+		}
+		return true
+	}
+	i := 0
+	for _, end := range m.ends {
+		for i < end && !m.startsWord(text, i) {
+			i++
+		}
+		if i == end {
 			return false
 		}
+		i = end
 	}
 	return true
 }
@@ -88,10 +115,12 @@ func (m *Matcher) StartsAll(text string) bool {
 // is the name in lower case and full the longer form in lower case (container.name, the
 // path), or the same as lower.
 func (m *Matcher) Rank(name, lower, full string) int {
+	exact := func(w string) bool { return lower == w || full == w }
+	prefix := func(w string) bool { return strings.HasPrefix(lower, w) || strings.HasPrefix(full, w) }
 	switch {
-	case lower == m.whole || full == m.whole:
+	case exact(m.whole) || slices.ContainsFunc(m.other, exact):
 		return RankExact
-	case strings.HasPrefix(lower, m.whole) || strings.HasPrefix(full, m.whole):
+	case prefix(m.whole) || slices.ContainsFunc(m.other, prefix):
 		return RankPrefix
 	case m.StartsAll(name):
 		return RankWord

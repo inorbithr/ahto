@@ -1,12 +1,14 @@
 package query
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // Views are the names client SQL reads as tables, sorted.
@@ -55,3 +57,46 @@ func RustRowsForTest(r *Repo, tree string) [][2]string {
 
 // KeptPathsForTest is the kept Rust file of a repository.
 func KeptPathsForTest(e *Engine, repoID string) string { return e.keptPath(rustKind, repoID) }
+
+// UsesForTest is r's head uses index with blob ids for its numbers: for each use and name, and
+// for each table and lake file, the sorted blobs; nil before it is built. Shared says whether the
+// index took the file list of the one before.
+func UsesForTest(r *Repo) map[string][]string { return usesForTest(r.hu.Load()) }
+
+// NearUsesForTest is the index IndexNear keeps for commit, and one built for it from nothing.
+func NearUsesForTest(ctx context.Context, r *Repo, commit git.OID) (near, built map[string][]string, err error) {
+	hu, _ := r.usesAt(commit)
+	at, err := r.nearRepo(ctx, commit)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := r.e.IndexHeadUses(ctx, []*Repo{at}); err != nil {
+		return nil, nil, err
+	}
+	return usesForTest(hu), UsesForTest(at), nil
+}
+
+func usesForTest(h *headUses) map[string][]string {
+	if h == nil {
+		return nil
+	}
+	out := map[string][]string{}
+	put := func(k string, is []int32) {
+		for _, i := range is {
+			out[k] = append(out[k], h.blobs[i])
+		}
+		slices.Sort(out[k])
+	}
+	for u, names := range h.by {
+		for n, is := range names {
+			put(fmt.Sprint(u, " ", n), is)
+		}
+	}
+	for t, files := range h.in {
+		out[t] = nil
+		for f, is := range files {
+			put(t+" "+f, is)
+		}
+	}
+	return out
+}

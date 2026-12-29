@@ -158,3 +158,23 @@ Second review fixes (2026-12-10):
 ## Update 2026-12-10 (#1424)
 
 Found by an independent check: `swap` read Warmed and set the state cold before it published the state, so a warm-up of the state being replaced that ended in between closed Warmed while the new, cold state was published. Now cold, the publish and the warm-up's "am I serving" check run under `s.mu` (`src/source/source.go`, `swap`, `warmHeads`). Test: `TestWarmedNotClosedUnderColdSwap` (a test-only `swapHook` forces the window; it fails on the old order). Every manifest that replaces a state whose heads still load logs `source: head load restarted by a new manifest` with `restarts` (count since start) and `manifest_seq`; there is no cap, so a sync loop that postpones readiness shows in the log. Test: `TestHeadLoadRestartsCounted`.
+
+## Update 2026-12-29: a state that is open before the start is warmed too
+
+Asked: after a restart some questions about a symbol answered `resource_exhausted` for minutes. Found: only `Start`
+warms, and it warmed only a state it opened itself. A gateway with a `never_share` list asks the source service for its
+repositories before `Start`, to log an entry that matches none. That question opens the lake; `Start` then finds the
+manifest already served and opens nothing. The state stayed without its heads, head files and uses index (ADR 0061)
+until the next new manifest, five and a half minutes in the case that was reported, and `/readyz` answered 200 all that
+time. A question about a symbol then read whole tables, and for some names that took more than the engine's memory.
+A start without the list was never affected. The fault is older than this month's releases: 0.2.17 and 0.2.18 both have it.
+
+Decided: `Start` turns warming on through `warmOpened`, which warms the state that serves already, as `swap` does for a
+new one (`beginWarm` is shared). `/readyz` answers 503 until its heads are loaded. The question before the start stays
+where it is: whoever else asks early gets the same. A one-shot command still warms nothing.
+
+Test: `TestStartWarmsAStateThatIsOpenAlready` (a call, then `Start`: `Warmed` closes and the uses index is there); it
+fails without the change. Not changed here: a question that comes between a new manifest and its uses index still reads
+the tables whole, for the seconds the build takes.
+
+Diagram: art-292678160a5f2b4ec3ee (artifacts/diagrams/the-state-that-is-open-before-the-start-is-warmed.json)
