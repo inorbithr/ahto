@@ -295,7 +295,50 @@ func TestCAInitFounds(t *testing.T) {
 	if !bytes.Equal(fresh(), now) {
 		t.Error("a second start added to the founding again")
 	}
+	// A member log that is not there takes nobody out.
+	v1 := s.LogPath(s.Networks[0])
+	if err := os.Rename(v1, v1+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(fresh(), now) {
+		t.Error("a missing member log changed the founding")
+	}
+	otherCA, err := p2p.PublicCA(nk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := p2p.NewLog("acme", nil)
+	if _, err := other.Add(nk, p2p.Entry{Action: p2p.ActGenesis, Key: otherCA}); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Save(v1); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(fresh(), now) {
+		t.Error("the member log of another CA changed the founding")
+	}
+	if err := os.Rename(v1+".away", v1); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := ahto("revoke", late.String()); err != nil {
+		t.Fatal(err)
+	}
+	// A founding whose last entry is later than this node's clock, as the clock was ahead, is added to all the same.
+	ahead := p2p.Draft{Kind: p2p.KindPerson, Time: uint64(time.Now().Add(10 * time.Second).Unix()), F: [][]byte{[]byte("p"), []byte("p")}}
+	if _, err := l.Add(node, ahead); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Save(m[1]); err != nil {
+		t.Fatal(err)
+	}
+	now = fresh()
+	if l, err = p2p.LoadLogV2(m[1], "acme", nil); err != nil {
+		t.Fatal(err)
+	}
+	if gone, _ := l.Snapshot().Admits(late); gone {
+		t.Error("with the clock behind the founding, a removed member stays")
+	}
+	if _, err := ahto("admit", build.String(), "--name", "build-1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(s.AuthorityDir(s.Networks[0]), "raft"), 0o700); err != nil {

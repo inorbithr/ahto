@@ -100,14 +100,14 @@ func Found(l *p2p.LogV2, f Founding) error {
 
 // Carry brings a founding l up to date at time at, signed by admin: a workload that members no
 // longer has live, or has in another form, is revoked, one it lacks is admitted, and key becomes
-// a credential of person when it is none. It only adds entries.
+// a credential of person when it is none. It only adds entries, each stamped by the log, so never
+// before the last one there.
 func Carry(l *p2p.LogV2, admin crypto.Signer, members []p2p.Member, person string, key []byte, at time.Time) error {
 	ds, err := missing(l, members, person, key, at)
 	if err != nil {
 		return err
 	}
 	for _, d := range ds {
-		d.Time = uint64(at.Unix())
 		if _, err := l.Add(admin, d); err != nil {
 			return fmt.Errorf("authority: founding entry kind %d: %w", d.Kind, err)
 		}

@@ -1,0 +1,89 @@
+{
+  "artifact": "art-11bdc0523a120e809fd1",
+  "edges": [
+    {
+      "from": "init",
+      "label": "writes",
+      "style": "data",
+      "to": "founding"
+    },
+    {
+      "from": "members",
+      "label": "members now",
+      "state": "new",
+      "style": "data",
+      "to": "start"
+    },
+    {
+      "from": "start",
+      "label": "adds what it lacks",
+      "state": "new",
+      "style": "data",
+      "to": "founding"
+    },
+    {
+      "from": "founding",
+      "label": "is committed",
+      "style": "flow",
+      "to": "group"
+    }
+  ],
+  "height": 300,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "writes the founding once",
+      "h": 64,
+      "id": "init",
+      "kind": "app",
+      "name": "ahto p2p ca init",
+      "w": 210,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "the start of the identity log",
+      "h": 64,
+      "id": "founding",
+      "kind": "file",
+      "name": "Founding",
+      "w": 220,
+      "x": 340,
+      "y": 40
+    },
+    {
+      "detail": "freshFounding, before the first run",
+      "h": 64,
+      "id": "start",
+      "kind": "gateway",
+      "name": "Gateway starts with sign-in",
+      "state": "changed",
+      "w": 240,
+      "x": 340,
+      "y": 220
+    },
+    {
+      "detail": "may have entries since",
+      "h": 64,
+      "id": "members",
+      "kind": "file",
+      "name": "Member log",
+      "w": 210,
+      "x": 20,
+      "y": 220
+    },
+    {
+      "detail": "counts from its first run on",
+      "h": 64,
+      "id": "group",
+      "kind": "db",
+      "name": "Identity log of the group",
+      "w": 230,
+      "x": 690,
+      "y": 130
+    }
+  ],
+  "text": "ahto p2p ca init (writes the founding once)\nFounding (the start of the identity log)\nGateway starts with sign-in (freshFounding, before the first run) (changed)\nMember log (may have entries since)\nIdentity log of the group (counts from its first run on)\nahto p2p ca init → Founding: writes\nMember log → Gateway starts with sign-in: members now (new)\nGateway starts with sign-in → Founding: adds what it lacks (new)\nFounding → Identity log of the group: is committed",
+  "title": "A founding is brought up to date when its sign-in first runs",
+  "width": 936
+}

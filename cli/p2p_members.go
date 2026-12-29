@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -714,7 +715,8 @@ func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log)
 }
 
 // freshFounding brings the founding this node wrote for n up to date before sign-in runs with it for
-// the first time, so the two logs agree.
+// the first time, so the two logs agree. A member log that is not there, or is another CA's, says
+// nothing about anybody.
 func freshFounding(s p2p.Settings, n p2p.Network) error {
 	if _, err := os.Stat(filepath.Join(s.AuthorityDir(n), "raft")); err == nil { // its group ran
 		return nil
@@ -744,9 +746,20 @@ func freshFounding(s p2p.Settings, n p2p.Network) error {
 		if err != nil {
 			return err
 		}
+		ca, err := p2p.ParseCA(v1.CA())
+		if err == nil {
+			_, err = p2p.LoadLogV2(path, n.ID, p2p.TagEd25519(ca))
+		}
+		if err != nil {
+			slog.Warn("identity: the member log is not there or not this founding's, so sign-in begins with the devices of the founding", "network", n.ID, "path", s.LogPath(n), "err", err)
+			return nil
+		}
 		was := f.Len()
 		if err := authority.Carry(f, node, v1.Members(), "owner", cred, time.Now()); err != nil || f.Len() == was {
 			return err
+		}
+		if e, err := p2p.ParseV2(f.Since(f.Len() - 1)[0]); err == nil && p2p.TimeAhead(e.Time) {
+			slog.Error("identity: the founding is dated ahead of this machine's clock, so sign-in waits until the clock has passed it; check the clock", "network", n.ID, "founding", time.Unix(int64(e.Time), 0)) //nolint:gosec // a unix time
 		}
 		return f.Save(path)
 	})
