@@ -12,6 +12,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/perf"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -135,6 +136,77 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 	r2.KeepFrom(r)
 	if _, ok := r2.HeadUses(head, query.UseSymbols, "Handle"); ok {
 		t.Fatal("HeadUses answered from the index of the state before")
+	}
+}
+
+// TestAtIsLookedUpOnce checks that what a branch, a tag or a full commit id names is read once for a
+// snapshot, that a new state of the same snapshot keeps it, and that a short id and a failure are
+// read each time.
+func TestAtIsLookedUpOnce(t *testing.T) {
+	w := laketest.TempLake(t)
+	src := gittest.Init(t)
+	first := gittest.Commit(t, src, "a.go", "package a\n", "first")
+	gittest.Commit(t, src, "a.go", "package a\n\nvar A = 1\n", "second")
+	gittest.Git(t, src, "tag", "v1", first)
+	in, err := crawl.ResolveInputs(w.Settings(), []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := crawl.Crawl(t.Context(), w, in[0], crawl.Options{Selection: crawl.Selection{AllBranches: true, Tags: []string{"*"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := query.Derive(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *query.Repo {
+		t.Helper()
+		e, err := query.Open(t.Context(), laketest.ReopenRead(t, w))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = e.Close() })
+		r, err := e.Repo(lake.RepositoryRow{RepoID: res.RepoID, DisplayName: res.Repository})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	at := func(r *query.Repo, rev, to string) (git.OID, int) {
+		rec := perf.NewRecorder()
+		o, err := r.At(perf.WithRecorder(t.Context(), rec), rev, to)
+		if (err != nil) != (rev == "none") {
+			t.Fatalf("%s: %v", rev, err)
+		}
+		return o, len(rec.Records())
+	}
+	r := open()
+	head, err := r.Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rev := range []string{"main", "refs/heads/main", "v1", first, string(head)} {
+		for _, to := range []string{"commit", "tree"} {
+			was, n := at(r, rev, to)
+			again, more := at(r, rev, to)
+			if n == 0 || more != 0 || was != again || was == "" {
+				t.Errorf("%s as a %s: %s after %d reads, then %s after %d", rev, to, was, n, again, more)
+			}
+		}
+	}
+	if c, _ := at(r, "v1", "commit"); string(c) != first {
+		t.Errorf("v1 names %s, want %s", c, first)
+	}
+	for _, rev := range []string{first[:8], "none"} {
+		at(r, rev, "commit")
+		if _, n := at(r, rev, "commit"); n == 0 {
+			t.Errorf("%s was kept", rev)
+		}
+	}
+	next := open()
+	next.KeepFrom(r)
+	if _, n := at(next, "main", "commit"); n != 0 {
+		t.Errorf("a new state of the same snapshot read it again, %d reads", n)
 	}
 }
 

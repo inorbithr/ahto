@@ -136,9 +136,11 @@ type Repo struct {
 	lgRead bool
 
 	// Lookups that never change for a snapshot, each a DuckDB round trip of 1 to 3 ms that
-	// ran before every agent tool's query (atlas/rfc/0042): Head by kind, the tree of a
-	// commit, and whether tree_files has a root tree. Errors are not kept.
+	// ran before every agent tool's query (atlas/rfc/0042): Head by kind, what a ref or a full
+	// object id names by kind (At), the tree of a commit, and whether tree_files has a root tree.
+	// Errors are not kept.
 	heads    *lrucache.Cache[git.OID]
+	named    *lrucache.Cache[git.OID]
 	trees    *lrucache.Cache[string]
 	hasFiles *lrucache.Cache[bool]
 	rustTree *lrucache.Cache[*rustSets]   // the derived Rust rows of a tree and a path prefix, nil when none (rustmod.go)
@@ -211,7 +213,7 @@ func (e *Engine) Repo(row lake.RepositoryRow) (*Repo, error) {
 		e.names.Store(row.RepoID, row.DisplayName)
 	}
 	return &Repo{e: e, Row: row, Snapshot: snap,
-		heads: lrucache.New[git.OID](2), unread: lrucache.New[int64](lookEntries), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[*rustSets](rustTreeEntries), rustFull: lrucache.New[[][2]string](4), rustMu: new(sync.Mutex)}, nil
+		heads: lrucache.New[git.OID](2), named: lrucache.New[git.OID](lookEntries), unread: lrucache.New[int64](lookEntries), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[*rustSets](rustTreeEntries), rustFull: lrucache.New[[][2]string](4), rustMu: new(sync.Mutex)}, nil
 }
 
 // Ref returns the object id a ref of the last snapshot points at, peeled when peeled is
@@ -309,6 +311,19 @@ func (r *Repo) At(ctx context.Context, rev, to string) (git.OID, error) {
 	if rev == "" || rev == "HEAD" {
 		return r.Head(ctx, to)
 	}
+	key := to + "\x00" + rev
+	if o, ok := r.named.Get(key); ok {
+		return o, nil
+	}
+	o, err := r.at(ctx, rev, to)
+	// A short id is not kept: a crawl of another repository can make it name two commits.
+	if _, _, short := git.ParseOID(rev); err == nil && (short == nil || !isHexPrefix(rev)) {
+		r.named.Add(key, o)
+	}
+	return o, err
+}
+
+func (r *Repo) at(ctx context.Context, rev, to string) (git.OID, error) {
 	o, ok, err := r.Ref(ctx, rev, true)
 	if err != nil {
 		return "", err
@@ -699,7 +714,7 @@ func (r *Repo) KeepFrom(old *Repo) {
 	if old == nil || old == r || old.Row.RepoID != r.Row.RepoID || old.Snapshot != r.Snapshot {
 		return
 	}
-	r.heads, r.trees = old.heads, old.trees
+	r.heads, r.named, r.trees = old.heads, old.named, old.trees
 	r.hf.Store(old.hf.Load())
 	r.rustTree, r.rustFull, r.rustMu = old.rustTree, old.rustFull, old.rustMu // fixed by the tree, kept only when ready
 	old.mmMu.Lock()

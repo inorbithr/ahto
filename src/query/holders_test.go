@@ -73,7 +73,7 @@ func TestHoldersOfPathMatchesLookup(t *testing.T) {
 	}
 	// A repository whose snapshot holds no ref and no crawled tip: Head fails.
 	ghost := &Repo{e: e, Row: lake.RepositoryRow{RepoID: "no-such-repo", DisplayName: "ghost"}, Snapshot: "no-such-snapshot",
-		heads: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries)}
+		heads: lrucache.New[git.OID](2), named: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries)}
 	if _, err := ghost.Head(t.Context(), "commit"); err == nil {
 		t.Fatal("the repository without a snapshot must fail to resolve a head")
 	}
