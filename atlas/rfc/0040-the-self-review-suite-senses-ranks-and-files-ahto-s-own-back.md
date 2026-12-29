@@ -163,3 +163,8 @@ with zero new code on the read side.
   from 0044, which two studies shared) holds the first live top five over ahto's own lake and the
   empty verdict lines for the owner; four of its five items are vendored tree-sitter parse errors,
   so a vendored/generated path filter is likely needed before the owner can agree.
+- 2026-12-29: the weak-test pass asked `explain_symbol` with a `line` param it does not have, so every
+  probe was refused and the pass found nothing ("N symbol(s) failed to explain" in its note). It asks
+  with name and path now, and only for the sections it counts (`section=caller,test`). The tests' fake
+  accepted any param; it refuses an unknown one now, as the built-in does. A method is asked for with
+  its type, so a test of one `Close` does not hide that the `Close` of another type in the file has none.

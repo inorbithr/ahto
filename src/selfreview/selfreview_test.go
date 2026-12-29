@@ -3,6 +3,8 @@ package selfreview
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,6 +23,15 @@ func (f *fake) Builtin(_ context.Context, name, _, _ string, args map[string]str
 		return nil, err
 	}
 	if name == "explain_symbol" {
+		// It refuses a param it does not have, as the real one does.
+		for k := range args {
+			if !slices.Contains([]string{"name", "container", "path", "section", "limit"}, k) {
+				return nil, fmt.Errorf("explain_symbol: unknown param %q", k)
+			}
+		}
+		if c := args["container"]; c != "" {
+			return f.rows["explain:"+c+"."+args["name"]], nil
+		}
 		return f.rows["explain:"+args["name"]], nil
 	}
 	return f.rows[name], nil
@@ -60,6 +71,26 @@ func fixture() *fake {
 			},
 		},
 		sec: []Row{{"severity": "high", "rule": "G101", "path": "src/a.go", "line": int64(10), "title": "hardcoded secret"}},
+	}
+}
+
+// TestWeakTestsAskPerType: a test of the one type's method does not cover the method of the same
+// name of another type in the file.
+func TestWeakTestsAskPerType(t *testing.T) {
+	covered := []Row{{"section": "test", "name": "TestClose", "path": "src/a_test.go"}}
+	f := &fake{rows: map[string][]Row{
+		"exported_api": {
+			{"path": "src/a.go", "kind": "method", "name": "Close", "container": "File", "line": int64(10)},
+			{"path": "src/a.go", "kind": "method", "name": "Close", "container": "*Conn", "line": int64(50)},
+		},
+		"explain:Close": covered, "explain:File.Close": covered, "explain:Conn.Close": {{"section": "caller", "name": "x"}},
+	}}
+	got, _, complete, err := senseWeakTests(t.Context(), f, "repo", "", Options{})
+	if err != nil || !complete {
+		t.Fatal(complete, err)
+	}
+	if len(got) != 1 || got[0].Symbol != "Conn.Close" || got[0].Line != 50 {
+		t.Errorf("weak tests = %+v, want only Conn.Close", got)
 	}
 }
 

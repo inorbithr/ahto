@@ -850,20 +850,18 @@ func admitSelf(s p2p.Settings, n p2p.Network, keyPath, name string) (res signed,
 // signInFingerprint is the fingerprint a sign-in challenge of network n names (the identity
 // log's genesis, the one `ahto setup --gateway-network` pins), "" when this node holds none:
 // the founder wrote the genesis file, a member keeps it when its identity log first commits
-// (keepGenesis), so a member whose group has not synced yet holds none.
-func signInFingerprint(s p2p.Settings, n p2p.Network) string {
-	var ca []byte
-	if n.CA != "" {
-		var err error
-		if ca, err = p2p.ParseCA(n.CA); err != nil {
-			return ""
-		}
+// (keepGenesis), so a member whose group has not synced yet holds none. A file that is damaged or
+// of another CA than the settings name is an error.
+func signInFingerprint(s p2p.Settings, n p2p.Network) (string, error) {
+	ca, err := identityCA(n)
+	if err != nil {
+		return "", err
 	}
 	l, err := p2p.LoadLogV2(s.GenesisPath(n), n.ID, ca)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return l.Fingerprint()
+	return l.Fingerprint(), nil
 }
 
 // p2pShowNetwork prints the local log.
@@ -884,7 +882,9 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 	}
 	_, head := l.Head()
 	_, _ = fmt.Fprintf(w, "network: %s\nca: %s\nfingerprint: %s\nentries: %d, head %s\nlog: %s\n", n.ID, l.CA(), l.Fingerprint(), l.Len(), head, logPath)
-	switch fp := signInFingerprint(s, n); {
+	switch fp, err := signInFingerprint(s, n); {
+	case err != nil:
+		_, _ = fmt.Fprintf(w, "sign-in fingerprint: not readable: %v\n", err)
 	case fp != "":
 		_, _ = fmt.Fprintf(w, "sign-in fingerprint: %s\n", fp)
 	case n.Authority.Member:

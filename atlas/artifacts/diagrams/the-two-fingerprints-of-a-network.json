@@ -1,0 +1,88 @@
+{
+  "artifact": "art-b24d089059a569a3ea7b",
+  "edges": [
+    {
+      "from": "cmd",
+      "label": "reads",
+      "style": "data",
+      "to": "v1"
+    },
+    {
+      "from": "cmd",
+      "label": "reads, says a fault",
+      "state": "changed",
+      "style": "data",
+      "to": "v2"
+    },
+    {
+      "from": "ca",
+      "label": "checks",
+      "state": "changed",
+      "style": "call",
+      "to": "v2"
+    },
+    {
+      "from": "ch",
+      "label": "same log",
+      "style": "data",
+      "to": "v2"
+    }
+  ],
+  "height": 250,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "h": 64,
+      "id": "cmd",
+      "kind": "app",
+      "name": "ahto p2p network",
+      "w": 190,
+      "x": 20,
+      "y": 95
+    },
+    {
+      "detail": "fingerprint:",
+      "h": 64,
+      "id": "v1",
+      "kind": "db",
+      "name": "Membership log",
+      "w": 200,
+      "x": 320,
+      "y": 20
+    },
+    {
+      "detail": "sign-in fingerprint:",
+      "h": 64,
+      "id": "v2",
+      "kind": "file",
+      "name": "Identity log's genesis",
+      "w": 220,
+      "x": 320,
+      "y": 170
+    },
+    {
+      "detail": "in the log's own form",
+      "h": 64,
+      "id": "ca",
+      "kind": "key",
+      "name": "ca: in the settings",
+      "state": "changed",
+      "w": 200,
+      "x": 640,
+      "y": 170
+    },
+    {
+      "detail": "names the same value",
+      "h": 64,
+      "id": "ch",
+      "kind": "gateway",
+      "name": "Sign-in challenge",
+      "w": 200,
+      "x": 640,
+      "y": 20
+    }
+  ],
+  "text": "ahto p2p network\nMembership log (fingerprint:)\nIdentity log's genesis (sign-in fingerprint:)\nca: in the settings (in the log's own form) (changed)\nSign-in challenge (names the same value)\nahto p2p network → Membership log: reads\nahto p2p network → Identity log's genesis: reads, says a fault (changed)\nca: in the settings → Identity log's genesis: checks (changed)\nSign-in challenge → Identity log's genesis: same log",
+  "title": "The two fingerprints of a network",
+  "width": 856
+}

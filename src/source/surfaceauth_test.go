@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,10 +24,12 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/authority"
 	"github.com/inorbithr/ahto/src/p2p/p2ptest"
@@ -237,6 +240,59 @@ func TestSurfaceFollowsScopedGrant(t *testing.T) {
 	n.svc.Shares = p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: a.key, Access: "read"}}}})
 	check("member", member, a, reads(http.StatusForbidden))
 	check("member", member, b, all(http.StatusForbidden))
+}
+
+// The answers a page opens with are kept for every caller together, in memory and in files, so who may
+// read them is decided before each call: an answer kept for an admin does not reach a member without
+// the grant or a caller with no session, nor a member whose share was taken away, and one about a
+// removed repository reaches nobody.
+func TestKeptAnswersFollowGrants(t *testing.T) {
+	s, dirs := twoRepos(t)
+	srv, local := startServer(t, s)
+	a, b := repoOf(t, srv, dirs[0]), repoOf(t, srv, dirs[1])
+	n := admit(t, srv, local)
+	admin := n.person(t, "root", identity.RoleAdmin, "")
+	scoped := n.person(t, "scoped", identity.RoleMember, a.key)
+	member := n.person(t, "member", identity.RoleMember, "")
+	check := func(who, session string, r surfaceRepo, want int) {
+		t.Helper()
+		q := "?repo=" + url.QueryEscape(r.id) + "&commit=" + r.commit
+		for _, route := range []string{
+			"/v1/source/tree" + q, "/v1/source/files/summary" + q, "/v1/source/history" + q + "&page_size=2",
+			"/v1/source/activity" + q + "&bucket=month", "/v1/source/authors" + q + "&limit=2",
+			"/arrow/v1/" + url.PathEscape(r.id) + "/stats?commit=" + r.commit,
+		} {
+			if ans, body := n.f.get(t, route, remote(session)...); ans.StatusCode != want {
+				t.Errorf("%s, %s: %d, want %d: %.80s", who, route, ans.StatusCode, want, body)
+			}
+		}
+	}
+	check("admin", admin, a, http.StatusOK)
+	check("admin", admin, b, http.StatusOK)
+	for _, r := range []surfaceRepo{a, b} {
+		if q := srv.peek().repos[r.id]; q == nil {
+			t.Fatalf("no repository %s", r.id)
+		} else if _, ok := q.KeptAnswer("stats", r.commit); !ok {
+			t.Errorf("the files of %s were not kept", r.id)
+		}
+	}
+	check("scoped member", scoped, a, http.StatusOK)
+	check("scoped member", scoped, b, http.StatusForbidden)
+	check("no session", "", a, http.StatusUnauthorized)
+	n.svc.Shares = p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: a.key, Access: "read"}}}})
+	check("member with a share", member, a, http.StatusOK)
+	n.svc.Shares = p2p.NewShares([]p2p.Network{{ID: "acme"}})
+	check("member whose share is gone", member, a, http.StatusForbidden)
+
+	l := laketest.OpenWrite(t, s)
+	_, err := crawl.Remove(t.Context(), l, b.id)
+	if err = errors.Join(err, l.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check("admin, repository removed", admin, b, http.StatusNotFound)
 }
 
 // A conditional request for a blob is decided after the grant check.

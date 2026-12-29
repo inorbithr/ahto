@@ -103,6 +103,7 @@ ORDER BY %s, t.filename, t.file_row_number`, fixValues(taggers), strings.Join(fi
 	if err := mt.finish(ctx, lake.ManifestChange{Replace: replace}, err); err != nil {
 		return Repaired{}, err
 	}
+	mt.e.dropAnswers() // they hold the names as they were
 	after := l.Current()
 	for _, t := range replace {
 		out.Tables = append(out.Tables, result(m, after, t))

@@ -1,0 +1,65 @@
+{
+  "artifact": "art-5933905251f0ba6fa5c8",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "app",
+      "id": "old",
+      "label": "Program up to 0.2.17"
+    },
+    {
+      "icon": "gateway",
+      "id": "gw",
+      "label": "Gateway"
+    },
+    {
+      "icon": "web",
+      "id": "page",
+      "label": "Web page"
+    },
+    {
+      "icon": "app",
+      "id": "new",
+      "label": "Newer program"
+    }
+  ],
+  "steps": [
+    {
+      "from": "old",
+      "text": "sign in with a key",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "changed",
+      "reply": true,
+      "text": "session, without the page's field",
+      "to": "old"
+    },
+    {
+      "from": "page",
+      "text": "sign in, with the header of a page",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "reply": true,
+      "text": "session and page_secret",
+      "to": "page"
+    },
+    {
+      "from": "new",
+      "text": "sign in with a key",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "new",
+      "reply": true,
+      "text": "session, a field it does not know is passed over",
+      "to": "new"
+    }
+  ],
+  "text": "1. Program up to 0.2.17 → Gateway: sign in with a key\n2. Gateway → Program up to 0.2.17 (reply): session, without the page's field (changed)\n3. Web page → Gateway: sign in, with the header of a page\n4. Gateway → Web page (reply): session and page_secret\n5. Newer program → Gateway: sign in with a key\n6. Gateway → Newer program (reply): session, a field it does not know is passed over (new)",
+  "title": "Older programs sign in at a newer gateway"
+}

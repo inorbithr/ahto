@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,8 +46,28 @@ func TestP2PNetworkPrintsTheSignInFingerprint(t *testing.T) {
 	}
 	s := p2p.Settings{Dir: founder, Networks: []p2p.Network{{ID: "acme", Authority: p2p.Authority{Member: true}}}}
 	s.SetDefaults()
-	if got := signInFingerprint(s, s.Networks[0]); got != v2[1] {
-		t.Fatalf("signInFingerprint %q, printed %q", got, v2[1])
+	if got, err := signInFingerprint(s, s.Networks[0]); err != nil || got != v2[1] {
+		t.Fatalf("signInFingerprint %q, %v; printed %q", got, err, v2[1])
+	}
+
+	// The settings of a network that CreateNetwork made name its CA: the same line. With the CA of
+	// another network the file is not this one's, and that is said.
+	ca := regexp.MustCompile(`(?m)^ca: (\S+)$`).FindStringSubmatch(out)
+	if ca == nil {
+		t.Fatalf("no ca line:\n%s", out)
+	}
+	withCA := func(name, key string) string {
+		path := filepath.Join(dir, name+".yaml")
+		writeConfig(t, path, fmt.Sprintf("p2p:\n  dir: %s\n  networks:\n    - id: acme\n      ca: %s\n      authority: {member: true}\n", founder, key))
+		return path
+	}
+	if got := run(withCA("with-ca", ca[1]), "network", "--network", "acme"); !strings.Contains(got, "sign-in fingerprint: "+v2[1]+"\n") {
+		t.Fatalf("with its ca in the settings the founder must print the same sign-in fingerprint %s:\n%s", v2[1], got)
+	}
+	stranger := s
+	stranger.Networks = []p2p.Network{{ID: "acme", CA: otherCA(t), Authority: p2p.Authority{Member: true}}}
+	if got, err := signInFingerprint(stranger, stranger.Networks[0]); err == nil || got != "" {
+		t.Fatalf("a genesis of another CA: %q, %v; want an error", got, err)
 	}
 
 	// A member: the log of the network is here; the identity log's entries arrive by sync
@@ -84,8 +106,8 @@ func TestP2PNetworkPrintsTheSignInFingerprint(t *testing.T) {
 	if !strings.Contains(out, "sign-in fingerprint: "+v2[1]+"\n") {
 		t.Fatalf("the member must print the founder's sign-in fingerprint %s:\n%s", v2[1], out)
 	}
-	if got := signInFingerprint(ms, ms.Networks[0]); got != founded.Fingerprint() {
-		t.Fatalf("member reads %q, founder %q", got, founded.Fingerprint())
+	if got, err := signInFingerprint(ms, ms.Networks[0]); err != nil || got != founded.Fingerprint() {
+		t.Fatalf("member reads %q, %v; founder %q", got, err, founded.Fingerprint())
 	}
 
 	// Written once, never over a different genesis: another network's genesis is refused and
@@ -110,4 +132,14 @@ func TestP2PNetworkPrintsTheSignInFingerprint(t *testing.T) {
 	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
 		t.Fatal("the refused genesis changed the file")
 	}
+}
+
+// otherCA is the text of a CA key nobody uses.
+func otherCA(t *testing.T) string {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p2p.FormatCA(pub)
 }
