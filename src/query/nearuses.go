@@ -40,7 +40,8 @@ func (r *Repo) nearKey(commit git.OID) string { return r.Row.RepoID + "\x00" + s
 // more than quickUsesBlobs files: those questions read the tables whole.
 func (r *Repo) IndexNear(ctx context.Context, commit git.OID) error {
 	was := r.hu.Load()
-	if was == nil {
+	final := was != nil
+	if !final {
 		was = r.was.Load()
 	}
 	if head, ok := r.heads.Get("commit"); !ok || head == commit || was == nil {
@@ -70,7 +71,9 @@ func (r *Repo) IndexNear(ctx context.Context, commit git.OID) error {
 	if hf, hu := at.hf.Load(), at.hu.Load(); hf != nil && hu != nil {
 		i = nearIndex{hf, hu}
 	}
-	n.kept.Add(key, i)
+	if i.hu != nil || final { // far from the state before says nothing about the newest head
+		n.kept.Add(key, i)
+	}
 	return nil
 }
 
