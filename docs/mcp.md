@@ -451,7 +451,7 @@ Outside this repository an agent needs the server registered and the skill insta
 already there. The table above says where each goes.
 
 ```sh
-ahto setup --dry-run              # say what it would do, change nothing
+ahto setup --dry-run              # say what it would do; change nothing, sign in nowhere
 ahto setup                        # every agent found
 ahto setup --agent cursor         # one agent; repeat the flag for more
 ahto setup --mcp-url http://127.0.0.1:9090/mcp
