@@ -234,22 +234,22 @@ func (c Client) Latest(ctx context.Context) (Release, error) {
 //     statement it was installed under, and move the new one over target
 //
 // Nothing replaces target until all of that passed. want, when set, is the release asked
-// for. It returns the version the new binary reports.
-func (c Client) Install(ctx context.Context, from, name, target, want string) (string, error) {
+// for.
+func (c Client) Install(ctx context.Context, from, name, target, want string) (Installed, error) {
 	rel, err := c.statement(ctx, from, want)
 	if err != nil {
-		return "", err
+		return Installed{}, err
 	}
 	s := rel.Statement
 	if want == "" {
 		want = s.Tag
 	}
 	if cur := c.Current; IsTag(cur) && semver.Compare(s.Tag, cur) < 0 && !c.AllowDowngrade {
-		return "", fmt.Errorf("%s is older than the running %s: an upgrade never goes back; to install it on purpose run `ahto upgrade --version %s --allow-downgrade`", s.Tag, cur, s.Tag)
+		return Installed{}, fmt.Errorf("%s is older than the running %s: an upgrade never goes back; to install it on purpose run `ahto upgrade --version %s --allow-downgrade`", s.Tag, cur, s.Tag)
 	}
 	wantBin, ok := s.Binaries[PlatformKey(name)]
 	if !ok {
-		return "", fmt.Errorf("the signed statement of %s has no binary for %s", s.Tag, PlatformKey(name))
+		return Installed{}, fmt.Errorf("the signed statement of %s has no binary for %s", s.Tag, PlatformKey(name))
 	}
 	sum, err := sumFor(rel.Sums, name)
 	if err != nil {
@@ -257,12 +257,12 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 			// Releases up to v0.1.5 have only the raw ahto-<os>-<arch>; this client reads archives.
 			err = fmt.Errorf("%w (releases before the archive layout, v0.1.5 and older, have only raw binaries: install one with the scripts/get.sh of that release)", err)
 		}
-		return "", err
+		return Installed{}, err
 	}
 	dir := filepath.Dir(target)
 	arc, err := os.CreateTemp(dir, ".ahto-upgrade-*")
 	if err != nil {
-		return "", fmt.Errorf("cannot write in %s (%w); ahto upgrade never uses sudo: install into a directory you own with scripts/get.sh --bin-dir", dir, err)
+		return Installed{}, fmt.Errorf("cannot write in %s (%w); ahto upgrade never uses sudo: install into a directory you own with scripts/get.sh --bin-dir", dir, err)
 	}
 	defer func() { _ = os.Remove(arc.Name()) }()
 	h := sha256.New()
@@ -272,16 +272,16 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 		err = cerr
 	}
 	if err != nil {
-		return "", err
+		return Installed{}, err
 	}
 	c.report("verify")
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
-		return "", fmt.Errorf("%s does not match SHA256SUMS (got %s, want %s); nothing was replaced", name, got, sum)
+		return Installed{}, fmt.Errorf("%s does not match SHA256SUMS (got %s, want %s); nothing was replaced", name, got, sum)
 	}
 	c.report("unpack")
 	tmp, err := unpack(arc.Name(), dir, binaryName(name))
 	if err != nil {
-		return "", fmt.Errorf("%s: %w; nothing was replaced", name, err)
+		return Installed{}, fmt.Errorf("%s: %w; nothing was replaced", name, err)
 	}
 	done := false
 	defer func() {
@@ -290,11 +290,11 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 		}
 	}()
 	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // the new ahto must be executable, as get.sh installs it
-		return "", err
+		return Installed{}, err
 	}
 	c.report("check") // the binary's hash against the statement, then --version
 	if err := sameHash(tmp, wantBin, "the unpacked binary"); err != nil {
-		return "", err
+		return Installed{}, err
 	}
 	versionOf := version
 	if c.versionOf != nil {
@@ -302,34 +302,42 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	}
 	got, err := versionOf(ctx, tmp)
 	if err != nil {
-		return "", fmt.Errorf("the downloaded %s does not run on this machine: %w; nothing was replaced", name, err)
+		return Installed{}, fmt.Errorf("the downloaded %s does not run on this machine: %w; nothing was replaced", name, err)
 	}
 	if got != want {
-		return "", fmt.Errorf("the downloaded %s says it is %s, not %s; nothing was replaced", name, got, want)
+		return Installed{}, fmt.Errorf("the downloaded %s says it is %s, not %s; nothing was replaced", name, got, want)
 	}
 	// Keeping the old binary may copy a whole file, so it comes first; the last hash and the
 	// rename then follow at once, with nothing slow between them.
 	kept, err := keepPrevious(target)
 	if err != nil {
-		return "", fmt.Errorf("could not keep the old binary as %s: %w; nothing was replaced", target+PreviousSuffix, err)
+		return Installed{}, fmt.Errorf("could not keep the old binary as %s: %w; nothing was replaced", target+PreviousSuffix, err)
 	}
 	if err := sameHash(tmp, wantBin, "the unpacked binary just before it replaces the old one"); err != nil {
 		kept.undo()
-		return "", err
+		return Installed{}, err
 	}
 	c.report("replace")
 	if err := replace(tmp, target); err != nil {
 		kept.undo()
-		return "", err
+		return Installed{}, err
 	}
 	done = true
 	kept.commit()
 	// The new binary is in place and was fully checked; a failure to record its statement
 	// only costs the next --rollback its proof, and is said.
+	in := Installed{Version: got, SHA256: wantBin}
 	if err := writeStatement(target, rel.Raw, rel.Sig); err != nil {
-		return got, &NotRecordedError{Err: err}
+		return in, &NotRecordedError{Err: err}
 	}
-	return got, nil
+	return in, nil
+}
+
+// Installed is the binary Install or Rollback put in place.
+type Installed struct {
+	Version string
+	// SHA256 is its sum in hex, from the signed statement it was checked against.
+	SHA256 string
 }
 
 // NotRecordedError is returned beside the installed version when the new binary is in place
@@ -545,43 +553,43 @@ func writeStatement(target string, raw, sig []byte) error {
 // Rollback puts target.previous back as target, once it checks out: the kept statement's
 // signature (and the revoked list), then the hash of the kept binary against its
 // binary-sha256. It does not trust the name target.previous. A rollback is an explicit
-// downgrade, so the downgrade rule does not apply, the signature does. It returns the tag
-// the restored binary was installed as.
-func (t Trust) Rollback(target, goos, goarch string) (string, error) {
+// downgrade, so the downgrade rule does not apply, the signature does. Its version is
+// the tag the restored binary was installed as.
+func (t Trust) Rollback(target, goos, goarch string) (Installed, error) {
 	prev := target + PreviousSuffix
 	fi, err := os.Lstat(prev)
 	if err != nil {
-		return "", fmt.Errorf("there is no %s to go back to", prev)
+		return Installed{}, fmt.Errorf("there is no %s to go back to", prev)
 	}
 	if !fi.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is not a regular file (a link or a directory was put there); it is not restored", prev)
+		return Installed{}, fmt.Errorf("%s is not a regular file (a link or a directory was put there); it is not restored", prev)
 	}
 	raw, err1 := os.ReadFile(prev + ReleaseSuffix)
 	sig, err2 := os.ReadFile(prev + SigSuffix)
 	if err1 != nil || err2 != nil {
-		return "", fmt.Errorf("%s has no kept signed statement (it was installed before releases were signed): reinstall with `ahto upgrade --version vX.Y.Z --allow-downgrade`", prev)
+		return Installed{}, fmt.Errorf("%s has no kept signed statement (it was installed before releases were signed): reinstall with `ahto upgrade --version vX.Y.Z --allow-downgrade`", prev)
 	}
 	if _, err := t.Signer(raw, sig); err != nil {
-		return "", fmt.Errorf("the kept statement of %s is refused: %w", prev, err)
+		return Installed{}, fmt.Errorf("the kept statement of %s is refused: %w", prev, err)
 	}
 	s, err := ParseStatement(raw)
 	if err != nil {
-		return "", fmt.Errorf("the kept statement of %s: %w", prev, err)
+		return Installed{}, fmt.Errorf("the kept statement of %s: %w", prev, err)
 	}
 	want, ok := s.Binaries[goos+"-"+goarch]
 	if !ok {
-		return "", fmt.Errorf("the kept statement has no binary for %s-%s", goos, goarch)
+		return Installed{}, fmt.Errorf("the kept statement has no binary for %s-%s", goos, goarch)
 	}
 	if err := sameHash(prev, want, prev); err != nil {
-		return "", fmt.Errorf("%w (the file was changed after it was kept)", err)
+		return Installed{}, fmt.Errorf("%w (the file was changed after it was kept)", err)
 	}
 	if err := replace(prev, target); err != nil {
-		return "", err
+		return Installed{}, err
 	}
 	// The restored binary now owns the statement it was installed under; nothing is kept behind it.
 	_ = os.Rename(prev+ReleaseSuffix, target+ReleaseSuffix)
 	_ = os.Rename(prev+SigSuffix, target+SigSuffix)
-	return s.Tag, nil
+	return Installed{Version: s.Tag, SHA256: want}, nil
 }
 
 // unpack writes the file named bin (ahto, or ahto.exe) of the archive, a .tar.gz or a .zip,

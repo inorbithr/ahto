@@ -501,3 +501,32 @@ Diagram: art-1a378fef76c28609b96d (artifacts/diagrams/gate-files-need-the-owners
   rules of `main`. Proof: #2011 changed one comment line in `.github/ISSUE_TEMPLATE/config.yml`. With
   every other check green, GitHub reported `BLOCKED` before the owner's yes and `CLEAN` after it
   (run 51227647620, attempts 1 and 2). It was closed without merging.
+
+## 2026-12-29: the tests of the task store run beside each other
+
+Diagram: none (tests only, nothing between parts changed)
+
+- Asked: the Windows build stopped a pull request that did not touch `src/task`. `go test` ends a
+  package after 10 minutes, and `src/task` was at 603 s and still going. Its other runs of that day
+  took 324 to 383 s; this machine was about half as fast (`src/lake` 9.2 s against 4.1 to 4.6 s).
+- Found: 2 of the 164 tests said `t.Parallel()`. Nearly every one opens a store of its own and waits
+  for the disk. A longer limit would only have hidden that.
+- Built: 138 of the 151 tests that take 20 ms or more run in parallel. Alone stay the two that set the
+  environment or the global log, the one that holds a tree of 10,000 tasks to a time limit, and ten that
+  sleep a moment and then trust that a watcher has read its place. The lease tokens the helpers remember
+  are kept per test: they were kept per session label, and most tests use the same labels.
+- Measured on an Apple M4 Pro with other work on it, whole package: 65 s before; 57 s with two at once,
+  31 s with four.
+- On Windows that alone was not enough: 311 s in the pull request's own run. A run with each test's time, on
+  a branch that is not merged, showed that all tests are slow, not one: each makes a new store, and that
+  runs every migration, which waits for the disk each time. So a test now starts from a copy of an empty
+  store that is made once in a run (`newPath`). `TestNewPathIsANewStore` holds that a copy has the schema
+  `Open` makes and that two copies are two nodes.
+
+  | src/task on `windows-2025`, 4 cores | test files on C: (as today) | on D: |
+  |---|---|---|
+  | before | 429 s | 250 s |
+  | in parallel | 306 s | 187 s |
+  | in parallel, from a copy | 96 s | 100 s |
+
+  One run of each. With the copy the disk makes no difference any more, so the workflow stays as it is.

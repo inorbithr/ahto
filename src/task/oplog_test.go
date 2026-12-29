@@ -154,6 +154,7 @@ func TestCheckOpScope(t *testing.T) {
 // Ops written before scopes verify and import with their ids unchanged, and export back
 // byte for byte.
 func TestOldLogFixtureImports(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st := openStore(t)
 	var ops []*taskv1.Op
@@ -184,6 +185,7 @@ func TestOldLogFixtureImports(t *testing.T) {
 
 // An op already in the file when the columns arrive reads back with empty v3 fields.
 func TestOldRowReadsAsV1(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	o := v1Create()
@@ -204,6 +206,7 @@ func TestOldRowReadsAsV1(t *testing.T) {
 // A scoped op keeps its fields through the proto, and Import refuses it, whether its id
 // is right or its scope was changed.
 func TestScopedOpProtoAndImportRefused(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := v3Task()
 	root.ID = root.hash()
@@ -223,6 +226,7 @@ func TestScopedOpProtoAndImportRefused(t *testing.T) {
 
 // A node's own writes stay v1 until a network exists to chain them.
 func TestLocalWritesStayV1(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	if _, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "local"}); err != nil {

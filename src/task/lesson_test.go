@@ -28,8 +28,8 @@ const (
 	lessonGlob = "src/rounding/**"
 )
 
-func lessonNote(session string) *taskv1.NoteRoleRequest {
-	n := note(session, "lesson", lessonDo)
+func lessonNote(t testing.TB, session string) *taskv1.NoteRoleRequest {
+	n := note(t, session, "lesson", lessonDo)
 	n.When = &taskv1.RoleWhen{Files: []string{lessonGlob}}
 	n.Said = lessonSaid
 	n.Refs = []*taskv1.RoleRef{{Kind: "history", Ref: "row-17"}}
@@ -41,10 +41,10 @@ func lessonNote(session string) *taskv1.NoteRoleRequest {
 func lessonStore(t testing.TB, session string) *Store {
 	t.Helper()
 	st := roleStore(t, "", newClock())
-	if _, err := claimT(st, t.Context(), claim(session)); err != nil {
+	if _, err := claimT(t, st, t.Context(), claim(t, session)); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []*taskv1.NoteRoleRequest{note(session, "decision", "keep it small"), lessonNote(session), note(session, "decision", "and simple")} {
+	for _, n := range []*taskv1.NoteRoleRequest{note(t, session, "decision", "keep it small"), lessonNote(t, session), note(t, session, "decision", "and simple")} {
 		if _, err := st.NoteRole(t.Context(), n); err != nil {
 			t.Fatal(err)
 		}
@@ -64,20 +64,21 @@ func hasWords(t *testing.T, what string, m proto.Message, want bool) {
 }
 
 func TestLessonIsKeptWithItsFields(t *testing.T) {
+	t.Parallel()
 	st := roleStore(t, "", newClock())
 	ctx := t.Context()
-	if _, err := claimT(st, ctx, claim("l-keep")); err != nil {
+	if _, err := claimT(t, st, ctx, claim(t, "l-keep")); err != nil {
 		t.Fatal(err)
 	}
 	end := time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)
-	n := lessonNote("l-keep")
+	n := lessonNote(t, "l-keep")
 	n.When = &taskv1.RoleWhen{Start: true, Files: []string{lessonGlob}, Commands: []string{"git push"}, Tools: []string{"Edit"}, RepeatError: true}
 	n.ExpiresAt, n.Check = timestamppb.New(end), "rounding-check"
 	out, err := st.NoteRole(ctx, n)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := st.GetRole(ctx, &taskv1.GetRoleRequest{Project: "term", Name: "lead", Token: tokenOfSession("l-keep")})
+	got, err := st.GetRole(ctx, &taskv1.GetRoleRequest{Project: "term", Name: "lead", Token: tokenOfSession(t, "l-keep")})
 	if err != nil || len(got.GetRole().GetEntries()) != 1 || !proto.Equal(got.GetRole().GetEntries()[0], out.GetEntry()) {
 		t.Fatalf("read back = %v, %v; written %v", got, err, out)
 	}
@@ -87,7 +88,7 @@ func TestLessonIsKeptWithItsFields(t *testing.T) {
 		t.Fatalf("entry = %v", e)
 	}
 	// Without the owner's sentence it is a proposal, and its proof is what passed.
-	n = lessonNote("l-keep")
+	n = lessonNote(t, "l-keep")
 	n.Said, n.Refs = "", []*taskv1.RoleRef{{Kind: "test", Ref: "TestRound"}}
 	if out, err = st.NoteRole(ctx, n); err != nil || out.GetEntry().GetStanding() != "proposed" {
 		t.Fatalf("without said = %v, %v", out, err)
@@ -95,7 +96,7 @@ func TestLessonIsKeptWithItsFields(t *testing.T) {
 	// The same key replaces the older one, and drop takes it out.
 	n.Key = out.GetEntry().GetKey()
 	n.Text = "round as the report says"
-	d := note("l-keep", "drop", "")
+	d := note(t, "l-keep", "drop", "")
 	d.Key = n.Key
 	for _, step := range []struct {
 		req  *taskv1.NoteRoleRequest
@@ -112,9 +113,10 @@ func TestLessonIsKeptWithItsFields(t *testing.T) {
 }
 
 func TestLessonRefusals(t *testing.T) {
+	t.Parallel()
 	st := roleStore(t, "", newClock())
 	ctx := t.Context()
-	if _, err := claimT(st, ctx, claim("l-refuse")); err != nil {
+	if _, err := claimT(t, st, ctx, claim(t, "l-refuse")); err != nil {
 		t.Fatal(err)
 	}
 	long := func(n int) string { return strings.Repeat("ä", n) }
@@ -147,7 +149,7 @@ func TestLessonRefusals(t *testing.T) {
 		"scope project":        {func(n *taskv1.NoteRoleRequest) { n.Scope = "project" }, "cannot be shared"},
 		"a time that is none":  {func(n *taskv1.NoteRoleRequest) { n.ExpiresAt = &timestamppb.Timestamp{Nanos: -1} }, "expires_at"},
 	} {
-		n := lessonNote("l-refuse")
+		n := lessonNote(t, "l-refuse")
 		c.mod(n)
 		_, err := st.NoteRole(ctx, n)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
@@ -163,7 +165,7 @@ func TestLessonRefusals(t *testing.T) {
 		"expires":  func(n *taskv1.NoteRoleRequest) { n.ExpiresAt = timestamppb.Now() },
 		"check":    func(n *taskv1.NoteRoleRequest) { n.Check = "x" },
 	} {
-		n := note("l-refuse", "decision", "x")
+		n := note(t, "l-refuse", "decision", "x")
 		mod(n)
 		if _, err := st.NoteRole(ctx, n); err == nil || !strings.Contains(err.Error(), "for the kind lesson only") {
 			t.Errorf("%s on a decision: %v", name, err)
@@ -175,7 +177,7 @@ func TestLessonRefusals(t *testing.T) {
 		"said": func(n *taskv1.NoteRoleRequest) { n.Said = "use " + secret },
 		"when": func(n *taskv1.NoteRoleRequest) { n.When.Commands = []string{"push " + secret} },
 	} {
-		n := lessonNote("l-refuse")
+		n := lessonNote(t, "l-refuse")
 		mod(n)
 		if out, err := st.NoteRole(ctx, n); err != nil || !out.GetMasked() || strings.Contains(protojson.Format(out), secret) {
 			t.Errorf("a secret in %s: %v, %v", name, out, err)
@@ -186,11 +188,12 @@ func TestLessonRefusals(t *testing.T) {
 // One test for each way out: without the holder's token the words are in no answer, and the
 // answer says how many it left out. That holds for the admin grant too, which has the full view.
 func TestLessonWaysOut(t *testing.T) {
+	t.Parallel()
 	st := lessonStore(t, "l-out")
 	full := true
 	srv := NewServer(st, nil).WithRoleView(func(context.Context) bool { return full })
 	ctx := t.Context()
-	tok := tokenOfSession("l-out")
+	tok := tokenOfSession(t, "l-out")
 	get := func(mod func(*taskv1.GetRoleRequest)) *taskv1.Role {
 		t.Helper()
 		req := &taskv1.GetRoleRequest{Project: "term", Name: "lead"}
@@ -304,7 +307,7 @@ func TestLessonWaysOut(t *testing.T) {
 		}
 	})
 	t.Run("ReleaseRole and the next claim", func(t *testing.T) {
-		req := &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "l-out", Token: tok, Epoch: epochOfSession("l-out")}
+		req := &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "l-out", Token: tok, Epoch: epochOfSession(t, "l-out")}
 		for range 2 { // the second finds the role free, and asks for no token
 			out, err := srv.ReleaseRole(ctx, req)
 			if err != nil || out.GetRole().GetLessonsWithheld() != 1 {
@@ -314,12 +317,12 @@ func TestLessonWaysOut(t *testing.T) {
 		}
 		// Whoever held the role before is not its holder now.
 		hasWords(t, "the old token", get(func(r *taskv1.GetRoleRequest) { r.Token = tok }), false)
-		next, err := claimT(st, ctx, claim("l-next"))
+		next, err := claimT(t, st, ctx, claim(t, "l-next"))
 		if err != nil || !strings.Contains(strings.Join(next.GetEntryKinds(), " "), "lesson") {
 			t.Fatalf("next claim = %v, %v", next, err)
 		}
 		hasWords(t, "the next holder's claim", next, true)
-		again, err := st.ClaimRole(ctx, claim("l-next"))
+		again, err := st.ClaimRole(ctx, claim(t, "l-next"))
 		if err != nil || !again.GetRenewed() || len(again.GetEntryKinds()) == 0 {
 			t.Fatalf("a renewal = %v, %v", again, err)
 		}
@@ -330,9 +333,10 @@ func TestLessonWaysOut(t *testing.T) {
 // Only a comment carries a role event (roleOpsQuery, op.lesson). An imported op of another kind whose
 // body looks like one is no entry of the role: no answer counts it, and the holder does not get it.
 func TestLessonIsACommentOnly(t *testing.T) {
+	t.Parallel()
 	st := lessonStore(t, "l-kind")
 	ctx := t.Context()
-	o := roleOp(t, "far", 1, st.wall(), &roleEvent{Event: "note", By: "l-kind", Epoch: epochOfSession("l-kind"), Kind: entryLesson, Key: "l-1", Text: "not an entry"})
+	o := roleOp(t, "far", 1, st.wall(), &roleEvent{Event: "note", By: "l-kind", Epoch: epochOfSession(t, "l-kind"), Kind: entryLesson, Key: "l-1", Text: "not an entry"})
 	o.Kind = "move"
 	o.ID = o.hash()
 	if _, err := st.Import(ctx, &taskv1.ImportRequest{Export: &taskv1.TaskExport{Format: Format, Ops: []*taskv1.Op{o.proto()}}}); err != nil {
@@ -340,7 +344,7 @@ func TestLessonIsACommentOnly(t *testing.T) {
 	}
 	for name, req := range map[string]*taskv1.GetRoleRequest{
 		"no token":  {Project: "term", Name: "lead"},
-		"the token": {Project: "term", Name: "lead", Token: tokenOfSession("l-kind")},
+		"the token": {Project: "term", Name: "lead", Token: tokenOfSession(t, "l-kind")},
 	} {
 		out, err := st.GetRole(ctx, req)
 		if err != nil {
@@ -360,6 +364,7 @@ func TestLessonIsACommentOnly(t *testing.T) {
 // A backup: the default export says what it left out, one with include_private brings every
 // lesson into an empty store.
 func TestLessonBackupAndRestore(t *testing.T) {
+	t.Parallel()
 	src := lessonStore(t, "l-backup")
 	ctx := t.Context()
 	read := &taskv1.GetRoleRequest{Project: "term", Name: "lead", IncludePrivate: true}
@@ -390,7 +395,7 @@ func TestLessonBackupAndRestore(t *testing.T) {
 	if _, err := part.Import(ctx, &taskv1.ImportRequest{Export: ex.GetExport()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := part.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim("l-backup-2"), Reason: "test"}); err != nil {
+	if _, err := part.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim(t, "l-backup-2"), Reason: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	fold := func(st *Store) *roleState {
@@ -409,9 +414,10 @@ func TestLessonBackupAndRestore(t *testing.T) {
 // gone proves no guess; and an import takes no lesson without its random bytes, nor a shape a
 // note could not have.
 func TestLessonRandomBytesAndImport(t *testing.T) {
+	t.Parallel()
 	st := lessonStore(t, "l-salt")
 	ctx := t.Context()
-	n := lessonNote("l-salt")
+	n := lessonNote(t, "l-salt")
 	n.Key = "same"
 	salts := map[string]bool{}
 	for range 2 {
@@ -477,6 +483,7 @@ func TestLessonLeavesOlderEventsAsTheyWere(t *testing.T) {
 
 // The words are in no table the tasks are read from: a role is no task.
 func TestLessonIsInNoTaskRead(t *testing.T) {
+	t.Parallel()
 	st := lessonStore(t, "l-task")
 	ctx := t.Context()
 	p := add(t, st, "", "project")
@@ -503,6 +510,7 @@ func TestLessonIsInNoTaskRead(t *testing.T) {
 // Over the gateway: REST takes the token in a body, no tool names include_private, and the log
 // of MCP calls keeps no lesson.
 func TestLessonOverTheGateway(t *testing.T) {
+	t.Parallel()
 	st := lessonStore(t, "l-gate")
 	local, err := NewServer(st, nil).Local()
 	if err != nil {
@@ -516,7 +524,7 @@ func TestLessonOverTheGateway(t *testing.T) {
 	t.Cleanup(g.Close)
 	hs := httptest.NewServer(g.Router())
 	t.Cleanup(hs.Close)
-	raw, _ := json.Marshal(map[string]string{"project": "term", "name": "lead", "token": tokenOfSession("l-gate")})
+	raw, _ := json.Marshal(map[string]string{"project": "term", "name": "lead", "token": tokenOfSession(t, "l-gate")})
 	post, err := http.NewRequestWithContext(t.Context(), http.MethodPost, hs.URL+"/v1/roles/read", strings.NewReader(string(raw)))
 	if err != nil {
 		t.Fatal(err)
@@ -541,10 +549,10 @@ func TestLessonOverTheGateway(t *testing.T) {
 	}
 	session := testmcp.Session(t, hs.URL+"/mcp", nil)
 	for tool, args := range map[string]any{
-		"task_get_role":     map[string]any{"project": "term", "name": "lead", "token": tokenOfSession("l-gate")},
+		"task_get_role":     map[string]any{"project": "term", "name": "lead", "token": tokenOfSession(t, "l-gate")},
 		"task_list_history": map[string]any{"include_private": true},
 		"task_export":       json.RawMessage(`{"include\u005fprivate": true}`), // the same name to a JSON reader
-		"task_note_role":    map[string]any{"project": "term", "name": "lead", "session": "l-gate", "epoch": 1, "token": tokenOfSession("l-gate"), "kind": "lesson", "text": "x", "when": lessonDo},
+		"task_note_role":    map[string]any{"project": "term", "name": "lead", "session": "l-gate", "epoch": 1, "token": tokenOfSession(t, "l-gate"), "kind": "lesson", "text": "x", "when": lessonDo},
 		"task_claim_role":   map[string]any{"project": "term", "name": "lead", "session": "l-gate", "epoch": lessonDo},
 	} {
 		if _, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args}); err != nil {
@@ -583,6 +591,7 @@ func TestLessonOverTheGateway(t *testing.T) {
 // write token, wherever the caller sits: a loopback socket proves nothing behind a proxy (ADR
 // 0071). A read that does not ask for them is served as before.
 func TestLessonOnAGatewayOpenToTheNetwork(t *testing.T) {
+	t.Parallel()
 	const writeToken = "test-write-token"
 	for _, remote := range []bool{true, false} {
 		st := lessonStore(t, "l-open")
@@ -647,10 +656,10 @@ func TestLessonOnAGatewayOpenToTheNetwork(t *testing.T) {
 
 func BenchmarkRoleNoteLesson(b *testing.B) {
 	st := roleStore(b, "", newClock())
-	if _, err := claimT(st, b.Context(), claim("l-bench")); err != nil {
+	if _, err := claimT(b, st, b.Context(), claim(b, "l-bench")); err != nil {
 		b.Fatal(err)
 	}
-	req := lessonNote("l-bench")
+	req := lessonNote(b, "l-bench")
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := st.NoteRole(b.Context(), req); err != nil {
@@ -662,15 +671,15 @@ func BenchmarkRoleNoteLesson(b *testing.B) {
 // BenchmarkRoleGet500Lessons reads a role with 500 lessons.
 func BenchmarkRoleGet500Lessons(b *testing.B) {
 	st := roleStore(b, filepath.Join(b.TempDir(), "tasks.duckdb"), newClock())
-	if _, err := claimT(st, b.Context(), claim("l-500")); err != nil {
+	if _, err := claimT(b, st, b.Context(), claim(b, "l-500")); err != nil {
 		b.Fatal(err)
 	}
 	for range 500 {
-		if _, err := st.NoteRole(b.Context(), lessonNote("l-500")); err != nil {
+		if _, err := st.NoteRole(b.Context(), lessonNote(b, "l-500")); err != nil {
 			b.Fatal(err)
 		}
 	}
-	req := &taskv1.GetRoleRequest{Project: "term", Name: "lead", Token: tokenOfSession("l-500")}
+	req := &taskv1.GetRoleRequest{Project: "term", Name: "lead", Token: tokenOfSession(b, "l-500")}
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := st.GetRole(b.Context(), req); err != nil {

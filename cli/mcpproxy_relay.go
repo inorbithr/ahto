@@ -311,7 +311,7 @@ func (p *mcpProxy) whileDown(ctx context.Context, msg []byte, out io.Writer, d *
 	wctx, cancel := context.WithTimeout(ctx, p.wait)
 	defer cancel()
 	err := p.policy.Do(wctx, func() (bool, error) {
-		p.hdr, p.session = nil, ""
+		p.session = "" // a new gateway does not know it; the sign-in it may, and refuses it if not
 		err := p.call(wctx, msg, out)
 		var dd *gatewayDown
 		if err != nil && errors.As(err, &dd) {
@@ -381,7 +381,7 @@ func (p *mcpProxy) watch(ctx context.Context) {
 			if !p.servedFrom {
 				return false, nil // a call already brought the tools
 			}
-			p.hdr, p.session = nil, ""
+			p.session = "" // a new gateway does not know it; the sign-in it may, and refuses it if not
 			err := p.refreshTools(bctx)
 			var d *gatewayDown
 			return err != nil && errors.As(err, &d), err
