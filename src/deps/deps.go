@@ -6,12 +6,19 @@
 package deps
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
+	"runtime"
+	"runtime/debug"
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/inorbithr/ahto/src/filerole"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // Ecosystem names, spelled as OSV spells them.
@@ -121,11 +128,28 @@ const NamePattern = `^(go\.mod|package-lock\.json|npm-shrinkwrap\.json|yarn\.loc
 	`poetry\.lock|uv\.lock|Pipfile\.lock|requirements([._-][A-Za-z0-9._-]*)?\.txt|composer\.lock|Gemfile\.lock|` +
 	`package\.json|Cargo\.toml|pyproject\.toml|Pipfile|composer\.json)$`
 
+// notItself is an error when a file is not what its name says: a line-based format would give
+// no package and no error for it.
+func notItself(data []byte) error {
+	if _, _, ok := git.ParseLFSPointer(data); ok {
+		return errors.New("a Git LFS pointer, not the file")
+	}
+	if bytes.HasPrefix(data, []byte("<<<<<<< ")) || bytes.Contains(data, []byte("\n<<<<<<< ")) {
+		return errors.New("holds a merge conflict")
+	}
+	return nil
+}
+
 // Parse reads the manifest at p. Every dependency it returns has Path set to p and a
 // version; a package the manifest does not pin to one version is left out.
 func Parse(p string, data []byte, sib Sibling) (_ []Dependency, err error) {
 	defer func() { // a fault of a reader is an error of this file
 		if r := recover(); r != nil {
+			kind := fmt.Sprintf("%T", r)
+			if e, ok := r.(runtime.Error); ok { // Go's own words: an index, a type, never what the file holds
+				kind = e.Error()
+			}
+			log.Error().Str("manifest", p).Str("fault", kind).Bytes("stack", debug.Stack()).Msg("deps: a manifest reader failed; the file counts as not read")
 			err = fmt.Errorf("%s: could not be read", p)
 		}
 	}()
@@ -137,7 +161,10 @@ func Parse(p string, data []byte, sib Sibling) (_ []Dependency, err error) {
 		if !k.re.MatchString(base) {
 			continue
 		}
-		ds, err := k.parse(data, sib)
+		ds, err := []Dependency(nil), notItself(data)
+		if err == nil {
+			ds, err = k.parse(data, sib)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}

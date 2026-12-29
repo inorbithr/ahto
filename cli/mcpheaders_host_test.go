@@ -308,13 +308,13 @@ func TestHostAgentKeyNeedsThePin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fp := signInFingerprint(p2pCfg.P2P, n); fp != hs.pin.network {
-			t.Fatalf("p2p network prints sign-in fingerprint %q, the challenge names %q", fp, hs.pin.network)
+		if fp, err := signInFingerprint(p2pCfg.P2P, n); err != nil || fp != hs.pin.network {
+			t.Fatalf("p2p network prints sign-in fingerprint %q (%v), the challenge names %q", fp, err, hs.pin.network)
 		}
 		member := p2pCfg.P2P
 		member.Dir = t.TempDir() // a node that did not found the network: no genesis file here
-		if fp := signInFingerprint(member, n); fp != "" {
-			t.Fatalf("a node with no genesis file reported sign-in fingerprint %q", fp)
+		if fp, err := signInFingerprint(member, n); err != nil || fp != "" {
+			t.Fatalf("a node with no genesis file reported sign-in fingerprint %q (%v)", fp, err)
 		}
 		// The peer id alone is enough: the challenge is for that node only. Setup shows the
 		// network it signed into, which is the one `p2p network` prints.

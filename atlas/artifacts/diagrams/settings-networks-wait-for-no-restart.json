@@ -1,0 +1,93 @@
+{
+  "artifact": "art-fa2e799ab3ed3c87b566",
+  "edges": [
+    {
+      "from": "op",
+      "label": "reload",
+      "style": "call",
+      "to": "p2p"
+    },
+    {
+      "from": "op",
+      "style": "data",
+      "to": "file"
+    },
+    {
+      "from": "p2p",
+      "label": "what holds",
+      "state": "new",
+      "style": "data",
+      "to": "list"
+    },
+    {
+      "from": "file",
+      "label": "what is saved",
+      "style": "data",
+      "to": "list"
+    },
+    {
+      "from": "list",
+      "style": "data",
+      "to": "page"
+    }
+  ],
+  "height": 286,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "saves the file and reloads",
+      "h": 70,
+      "id": "op",
+      "kind": "app",
+      "name": "Found, join, leave, on, off",
+      "w": 260,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "networks as their nodes run them",
+      "h": 70,
+      "id": "p2p",
+      "kind": "gateway",
+      "name": "P2P service",
+      "state": "changed",
+      "w": 270,
+      "x": 380,
+      "y": 40
+    },
+    {
+      "detail": "p2p.networks",
+      "h": 70,
+      "id": "file",
+      "kind": "file",
+      "name": "Saved settings",
+      "w": 260,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "pending only when they differ",
+      "h": 70,
+      "id": "list",
+      "kind": "app",
+      "name": "Settings list",
+      "state": "changed",
+      "w": 270,
+      "x": 380,
+      "y": 200
+    },
+    {
+      "detail": "only when something waits",
+      "h": 70,
+      "id": "page",
+      "kind": "web",
+      "name": "Restart needed",
+      "w": 240,
+      "x": 750,
+      "y": 200
+    }
+  ],
+  "text": "Found, join, leave, on, off (saves the file and reloads)\nP2P service (networks as their nodes run them) (changed)\nSaved settings (p2p.networks)\nSettings list (pending only when they differ) (changed)\nRestart needed (only when something waits)\nFound, join, leave, on, off → P2P service: reload\nFound, join, leave, on, off → Saved settings\nP2P service → Settings list: what holds (new)\nSaved settings → Settings list: what is saved\nSettings list → Restart needed",
+  "title": "What the list of networks waits for",
+  "width": 1006
+}

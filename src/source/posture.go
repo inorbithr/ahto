@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
@@ -170,7 +171,29 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 	return v.(*query.CodeScan), nil
 }
 
-// warm reads the stats of every repository (the Repositories board), then the security
+// warmPage reads what else the page of the repository id opens with: its root folder and the stats of
+// its files. A snapshot is read once.
+func (s *Server) warmPage(st *state, id string) {
+	r, ok := st.repos[id]
+	if !ok || st.warmOf(id, "") != nil {
+		return
+	}
+	done := "page\x00" + id + "\x00" + r.Snapshot
+	if _, ok := s.kept.get(done); ok {
+		return
+	}
+	_, err := s.tree(s.ctx, st, r, &sourcev1.GetTreeRequest{Repo: id})
+	if err == nil {
+		err = s.warmStats(s.ctx, r)
+	}
+	if err != nil {
+		s.logger.Warn().Err(err).Str("repo", r.Row.DisplayName).Msg("source: page warm-up")
+		return
+	}
+	s.kept.add(done, true)
+}
+
+// warm reads the stats of every repository (the Repositories board) and its page (warmPage), then the security
 // analysis and the code scan of every repository's head, on a new manifest, one repository
 // at a time, so the first visitor finds them done. A repository whose snapshot an earlier
 // manifest already warmed is skipped: a scheduled sync that finds nothing new still
@@ -199,6 +222,7 @@ func (s *Server) warm(st *state) {
 			return
 		}
 		s.repoStats(s.ctx, st, row.RepoID)
+		s.warmPage(st, row.RepoID)
 		st.users.Done()
 	}
 	x := &Security{s: s}
