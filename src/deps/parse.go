@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"fmt"
+	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -122,8 +124,9 @@ func npmProject(sib Sibling) project {
 		return out
 	}
 	var p packageJSON
-	if json.Unmarshal(b, &p) != nil {
-		out.unread = true
+	exact, err := lockJSON(b, &p)
+	out.unread = !exact
+	if err != nil {
 		return out
 	}
 	out.direct = p.names()
@@ -131,7 +134,7 @@ func npmProject(sib Sibling) project {
 	return out
 }
 
-// lockJSON reads a JSON lockfile with its keys exactly as written, as its own tool does;
+// lockJSON reads a JSON lockfile or project file with its keys exactly as written, as its own tool does;
 // encoding/json takes "Dev" for "dev". A file that only encoding/json can read (a key twice)
 // is read by it, and exact is false: then no mark for development counts.
 func lockJSON(data []byte, v any) (exact bool, err error) {
@@ -170,6 +173,8 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 		for key, p := range lock.Packages { // the project itself and its workspaces
 			if !strings.Contains(key, "node_modules/") {
 				p.ships(pj.ships)
+			} else if path.Clean(key) != key || strings.HasPrefix(key, "../") || strings.Contains(key, `\`) {
+				exact = false // npm writes the plain form; another one names a folder the project's list does not
 			}
 		}
 		for key, p := range lock.Packages {
@@ -260,7 +265,11 @@ func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
 		DevDependencies      map[string]yaml.Node `yaml:"devDependencies"`
 		OptionalDependencies map[string]yaml.Node `yaml:"optionalDependencies"`
 	}
-	if err := yaml.Unmarshal(data, &lock); err != nil {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if err := doc.Decode(&lock); err != nil {
 		return nil, err
 	}
 	// direct is the version each project names, by package: a package the project names at
@@ -293,7 +302,7 @@ func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
 	// Lockfile versions 5 and 6 mark a package for development; 9 has no mark.
 	major, _, _ := strings.Cut(lock.Version.Value, ".")
 	marks, err := strconv.Atoi(major)
-	marked := err == nil && marks < 9
+	marked := err == nil && marks < 9 && !references(&doc)
 	var out []Dependency
 	for key, node := range lock.Packages {
 		name, v, ok := pnpmKey(key)
@@ -304,6 +313,12 @@ func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
 			Dev: marked && pnpmDev(node) && !ships[[2]string{name, v}] && !ships[[2]string{name, ""}]})
 	}
 	return out, nil
+}
+
+// references is whether a YAML file has a value by reference (*name). pnpm writes none, and
+// what stands behind one is not looked up here.
+func references(n *yaml.Node) bool {
+	return n.Kind == yaml.AliasNode || slices.ContainsFunc(n.Content, references)
 }
 
 // pnpmKey is the package and version of a key under packages: name@version (lockfile 6 and
@@ -384,6 +399,28 @@ func parseCargoLock(data []byte, _ Sibling) ([]Dependency, error) {
 	return out, nil
 }
 
+// tomlKeys are the keys pyProject reads.
+var tomlKeys = []string{"project", "dependencies", "optional-dependencies", "dependency-groups", "tool", "poetry",
+	"dev-dependencies", "group", "packages", "dev-packages"}
+
+// oddCase is whether a table has one of tomlKeys in another case, at any depth: Python's tools
+// pass over it, and the TOML reader here takes it for the key itself.
+func oddCase(v any) bool {
+	t, _ := v.(map[string]any)
+	for k, v := range t {
+		if l := strings.ToLower(k); l != k && slices.Contains(tomlKeys, l) || oddCase(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// readTOML reads a Python project file; false when it cannot be read as its own tool does.
+func readTOML(b []byte, v any) bool {
+	var all map[string]any
+	return toml.Unmarshal(b, v) == nil && toml.Unmarshal(b, &all) == nil && !oddCase(all)
+}
+
 // pyProject is the normalised names pyproject.toml (PEP 621 or Poetry) or Pipfile beside a
 // lockfile asks for.
 func pyProject(sib Sibling) project {
@@ -414,7 +451,7 @@ func pyProject(sib Sibling) project {
 				} `toml:"poetry"`
 			} `toml:"tool"`
 		}
-		if toml.Unmarshal(b, &p) != nil {
+		if !readTOML(b, &p) {
 			out.unread = true
 		} else {
 			for _, s := range p.Project.Dependencies {
@@ -450,7 +487,7 @@ func pyProject(sib Sibling) project {
 			Packages    map[string]any `toml:"packages"`
 			DevPackages map[string]any `toml:"dev-packages"`
 		}
-		if toml.Unmarshal(b, &p) != nil {
+		if !readTOML(b, &p) {
 			out.unread = true
 		} else {
 			for n := range p.Packages {
@@ -601,9 +638,9 @@ func parseComposerLock(data []byte, sib Sibling) ([]Dependency, error) {
 			Require    map[string]string `json:"require"`
 			RequireDev map[string]string `json:"require-dev"`
 		}
-		if json.Unmarshal(b, &c) != nil {
-			pj.unread = true
-		} else {
+		exact, err := lockJSON(b, &c)
+		pj.unread = !exact
+		if err == nil {
 			for n := range c.Require {
 				n = strings.ToLower(n)
 				pj.direct[n], pj.ships[n] = true, true

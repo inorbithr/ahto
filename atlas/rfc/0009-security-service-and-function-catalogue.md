@@ -1431,7 +1431,8 @@ Decided:
   A mark that cannot be read means shipped, and the rest of the file is still read.
 - The project file decides over the lock file. What `package.json`, `pyproject.toml`, `Pipfile`, `composer.json`, a
   workspace in the lock file or pnpm's own list names outside development is shipped. When the project file is there and
-  cannot be read, no mark counts. What a shipped package needs in turn is not worked out again: the lock file says it.
+  cannot be read as its own tool reads it, no mark counts, nor does one in a lock file with folders or values written in a
+  way the package manager does not write. What a shipped package needs in turn is not worked out again: the lock file says it.
 - A known exploited flaw, or an id or alias that starts with `MAL-`, is never `development`.
 - A finding set aside for another reason stays in that count and is not counted again as development.
 - The project's VEX summary counts development findings as before.

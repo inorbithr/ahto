@@ -95,6 +95,12 @@ func TestDevMarkIsTheFormatsOwn(t *testing.T) {
 		{"pyproject.toml decides", "poetry.lock", poetry("groups = [\"dev\"]\n"), "pyproject.toml", "[tool.poetry.dependencies]\nA = \"1\"\n", ""},
 		{"a poetry dev group", "poetry.lock", poetry("groups = [\"dev\"]\n"), "pyproject.toml", "[tool.poetry.group.dev.dependencies]\na = \"1\"\n", "a"},
 		{"Pipfile decides", "Pipfile.lock", `{"default":{},"develop":{"a":{"version":"==1.0.0"}}}`, "Pipfile", "[packages]\na = \"*\"\n", ""},
+		{"package.json, a list again in another case", "package-lock.json", v3(both), "package.json", `{"dependencies":{"a":"1"},"Dependencies":null}`, "b"},
+		{"package.json, a list twice", "package-lock.json", v3(both), "package.json", `{"dependencies":{"a":"1"},"dependencies":{}}`, ""},
+		{"a folder not in its plain form", "package-lock.json", v3(`"":{"dependencies":{"a":"1"}},"node_modules/b/../a":{"name":"a","version":"1.0.0","dev":true}`), "", "", ""},
+		{"pnpm, a value by reference", "pnpm-lock.yaml", "lockfileVersion: '6.0'\nx: &e\n  version: 1.0.0\ndependencies:\n  a:\n    <<: *e\npackages:\n  /a@1.0.0:\n    dev: true\n", "", "", ""},
+		{"pyproject.toml, a list again in another case", "poetry.lock", poetry("category = \"dev\"\n"), "pyproject.toml", "[project]\ndependencies = [\"a\"]\nDependencies = []\n", ""},
+		{"composer.json, a list again in another case", "composer.lock", `{"packages":[],"packages-dev":[{"name":"v/a","version":"1.0.0"}]}`, "composer.json", `{"require":{"v/a":"1"},"Require":null}`, ""},
 		{"composer.json decides", "composer.lock", `{"packages":[],"packages-dev":[{"name":"v/a","version":"1.0.0"},{"name":"v/b","version":"1.0.0"}]}`, "composer.json", `{"require":{"V/A":"1"}}`, "v/b"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
