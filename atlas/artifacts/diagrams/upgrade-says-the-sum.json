@@ -1,0 +1,95 @@
+{
+  "artifact": "art-a15927acbf7ff1bd43c6",
+  "edges": [
+    {
+      "from": "rel",
+      "label": "sum of the program",
+      "style": "data",
+      "to": "up"
+    },
+    {
+      "from": "up",
+      "label": "moves over",
+      "style": "flow",
+      "to": "bin"
+    },
+    {
+      "from": "up",
+      "label": "the same sum",
+      "state": "new",
+      "style": "data",
+      "to": "js"
+    },
+    {
+      "from": "js",
+      "label": "-o json",
+      "state": "new",
+      "style": "data",
+      "to": "app"
+    },
+    {
+      "from": "bin",
+      "label": "compared before a start",
+      "style": "flow",
+      "to": "app"
+    }
+  ],
+  "height": 286,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "RELEASE.txt, signed",
+      "h": 60,
+      "id": "rel",
+      "kind": "file",
+      "name": "Release",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "checks the statement and the program",
+      "h": 60,
+      "id": "up",
+      "kind": "app",
+      "name": "ahto upgrade",
+      "w": 210,
+      "x": 270,
+      "y": 120
+    },
+    {
+      "detail": "put in place, old one kept",
+      "h": 60,
+      "id": "bin",
+      "kind": "file",
+      "name": "The program",
+      "w": 190,
+      "x": 560,
+      "y": 30
+    },
+    {
+      "detail": "binary_sha256",
+      "h": 60,
+      "id": "js",
+      "kind": "file",
+      "name": "JSON answer",
+      "state": "new",
+      "w": 190,
+      "x": 560,
+      "y": 210
+    },
+    {
+      "detail": "starts only the program with this sum",
+      "h": 60,
+      "id": "app",
+      "kind": "app",
+      "name": "A caller",
+      "w": 210,
+      "x": 840,
+      "y": 120
+    }
+  ],
+  "text": "Release (RELEASE.txt, signed)\nahto upgrade (checks the statement and the program)\nThe program (put in place, old one kept)\nJSON answer (binary_sha256) (new)\nA caller (starts only the program with this sum)\nRelease → ahto upgrade: sum of the program\nahto upgrade → The program: moves over\nahto upgrade → JSON answer: the same sum (new)\nJSON answer → A caller: -o json (new)\nThe program → A caller: compared before a start",
+  "title": "Who learns the sum of an upgraded ahto",
+  "width": 1066
+}
