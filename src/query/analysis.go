@@ -208,6 +208,7 @@ func worse(a, b string) string {
 // not affected or accepted, with its evidence: it stays listed, and the reason counts it.
 // A finding in a development-only package (Finding.Development) is not graded either: the
 // reason names how many there are, with their severities.
+// When a manifest of the product was not read, the reason says so and A becomes "unknown".
 func (a *Analysis) Grade() (grade, reason string) {
 	var graded []Finding
 	dangerous, notAffected, accepted, lapsed, own := 0, 0, 0, 0, 0
@@ -277,10 +278,35 @@ func (a *Analysis) Grade() (grade, reason string) {
 	if lapsed > 0 {
 		reason += "; " + strconv.Itoa(lapsed) + " accepted but a fix is known, counted again"
 	}
+	if s := a.unread(); s != "" {
+		reason += "; " + s
+		if grade == "A" {
+			grade = "unknown" // what was not read may hold any flaw
+		}
+	}
 	if a.VEX.Error != "" {
 		reason += "; " + a.VEX.Source + " refused, none of its records apply: " + strings.ReplaceAll(a.VEX.Error, "\n", "; ")
 	}
 	return grade, reason
+}
+
+// unread says which of the product's manifests were not read, so their packages were not
+// checked; "" when all were. One outside the product (a test, an example) does not count.
+func (a *Analysis) unread() string {
+	n := 0
+	for _, m := range a.Manifests {
+		if m.Error != "" && filerole.NonProduct(m.Path) == "" {
+			n++
+		}
+	}
+	var out []string
+	if n > 0 {
+		out = append(out, words.Count(n, "manifest")+" could not be read")
+	}
+	if a.Truncated {
+		out = append(out, "only the first "+strconv.Itoa(MaxManifests)+" manifests and project files were read")
+	}
+	return strings.Join(out, ", ")
 }
 
 // readVEX reads the repository's VEX file at commit and marks the findings it is about. A

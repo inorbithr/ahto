@@ -182,7 +182,19 @@ How long a session lasts depends on the network's session profile, part of its p
 
 When a session ends, the gateway's log says why in one info line, `identity: session ended`, with the
 `session` id and the `credential` id (never the session's secret) and a `reason`: `signed_out`, `revoked`,
-`credential_removed`, `person_removed`, `person_suspended`, `rekey`, `idle`, `life` or `not_delivered`.
+`credential_removed`, `person_removed`, `person_suspended`, `rekey`, `idle`, `life`, `not_delivered` or
+`one_part` (a browser's session from before 0.2.16: sign in once more).
+
+**Which address.** A gateway on `127.0.0.1` holds `::1` at the same port too, so `localhost` reaches it either
+way. If another program is on that address, `ahto serve` does not start and says so.
+
+**How a session is sent.** A program gets one secret, in the `ahto_session` cookie of the answer (the
+`ahto-session` header over gRPC), and sends it back in that cookie or the `ahto-session` header. A web
+page gets the secret in two parts: the first in a cookie named after the
+gateway's port, which no script can read, the second in the answer (`session.page_secret`), which the
+page keeps in its own storage and sends in the `ahto-page` header, or on a WebSocket as the
+subprotocol `ahto-page.<part>` beside `ahto` (`mqtt` on `/mqtt`). A page's call needs both. A caller is
+a page when it sends `Origin`, `Sec-Fetch-Site` or `ahto-page` (`new` before the first sign-in).
 
 A coding agent signs in the same way: `ahto mcp-headers` signs in with the node's key, so by default
 the session carries the owner's rights, and prints the session as a header for the agent's MCP

@@ -183,6 +183,9 @@ type state struct {
 	// gone is closed when a newer state replaces this one.
 	gone  chan struct{}
 	users sync.WaitGroup
+	// cache keeps the answers of cached and the parts of others. It and arrows go on from state to
+	// state: a key names the version of the repository it is about (state.version), so a new
+	// snapshot of one repository leaves the answers about the others.
 	cache *lru
 	// lapses keeps whole time-lapses, the messages StreamTimeLapse sent (streams.go).
 	lapses *lru
@@ -460,6 +463,9 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 	slices.Sort(snaps)
 	st.snaps = strings.Join(snaps, " ")
 	s.keepVersions(ctx, st, prev, ms)
+	if prev != nil {
+		st.cache, st.arrows = prev.cache, prev.arrows
+	}
 	return st, nil
 }
 

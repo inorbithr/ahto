@@ -157,6 +157,10 @@ func PostureOf(a *Analysis, f PostureFacts) Posture {
 func findingsCheck(a *Analysis, grade, reason string, f PostureFacts) PostureCheck {
 	c := PostureCheck{Key: CheckFindings, Name: "Findings"}
 	level := map[string]CheckLevel{"A": LevelGood, "B": LevelGood, "C": LevelWatch, "D": LevelWatch, "E": LevelRisk, "F": LevelRisk}[grade]
+	unread := a.unread()
+	if unread != "" && level != LevelRisk && f.Feeds == FeedSynced {
+		level = LevelWatch // what was not read may hold any flaw
+	}
 	if level == "" {
 		c.Level, c.Answer, c.Why = LevelUnchecked, "Not checked yet", reason
 		return c
@@ -190,6 +194,9 @@ func findingsCheck(a *Analysis, grade, reason string, f PostureFacts) PostureChe
 		c.Answer = words.Count(n, "finding") + fmt.Sprintf(", %d exploited", kev)
 	default:
 		c.Answer = words.Count(n, "finding")
+	}
+	if unread != "" && n == 0 {
+		c.Answer = "Not all packages checked"
 	}
 	c.Why = reason
 	if fixable > 0 {

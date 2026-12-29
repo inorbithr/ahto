@@ -146,18 +146,14 @@ export function mergedAuthors(a: AuthorsAnswer): Person[] {
   return p;
 }
 
-/** A repository's people as two small calls: the top PEOPLE_SHOWN with the total, and the total of those active
- *  (one author asked for, only `total` read). Null when the lake does not serve ListAuthors. The window starts
- *  at a day's start so a second visit the same day is the same address, and kept. */
+/** A repository's top PEOPLE_SHOWN people with the total and how many are active, in one call the lake answers from
+ *  what it keeps for the head. Null when the lake does not serve ListAuthors. The window starts at a day's start so
+ *  a second visit the same day is the same address, and kept. */
 async function readPeople(repo: string, commit: string, now: number) {
   const day = 86_400_000;
   const since = Math.floor((now - ACTIVE_DAYS * day) / day) * day;
   try {
-    const [page, active] = await Promise.all([
-      listAuthors(repo, commit, "", undefined, undefined, PEOPLE_SHOWN),
-      listAuthors(repo, commit, "", since, undefined, 1),
-    ]);
-    return { page, active };
+    return await listAuthors(repo, commit, "", undefined, undefined, PEOPLE_SHOWN, since);
   } catch (e) {
     return unserved(e) ? null : Promise.reject(e);
   }
@@ -196,8 +192,8 @@ export async function loadRepoLake(
         })),
         now,
       ),
-      people: authors ? peopleFrom(authors.page) : null,
-      ...(authors ? { peopleTotal: Number(authors.page.total ?? 0), peopleActive: Number(authors.active.total ?? 0) } : {}),
+      people: authors ? peopleFrom(authors) : null,
+      ...(authors ? { peopleTotal: Number(authors.total ?? 0), peopleActive: Number(authors.active ?? 0) } : {}),
       filesTotal: Number(files.files),
       bytes: Number(files.bytes),
       lines: Number(files.lines),

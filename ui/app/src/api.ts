@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { perFrame } from "./frame.ts";
 import type { ParsedLanguage } from "./code-graph.ts";
 import { abortable } from "./abortable.ts";
+import { pageProtocols, withPagePart } from "./page-part.ts";
 import { writeToken } from "./write-token.ts";
 import { gatewayDown, gatewayUp, holdForRetry, isRead, ReadTimedOut, retryable, timedSignal, useOutageEpoch, waitOutTick } from "./outage.ts";
 
@@ -58,6 +59,11 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
 /** A text body, such as a file's bytes from /raw (src/source.ts); fails the same way as `call`. */
 export async function callText(path: string, init?: RequestInit): Promise<string> {
   return (await send(path, init)).text();
+}
+
+/** A whole body with the media type the server gave it, such as a picture from /raw; fails the same way as `call`. */
+export async function callBlob(path: string, init?: RequestInit): Promise<Blob> {
+  return (await send(path, init)).blob();
 }
 
 /** A binary body of media type `type` (an Arrow stream under /arrow/v1/), handed to `chunk` as it arrives, so
@@ -260,6 +266,7 @@ export const SIGNIN_EVENT = "ahto:signin";
 async function send(path: string, init?: RequestInit): Promise<Response> {
   // The write token goes in one place: the header of a call that is not a read, unless the caller set one.
   let sent = false;
+  init = withPagePart(init);
   const token = isRead(init?.method) ? undefined : writeToken.get();
   if (token && !new Headers(init?.headers).has(WRITE_HEADER)) {
     const headers = new Headers(init?.headers);
@@ -815,7 +822,7 @@ const tabSocket = () =>
   (socket ??= new StreamSocket(() => {
     const u = new URL(`${API}/ws`, location.href);
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(u);
+    const ws = new WebSocket(u, pageProtocols("ahto"));
     ws.binaryType = "arraybuffer"; // binary frames (Arrow) read synchronously, in order with the text ones
     return ws as unknown as SocketLike;
   }));

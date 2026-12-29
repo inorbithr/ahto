@@ -3,18 +3,21 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	manet "github.com/multiformats/go-multiaddr/net"
 	ucli "github.com/urfave/cli/v3"
+	"go.yaml.in/yaml/v4"
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	settingsv1 "github.com/inorbithr/ahto/sdk/go/ahto/settings/v1"
@@ -135,6 +138,121 @@ func update(t *testing.T, ctx context.Context, set *settings.Server, kv ...strin
 		t.Fatalf("update %v: %v", kv, err)
 	}
 	return res
+}
+
+// waits lists the settings that a restart would put into effect.
+func waits(t *testing.T, ctx context.Context, set *settings.Server) (keys []string) {
+	t.Helper()
+	all, err := set.ListSettings(ctx, &settingsv1.ListSettingsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range all.GetSettings() {
+		if s.GetPending() {
+			keys = append(keys, s.GetKey())
+		}
+	}
+	if all.GetRestartNeeded() != (len(keys) > 0) {
+		t.Errorf("restart_needed %v with %v waiting", all.GetRestartNeeded(), keys)
+	}
+	return keys
+}
+
+// Founding, leaving and the switch put the list of networks into effect, so no restart is asked for.
+// A field that a running node keeps, such as where it listens, is one that waits.
+func TestNetworksWaitForNoRestart(t *testing.T) {
+	onOffGateway(t, "", func(ctx context.Context, svc *p2p.Server, set *settings.Server, savedPath, _ string) {
+		none := func(after string) {
+			t.Helper()
+			if w := waits(t, ctx, set); len(w) != 0 {
+				t.Errorf("after %s: %v wait for a restart", after, w)
+			}
+		}
+		none("the start")
+		made, err := svc.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: "home", Listen: []string{"/ip4/127.0.0.1/tcp/0"}, TakesInvites: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		none("the first network")
+		update(t, ctx, set, "p2p.enabled", "false")
+		none("off")
+		update(t, ctx, set, "p2p.enabled", "true")
+		none("on")
+
+		// edit writes the saved file with a change to its networks, as a person with an editor does.
+		edit := func(change func(nets []any) []any) {
+			t.Helper()
+			b, err := os.ReadFile(savedPath)
+			var doc map[string]any
+			if err := errors.Join(err, yaml.Unmarshal(b, &doc)); err != nil {
+				t.Fatal(err)
+			}
+			sec := doc["p2p"].(map[string]any)
+			sec["networks"] = change(sec["networks"].([]any))
+			out, err := yaml.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(savedPath, out, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		home := func(key string, value any) func([]any) []any {
+			return func(nets []any) []any { nets[0].(map[string]any)[key] = value; return nets }
+		}
+		agents := false
+		reload := func() { // a saved switch reads the file again
+			t.Helper()
+			agents = !agents
+			update(t, ctx, set, "p2p.phone.agents", strconv.FormatBool(agents))
+		}
+		waiting := func(what string) {
+			t.Helper()
+			if w := waits(t, ctx, set); !slices.Equal(w, []string{"p2p.networks"}) {
+				t.Errorf("%s: %v wait, want p2p.networks", what, w)
+			}
+		}
+
+		// The peer list is read at a reload: until then a peer that is switched off is let in, and that is said.
+		peer := map[string]any{"id": "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN"}
+		edit(home("peers", []any{peer}))
+		waiting("a new peer")
+		reload()
+		none("a reload with the new peer")
+		peer["enabled"] = false
+		edit(home("peers", []any{peer}))
+		waiting("a peer switched off")
+		reload()
+		none("a reload with the peer switched off")
+
+		// A running node keeps its address, also through a reload.
+		listen := func(addr string) func([]any) []any { return home("listen", []any{addr}) }
+		edit(listen("/ip4/127.0.0.1/tcp/9"))
+		waiting("another address")
+		reload()
+		waiting("another address after a reload")
+		edit(listen("/ip4/127.0.0.1/tcp/0"))
+		reload()
+		none("the first address again")
+
+		// A network that carries the gateway's sign-in starts at a restart.
+		edit(func(nets []any) []any {
+			return append(nets, map[string]any{"id": "signin", "authority": map[string]any{"member": true}})
+		})
+		reload()
+		waiting("a network with the sign-in")
+		if nodeOf(svc, "signin") != nil {
+			t.Error("the network with the sign-in runs")
+		}
+		edit(func(nets []any) []any { return nets[:1] })
+		reload()
+		none("the first networks again")
+
+		if _, err := svc.LeaveNetwork(ctx, &p2pv1.LeaveNetworkRequest{Network: "home", ConfirmPeerId: made.GetPeerId(), Force: true, ConfirmCaFingerprint: made.GetFingerprint()}); err != nil {
+			t.Fatal(err)
+		}
+		none("leaving")
+	})
 }
 
 // Leaving the last network stops its node, deletes its files and saves networking as off, in

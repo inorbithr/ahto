@@ -55,7 +55,8 @@ The status of `posture` is the worst of five checks: findings, risky code, maint
 advisory data. Any check at risk or to watch makes it "Needs attention", and the line names the check
 that does (for example `Ownership: One person`). Ownership is a watch when one person made half of the
 commits of those who changed the repository in the last 12 months (bus factor 1). When every check that ran is
-good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". The web app's badge
+good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". While a
+lock file of the product cannot be read, the findings check is not good and says how many were not read. The web app's badge
 and the CLI both show the one answer the gateway computes (`status`, `status_check` and `checks` of
 `GET /v1/security/posture`); `-o json` prints the same fields.
 

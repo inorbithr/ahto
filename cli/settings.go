@@ -1084,20 +1084,60 @@ var liveSettings = append([]string{"log.level", "log.format"}, append(slices.Clo
 // p2pKeys turn networking, the phone link and what it carries on and off.
 var p2pKeys = []string{"p2p.enabled", "p2p.phone.enabled", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.requests", "p2p.phone.views"}
 
-// p2pInEffect are the values of p2pKeys that hold now: the P2P service changes them too.
-func p2pInEffect(net *p2p.Server) map[string]func() string {
-	of := func(f func(p2p.Settings) bool) func() string {
-		return func() string { return config.Text(net != nil && f(net.Applied())) }
+// networksInEffect is next when the networks it lists are the ones that run, and else those: a
+// network that is founded, joined or left needs no restart, one that carries sign-in does. With
+// networking off none runs, and the switch says so.
+func networksInEffect(net *p2p.Server, next string) string {
+	now := net.Applied()
+	if !now.Enabled {
+		return next
 	}
-	return map[string]func() string{
+	var s p2p.Settings
+	if err := yaml.Unmarshal([]byte(next), &s.Networks); err != nil {
+		return next
+	}
+	s.SetDefaults()
+	held := p2p.Settings{Networks: slices.Clone(now.Networks)}
+	held.SetDefaults() // one side may have a default the other leaves out
+	if slices.EqualFunc(held.Networks, s.Networks, sameNetwork) {
+		return next
+	}
+	return config.Text(now.Networks)
+}
+
+// sameNetwork is whether a and b say the same, both with their defaults. Text writes a list that is
+// empty and one that is not there alike; a peer without the word enabled is an enabled one.
+func sameNetwork(a, b p2p.Network) bool {
+	text := func(n p2p.Network) string {
+		n.Peers = slices.Clone(n.Peers) // shared with the settings that run
+		for i := range n.Peers {
+			on := n.Peers[i].On()
+			n.Peers[i].Enabled = &on
+		}
+		return config.Text(n)
+	}
+	return text(a) == text(b)
+}
+
+// p2pInEffect are the values of p2pKeys and of the networks that hold now: the P2P service changes
+// them too.
+func p2pInEffect(net *p2p.Server) map[string]func(next string) string {
+	of := func(f func(p2p.Settings) bool) func(string) string {
+		return func(string) string { return config.Text(net != nil && f(net.Applied())) }
+	}
+	m := map[string]func(string) string{
 		"p2p.enabled":         of(func(s p2p.Settings) bool { return s.Enabled }),
 		"p2p.phone.enabled":   of(func(s p2p.Settings) bool { return s.Phone.Enabled }),
 		"p2p.phone.agents":    of(func(s p2p.Settings) bool { return s.Phone.Agents }),
 		"p2p.phone.terminals": of(func(s p2p.Settings) bool { return s.Phone.Terminals }),
 		"p2p.phone.requests":  of(func(s p2p.Settings) bool { return s.Phone.Requests }),
 		// On with no word in the settings, so also on where no networking runs.
-		"p2p.phone.views": func() string { return config.Text(net == nil || net.Applied().Phone.ViewsOn()) },
+		"p2p.phone.views": func(string) string { return config.Text(net == nil || net.Applied().Phone.ViewsOn()) },
 	}
+	if net != nil {
+		m["p2p.networks"] = func(next string) string { return networksInEffect(net, next) }
+	}
+	return m
 }
 
 // features says what the settings switch on, for GetInfo capabilities, as it is at the call: the

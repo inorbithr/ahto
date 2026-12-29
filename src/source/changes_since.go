@@ -32,10 +32,17 @@ func (s *Server) repoVersion(repo string) string {
 	}
 	if st.catalog != nil {
 		if row, err := st.catalog.Select(repo, "repo"); err == nil {
-			if v, ok := st.since[row.RepoID]; ok {
-				return v.at
-			}
+			return st.version(row.RepoID)
 		}
+	}
+	return st.at
+}
+
+// version names the lake snapshot at which the answers about the repository with this id last
+// changed: st's own where none is known.
+func (st *state) version(id string) string {
+	if v, ok := st.since[id]; ok {
+		return v.at
 	}
 	return st.at
 }

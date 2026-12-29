@@ -147,7 +147,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 	if err != nil {
 		return nil, StatusOf(err)
 	}
-	k := "Search\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
+	k := "Search\x00" + st.at + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
 	if v, ok := st.cache.get(k); ok {
 		tr.hit = true
 		return v.(*sourcev1.SearchResponse), nil

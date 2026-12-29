@@ -82,10 +82,11 @@ type Options struct {
 	// Apply: a second writer of the file in this process holds the same one. Nil means there
 	// is no second writer.
 	FileLock sync.Locker
-	// InEffect are the live keys another service changes too (it saves the file itself and
-	// puts the change into effect), with the way to ask for the value that holds now, as
-	// Text renders it.
-	InEffect map[string]func() string
+	// InEffect are the keys another service changes too (it saves the file itself and puts the
+	// change into effect), with the way to ask for the value that holds now, as Text renders
+	// it. next is the value of the file: a list with defaults of its own answers it when it is
+	// what holds.
+	InEffect map[string]func(next string) string
 	// Locked are keys never changed here, with the reason shown for each.
 	Locked map[string]string
 	// Entries are maps edited one entry at a time, for example agents.custom: each field
@@ -402,10 +403,10 @@ func (s *Server) writable(byKey map[string]config.Traced, saved map[string]any, 
 	return config.Traced{Field: config.Field{Path: strings.Split(key, "."), Type: reflect.TypeFor[any]()}}, nil
 }
 
-// inEffect is the value of key that holds now, as Text renders it.
-func (s *Server) inEffect(key string) (string, bool) {
+// inEffect is the value of key that holds now, as Text renders it. next is the file's.
+func (s *Server) inEffect(key, next string) (string, bool) {
 	if f := s.opts.InEffect[key]; f != nil {
-		return f(), true
+		return f(next), true
 	}
 	v, ok := s.running[key]
 	return v, ok
@@ -445,7 +446,7 @@ func (s *Server) list(ctx context.Context, traced []config.Traced, saved map[str
 			one.SourceFile = t.Layer
 		}
 		next := config.Text(t.Value)
-		running, ok := s.inEffect(key)
+		running, ok := s.inEffect(key, next)
 		if !ok {
 			running = next
 		}

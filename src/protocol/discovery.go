@@ -350,8 +350,9 @@ func access(identity, public bool) string {
 			s += ", except a read outside identity"
 		}
 		s += ". Sign in with identity.CreateSignInChallenge and identity.VerifySignIn: the answer sets the session in the " +
-			SessionCookie + " cookie (the " + SessionHeader + " header over gRPC), and a call sends it back in that cookie or the " +
-			SessionHeader + " header. MQTT carries no session."
+			SessionCookie + " cookie (the " + SessionHeader + " header over gRPC), and a program sends it back in that cookie or the " +
+			SessionHeader + " header. A web page (a caller with an Origin, a Sec-Fetch-Site or the " + PageHeader + " header) gets the secret in two parts, the cookie and session.page_secret of the answer, and " +
+			"sends the second in the " + PageHeader + " header; the cookie alone is no session. MQTT carries no session."
 	}
 	if public {
 		s += " This gateway runs in public mode: calls that write or reach outside are refused or left out."

@@ -6,16 +6,19 @@ import (
 	"cmp"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
+	"io"
 	"path"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
 	"go.yaml.in/yaml/v4"
 	"golang.org/x/mod/modfile"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 // parseGoMod reads a go.mod. Since Go 1.17 it lists every module the build needs, the
@@ -157,7 +160,6 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 			// is the mark; another value must not lose the file.
 			Dev any `json:"dev"`
 		} `json:"packages"`
-		Dependencies map[string]json.RawMessage `json:"dependencies"`
 	}
 	exact, err := lockJSON(data, &lock)
 	if err != nil {
@@ -193,30 +195,36 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 		return out, nil
 	}
 	// Lockfile version 1: a tree of dependencies, each with its own nested ones.
-	var walk func(m map[string]json.RawMessage, top bool) error
-	walk = func(m map[string]json.RawMessage, top bool) error {
-		for name, raw := range m {
-			var d struct {
-				Version      string                     `json:"version"`
-				Dependencies map[string]json.RawMessage `json:"dependencies"`
-				Dev          any                        `json:"dev"`
-			}
-			one, err := lockJSON(raw, &d)
-			if err != nil {
-				return err
-			}
-			dev := exact && one && d.Dev == true && !pj.unread
+	// Version 2 has it beside packages for older tools; then it is not read, whatever is in it.
+	var old struct {
+		Dependencies map[string]npm1Package `json:"dependencies"`
+	}
+	plain, err := lockJSON(data, &old)
+	if err != nil {
+		return nil, err
+	}
+	exact = exact && plain
+	var walk func(m map[string]npm1Package, top bool)
+	walk = func(m map[string]npm1Package, top bool) {
+		for name, d := range m {
+			dev := exact && d.Dev == true && !pj.unread
 			if top {
 				dev = pj.dev(dev, name)
 			}
 			out = append(out, Dependency{Name: name, Version: d.Version, Direct: top && direct[name], Dev: dev})
-			if err := walk(d.Dependencies, false); err != nil {
-				return err
-			}
+			walk(d.Dependencies, false)
 		}
-		return nil
 	}
-	return out, walk(lock.Dependencies, true)
+	walk(old.Dependencies, true)
+	return out, nil
+}
+
+// npm1Package is a package of lockfile version 1. It holds its own nested ones, so the whole
+// tree is decoded once.
+type npm1Package struct {
+	Version      string                 `json:"version"`
+	Dependencies map[string]npm1Package `json:"dependencies"`
+	Dev          any                    `json:"dev"` // only true is the mark
 }
 
 // yarnHeader is the first package spec of a yarn.lock entry: a name (scoped or not),
@@ -254,65 +262,82 @@ func parseYarnLock(data []byte, sib Sibling) ([]Dependency, error) {
 	return out, sc.Err()
 }
 
-// parsePnpmLock reads pnpm-lock.yaml, lockfile versions 5 to 9.
+// parsePnpmLock reads pnpm-lock.yaml, lockfile versions 5 to 9. A project with
+// configDependencies has two YAML documents in it: theirs, then its own.
 func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
-	var lock struct {
-		Version   yaml.Node                                  `yaml:"lockfileVersion"`
-		Importers map[string]map[string]map[string]yaml.Node `yaml:"importers"`
-		Packages  map[string]yaml.Node                       `yaml:"packages"`
-		// Version 5 and 6 keep the root project's dependencies at the top.
-		Dependencies         map[string]yaml.Node `yaml:"dependencies"`
-		DevDependencies      map[string]yaml.Node `yaml:"devDependencies"`
-		OptionalDependencies map[string]yaml.Node `yaml:"optionalDependencies"`
+	var out []Dependency
+	for dec := yaml.NewDecoder(bytes.NewReader(data)); ; {
+		var doc yaml.Node
+		if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
+			return out, nil
+		} else if err != nil {
+			return nil, err
+		}
+		var lock pnpmLock
+		if err := doc.Decode(&lock); err != nil {
+			return nil, err
+		}
+		out = append(out, lock.packages(!references(&doc))...)
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, err
-	}
-	if err := doc.Decode(&lock); err != nil {
-		return nil, err
-	}
+}
+
+// pnpmProject is what one project asks for.
+type pnpmProject struct {
+	Dependencies         map[string]yaml.Node `yaml:"dependencies"`
+	DevDependencies      map[string]yaml.Node `yaml:"devDependencies"`
+	OptionalDependencies map[string]yaml.Node `yaml:"optionalDependencies"`
+}
+
+// pnpmLock is one document of a pnpm-lock.yaml.
+type pnpmLock struct {
+	Version     string                 `yaml:"lockfileVersion"` // 5.4, '6.0', 5.4-inlineSpecifiers
+	Importers   map[string]pnpmProject `yaml:"importers"`
+	Packages    map[string]yaml.Node   `yaml:"packages"`
+	pnpmProject `yaml:",inline"`       // version 5 and 6 keep a single project's at the top
+}
+
+// packages is what the document installs. marks is whether its marks for development count.
+func (lock *pnpmLock) packages(marks bool) []Dependency {
+	major, _, _ := strings.Cut(lock.Version, ".")
+	v5 := major == "5"
+	marks = marks && (v5 || major == "6") // version 9 has no mark
 	// direct is the version each project names, by package: a package the project names at
 	// one version can also sit in the lockfile at another, only through a dependency.
 	direct := map[string]map[string]bool{}
 	ships := map[[2]string]bool{} // those named outside development, by package and version
-	names := func(group map[string]yaml.Node, ship bool) {
-		for n, node := range group {
-			if direct[n] == nil {
-				direct[n] = map[string]bool{}
-			}
-			v := pnpmVersion(node)
-			direct[n][v] = true
-			if ship {
-				if name, at, ok := pnpmKey(v); ok { // an alias: the version is the key of the package
+	names := func(p pnpmProject) {
+		for i, group := range []map[string]yaml.Node{p.DevDependencies, p.Dependencies, p.OptionalDependencies} {
+			for n, node := range group {
+				v := pnpmVersion(node)
+				if name, at, ok := pnpmKey(v, v5); ok { // an alias or another registry: the whole key
 					n, v = name, at
+				} else {
+					v = pnpmBare(v, v5)
 				}
-				ships[[2]string{n, v}] = true
+				if direct[n] == nil {
+					direct[n] = map[string]bool{}
+				}
+				direct[n][v] = true
+				if i > 0 {
+					ships[[2]string{n, v}] = true
+				}
 			}
 		}
 	}
-	names(lock.Dependencies, true)
-	names(lock.OptionalDependencies, true)
-	names(lock.DevDependencies, false)
-	for _, imp := range lock.Importers {
-		names(imp["dependencies"], true)
-		names(imp["optionalDependencies"], true)
-		names(imp["devDependencies"], false)
+	names(lock.pnpmProject)
+	for _, p := range lock.Importers {
+		names(p)
 	}
-	// Lockfile versions 5 and 6 mark a package for development; 9 has no mark.
-	major, _, _ := strings.Cut(lock.Version.Value, ".")
-	marks, err := strconv.Atoi(major)
-	marked := err == nil && marks < 9 && !references(&doc)
 	var out []Dependency
 	for key, node := range lock.Packages {
-		name, v, ok := pnpmKey(key)
-		if !ok || strings.ContainsAny(v, ":/") { // a link, a file or a tarball URL, not a registry version
+		name, v, ok := pnpmKey(key, v5)
+		if !ok || strings.ContainsAny(v, ":/") || strings.Contains(name, ":") { // a link, a file or a tarball URL, not a registry version
 			continue
 		}
 		out = append(out, Dependency{Name: name, Version: v, Direct: direct[name][v] || direct[name][""],
-			Dev: marked && pnpmDev(node) && !ships[[2]string{name, v}] && !ships[[2]string{name, ""}]})
+			Dev: marks && pnpmDev(node) && !ships[[2]string{name, v}] && !ships[[2]string{name, ""}]})
 	}
-	return out, nil
+	return out
 }
 
 // references is whether a YAML file has a value by reference (*name). pnpm writes none, and
@@ -321,21 +346,41 @@ func references(n *yaml.Node) bool {
 	return n.Kind == yaml.AliasNode || slices.ContainsFunc(n.Content, references)
 }
 
-// pnpmKey is the package and version of a key under packages: name@version (lockfile 6 and
-// later) or name/version (5), after a slash up to 6. A scoped name starts with '@'.
-func pnpmKey(key string) (name, version string, ok bool) {
+// pnpmKey is the package and version of a key under packages: name@version(peers) in lockfile
+// 6 and later, name/version_peers in 5, after a slash up to 6. A scoped name starts with '@'.
+// Version 5 writes the host of a registry that is not the default one before the name.
+func pnpmKey(key string, v5 bool) (name, version string, ok bool) {
 	k := strings.TrimPrefix(key, "/")
-	if i := strings.IndexByte(k, '('); i > 0 { // peer suffix: name@1.0.0(react@18.0.0)
-		k = k[:i]
+	at := -1
+	if !v5 {
+		k = pnpmBare(k, false)
+		at = strings.LastIndexByte(k, '@')
 	}
-	at := strings.LastIndexByte(k, '@')
 	if at <= 0 {
 		at = strings.LastIndexByte(k, '/')
 	}
 	if at <= 0 {
 		return "", "", false
 	}
-	return k[:at], k[at+1:], true
+	name = k[:at]
+	if host, rest, ok := strings.Cut(name, "/"); v5 && ok && k == key && strings.Contains(host, ".") && rest != "" &&
+		(strings.HasPrefix(rest, "@") || !strings.Contains(rest, "/")) { // not github.com/owner/repo, a Git source
+		name = rest
+	}
+	return name, pnpmBare(k[at+1:], v5), true
+}
+
+// pnpmBare is a version without the peers it was built with: "1.0.0(react@18.0.0)" in lockfile
+// 6 and later, "1.0.0_react@18.0.0" or "1.0.0_<hash>" in 5.
+func pnpmBare(v string, v5 bool) string {
+	sep := byte('(')
+	if v5 {
+		sep = '_'
+	}
+	if i := strings.IndexByte(v, sep); i > 0 {
+		return v[:i]
+	}
+	return v
 }
 
 // pnpmDev is the "dev: true" of a package entry.
@@ -348,9 +393,8 @@ func pnpmDev(n yaml.Node) bool {
 	return false
 }
 
-// pnpmVersion is the version an importer entry resolves to, without its peer suffix:
-// "version: 1.0.0(react@18.0.0)" in lockfile 6 and later, a bare "1.0.0" in 5. It is ""
-// when the entry has none.
+// pnpmVersion is what an importer entry resolves to, as written: "version: 1.0.0(react@18.0.0)" in
+// lockfile 6 and later, a bare "1.0.0_react@18.0.0" in 5, or a whole key. It is "" when the entry has none.
 func pnpmVersion(n yaml.Node) string {
 	v := n.Value
 	if n.Kind == yaml.MappingNode {
@@ -360,9 +404,6 @@ func pnpmVersion(n yaml.Node) string {
 				v = n.Content[i+1].Value
 			}
 		}
-	}
-	if i := strings.IndexByte(v, '('); i > 0 {
-		v = v[:i]
 	}
 	return v
 }
@@ -385,7 +426,8 @@ func parseCargoLock(data []byte, _ Sibling) ([]Dependency, error) {
 	for _, p := range lock.Package {
 		if p.Source == "" {
 			for _, d := range p.Dependencies {
-				direct[strings.Fields(d)[0]] = true
+				name, _, _ := strings.Cut(strings.TrimSpace(d), " ")
+				direct[name] = true
 			}
 		}
 	}
@@ -594,8 +636,13 @@ func parsePipfileLock(data []byte, sib Sibling) ([]Dependency, error) {
 var requirement = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([A-Za-z0-9.!+_-]+)`)
 
 // parseRequirements reads a pip requirements file. Only exact pins (== or ===) are read: a
-// range (or a wildcard pin, ==6.*) does not say which version is installed.
+// range (or a wildcard pin, ==6.*) does not say which version is installed. A byte order mark
+// names the encoding, as pip reads it: Windows PowerShell writes UTF-16.
 func parseRequirements(data []byte, _ Sibling) ([]Dependency, error) {
+	data, _, err := transform.Bytes(unicode.BOMOverride(transform.Nop), data)
+	if err != nil {
+		return nil, err
+	}
 	var out []Dependency
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)

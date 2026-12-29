@@ -154,7 +154,7 @@ class CreateOneTimeCodeResponse(_message.Message):
     def __init__(self, code: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class Session(_message.Message):
-    __slots__ = ("id", "person_id", "credential_id", "created_at", "last_used_at", "idle_expires_at", "expires_at", "needs_reauth", "current", "client")
+    __slots__ = ("id", "person_id", "credential_id", "created_at", "last_used_at", "idle_expires_at", "expires_at", "needs_reauth", "current", "client", "page_secret")
     ID_FIELD_NUMBER: _ClassVar[int]
     PERSON_ID_FIELD_NUMBER: _ClassVar[int]
     CREDENTIAL_ID_FIELD_NUMBER: _ClassVar[int]
@@ -165,6 +165,7 @@ class Session(_message.Message):
     NEEDS_REAUTH_FIELD_NUMBER: _ClassVar[int]
     CURRENT_FIELD_NUMBER: _ClassVar[int]
     CLIENT_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SECRET_FIELD_NUMBER: _ClassVar[int]
     id: str
     person_id: str
     credential_id: str
@@ -175,7 +176,8 @@ class Session(_message.Message):
     needs_reauth: bool
     current: bool
     client: str
-    def __init__(self, id: _Optional[str] = ..., person_id: _Optional[str] = ..., credential_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_used_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., idle_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., needs_reauth: _Optional[bool] = ..., current: _Optional[bool] = ..., client: _Optional[str] = ...) -> None: ...
+    page_secret: str
+    def __init__(self, id: _Optional[str] = ..., person_id: _Optional[str] = ..., credential_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_used_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., idle_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., needs_reauth: _Optional[bool] = ..., current: _Optional[bool] = ..., client: _Optional[str] = ..., page_secret: _Optional[str] = ...) -> None: ...
 
 class GetSessionRequest(_message.Message):
     __slots__ = ()

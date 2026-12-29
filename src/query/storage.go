@@ -621,6 +621,7 @@ func GC(ctx context.Context, l *lake.Lake) (Collected, error) {
 	if err := mt.finish(ctx, change, err); err != nil {
 		return Collected{}, err
 	}
+	mt.e.PruneKept(nil) // what a removed repository left beside the lake goes with its rows
 	after := l.Current()
 	for i := range c.Tables {
 		c.Tables[i] = result(m, after, c.Tables[i].Table)

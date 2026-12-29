@@ -264,7 +264,8 @@ class IdentityServiceServicer:
     def VerifySignIn(self, request, context):
         """Checks a signed challenge (a device key signature, a passkey assertion or the local
         one-time code) and starts a session, returning the session and the person. The
-        session secret is set as a cookie, never in the answer. With a session cookie present
+        session secret is set as a cookie, never in the answer; a web page gets a second part of it
+        there (Session.page_secret). With a session present
         it renews that session instead: the one tap the enterprise profile asks for after an
         hour idle. Needs no session. The one-time code redeems only from a caller on this
         machine's own socket (a loopback address, no forwarding header), with allow_remote set

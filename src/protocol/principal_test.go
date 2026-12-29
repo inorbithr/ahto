@@ -52,8 +52,13 @@ func TestAuthorizeCaller(t *testing.T) {
 		session bool
 	}{
 		{"header", "/v1/base/ping?message=hi", []string{SessionHeader, secret}, 200, true},
-		{"cookie", "/v1/base/ping?message=hi", []string{"Cookie", SessionCookie + "=" + secret}, 200, true},
-		{"header first", "/v1/base/ping?message=hi", []string{SessionHeader, secret, "Cookie", SessionCookie + "=00"}, 200, true},
+		{"cookie alone", "/v1/base/ping?message=hi", asPage(url, secret)[:2], 200, false},
+		{"cookie of a program", "/v1/base/ping?message=hi", []string{"Cookie", "theme=dark; " + SessionCookie + "=" + secret}, 200, true},
+		{"cookie of a program from a page", "/v1/base/ping?message=hi", []string{"Cookie", SessionCookie + "=" + secret, PageHeader, PageNew}, 200, false},
+		{"cookie of a program from a browser", "/v1/base/ping?message=hi", []string{"Cookie", SessionCookie + "=" + secret, "Sec-Fetch-Site", "same-site"}, 200, false},
+		{"second part alone", "/v1/base/ping?message=hi", asPage(url, secret)[2:], 200, false},
+		{"page that holds no second part", "/v1/base/ping?message=hi", append(asPage(url, secret)[:2], PageHeader, PageNew), 200, false},
+		{"header first", "/v1/base/ping?message=hi", append([]string{SessionHeader, secret}, asPage(url, strings.Repeat("00", 32))...), 200, true},
 		{"short secret", "/v1/base/ping?message=hi", []string{SessionHeader, "abcd"}, 200, false},
 		{"none", "/v1/base/ping?message=hi", nil, 200, false},
 		{"refused", "/v1/base/info", []string{SessionHeader, secret}, 403, true},
@@ -69,6 +74,14 @@ func TestAuthorizeCaller(t *testing.T) {
 			t.Errorf("%s: caller %+v", tc.name, c)
 		}
 		mu.Unlock()
+	}
+
+	// A page's session is the one both parts name; the first part as a program would send it names another.
+	both := sha256.Sum256(must(hex.DecodeString(secret + secondPart)))
+	seen = seen[:0]
+	do(t, "GET", url+"/v1/base/ping?message=hi", "", asPage(url, secret)...)
+	if c := seen[0]; !c.HasSession || c.Session != both || !c.Page {
+		t.Errorf("both parts: caller %+v", c)
 	}
 }
 
@@ -279,7 +292,7 @@ func TestForgedLoopbackHeaderIgnored(t *testing.T) {
 func TestSessionWriteOwnOrigin(t *testing.T) {
 	_, url := serveWith(t, Settings{}, Options{Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil }})
 	secret := strings.Repeat("ab", 32)
-	cookie := []string{"Cookie", SessionCookie + "=" + secret}
+	cookie := asPage(url, secret)
 	host := strings.TrimPrefix(url, "http://")
 	with := func(h ...string) []string { return append(append([]string{}, cookie...), h...) }
 	const body = `{"count":1,"interval_ms":1}`
