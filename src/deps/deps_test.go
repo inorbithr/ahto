@@ -1,10 +1,15 @@
 package deps
 
 import (
+	"bytes"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 // got renders dependencies as "name@version" with a "*" for direct ones and a "~" for
@@ -324,10 +329,196 @@ replace example.com/gone => ../../gone
 	}
 }
 
+// Lockfile version 5 writes the peers a package was built with after an underscore.
+func TestParsePnpm5Peers(t *testing.T) {
+	ds, err := Parse("pnpm-lock.yaml", []byte(`lockfileVersion: 5.4
+specifiers: {}
+dependencies:
+  react-dom: 17.0.2_react@17.0.2
+packages:
+  /react-dom/17.0.2_react@17.0.2:
+    dev: false
+  /@babel/plugin-x/7.18.6_@babel+core@7.18.6:
+    dev: true
+  /string_decoder/1.3.0:
+    dev: true
+  /left-pad/1.3.0_abcdef0123456789:
+    dev: true
+  file:playground/dep-a:
+    dev: true
+`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, d := range ds {
+		got[d.Name+" "+d.Version] = d.Direct
+	}
+	want := map[string]bool{"react-dom 17.0.2": true, "@babel/plugin-x 7.18.6": false, "string_decoder 1.3.0": false, "left-pad 1.3.0": false}
+	if !maps.Equal(got, want) {
+		t.Errorf("%v, want %v", got, want)
+	}
+}
+
+// A file whose tool reads packages from it gives them, or an error: never none and no error.
+func TestParseReadsWhatTheToolReads(t *testing.T) {
+	utf16le := "\xff\xfe"
+	for _, r := range "a==1.0.0\r\n" {
+		utf16le += string([]byte{byte(r), 0})
+	}
+	const lfs = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n"
+	const own = "lockfileVersion: '9.0'\nimporters:\n  .:\n    publishDirectory: dist\n    dependencies:\n      a:\n        specifier: 1.0.0\n        version: 1.0.0\npackages:\n  a@1.0.0: {}\n"
+	const theirs = "---\nlockfileVersion: '9.0'\nimporters:\n  .:\n    configDependencies:\n      c:\n        specifier: 7.0.0\n        version: 7.0.0\npackages:\n  c@7.0.0: {}\n---\n"
+	for _, c := range []struct{ name, path, data, want string }{
+		{"UTF-16", "requirements.txt", utf16le, "a 1.0.0 direct"},
+		{"UTF-8 with a mark", "requirements.txt", "\ufeffa==1.0.0\n", "a 1.0.0 direct"},
+		{"pnpm", "pnpm-lock.yaml", own, "a 1.0.0 direct"},
+		{"pnpm, two documents", "pnpm-lock.yaml", theirs + own, "a 1.0.0 direct, c 7.0.0"},
+		{"pnpm 5, another registry", "pnpm-lock.yaml", "lockfileVersion: 5.4\ndependencies:\n  a: r.example.org/a/1.0.0\npackages:\n  r.example.org/a/1.0.0: {}\n  r.example.org/@s/b/1.0.0: {}\n  github.com/o/r/0123abc: {}\n", "@s/b 1.0.0, a 1.0.0 direct, github.com/o/r 0123abc"},
+		{"yarn, a Git LFS pointer", "yarn.lock", lfs, "yarn.lock: a Git LFS pointer, not the file"},
+		{"requirements, a Git LFS pointer", "requirements.txt", lfs, "requirements.txt: a Git LFS pointer, not the file"},
+		{"yarn, a merge conflict", "yarn.lock", "# yarn lockfile v1\n\n<<<<<<< HEAD\na@1:\n  version \"1.0.0\"\n=======\n", "yarn.lock: holds a merge conflict"},
+	} {
+		ds, err := Parse(c.path, []byte(c.data), nil)
+		var got []string
+		for _, d := range ds {
+			s := d.Name + " " + d.Version
+			if d.Direct {
+				s += " direct"
+			}
+			got = append(got, s)
+		}
+		slices.Sort(got)
+		if err != nil {
+			got = []string{err.Error()}
+		}
+		if s := strings.Join(got, ", "); s != c.want {
+			t.Errorf("%s: %s, want %s", c.name, s, c.want)
+		}
+	}
+}
+
+// Odd entries give no package, or another one, and never end the program.
+func TestParseOddEntries(t *testing.T) {
+	for _, c := range []struct{ path, data string }{
+		{"pnpm-lock.yaml", "lockfileVersion: 5.4\npackages:\n  a.b//1.0.0: {}\n  a.b//: {}\n  a.b/: {}\n  /: {}\n  '': {}\n"},
+		{"Cargo.lock", "[[package]]\nname = \"a\"\nversion = \"1.0.0\"\ndependencies = [\"\", \" \"]\n"},
+	} {
+		if _, err := Parse(c.path, []byte(c.data), nil); err != nil {
+			t.Errorf("%s: %v", c.path, err)
+		}
+	}
+	const lock = "lockfileVersion: 5.4\ndependencies:\n  sd: /string_decoder/1.3.0\n  my_pkg: r.example.org/my_pkg/1.0.0_a@1.0.0\npackages:\n  /string_decoder/1.3.0: {}\n  r.example.org/my_pkg/1.0.0_a@1.0.0: {}\n"
+	ds, err := Parse("pnpm-lock.yaml", []byte(lock), nil)
+	if err != nil || len(ds) != 2 || !ds[0].Direct || !ds[1].Direct {
+		t.Errorf("names with an underscore: %+v, %v", ds, err)
+	}
+}
+
+// FuzzParse reads files as strangers may write them: go test -run '^$' -fuzz FuzzParse -fuzztime 40s ./src/deps
+func FuzzParse(f *testing.F) {
+	names := []string{"go.mod", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock",
+		"requirements.txt", "composer.lock", "Gemfile.lock"}
+	for i, s := range []string{
+		"module m\nrequire a.b/c v1.0.0\nreplace a.b/c => ../x\n",
+		`{"lockfileVersion":3,"packages":{"":{"dependencies":{"a":"1"}},"node_modules/a":{"version":"1.0.0"}},"dependencies":{"a":{"version":"1.0.0","dependencies":{"b":{"version":"1"}}}}}`,
+		"\"@s/a@npm:^1\", a@^1:\n  version \"1.0.0\"\n",
+		"lockfileVersion: 5.4\ndependencies:\n  a: 1.0.0_b@2\npackages:\n  /a/1.0.0_b@2: {}\n  r.x/a/1: {}\n  a@1(b@2): {}\n",
+		"[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\n[[package]]\nname = \"p\"\nversion = \"1.0.0\"\ndependencies = [\"a 1.0\"]\n",
+		"[[package]]\nname = \"a\"\nversion = \"1.0.0\"\ncategory = \"dev\"\ngroups = [\"dev\"]\n",
+		"[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = { virtual = \".\" }\n",
+		`{"default":{"a":{"version":"==1.0.0"}},"develop":{}}`,
+		"a[x]==1.0.0 # y\n-r z\nb===2\n",
+		`{"packages":[{"name":"v/a","version":"v1.0.0"}],"packages-dev":[]}`,
+		"GEM\n  specs:\n    a (1.0.0)\n      b (>= 1)\nDEPENDENCIES\n  a!\n",
+	} {
+		for _, project := range []string{"", `{"dependencies":{"a":"1"}}`, "[project]\ndependencies = [\"a>=1\"]\n"} {
+			f.Add(uint8(i), s, project)
+		}
+	}
+	f.Fuzz(func(_ *testing.T, which uint8, data, project string) {
+		name := names[int(which)%len(names)]
+		for _, k := range kinds { // not Parse, which turns a panic into an error
+			if k.re.MatchString(name) {
+				_, _ = k.parse([]byte(data), func(string) []byte {
+					if project == "" {
+						return nil
+					}
+					return []byte(project)
+				})
+			}
+		}
+	})
+}
+
 // A fault of a reader is an error of its file, not the end of the program.
 func TestParseFaultIsAnError(t *testing.T) {
+	var out bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&out)
+	t.Cleanup(func() { log.Logger = old })
 	_, err := Parse("yarn.lock", []byte("a@1:\n  version \"1.0.0\"\n"), func(string) []byte { panic("a fault") })
 	if err == nil || err.Error() != "yarn.lock: could not be read" {
 		t.Errorf("%v", err)
+	}
+	if l := out.String(); !strings.Contains(l, `"manifest":"yarn.lock","fault":"string"`) || strings.Contains(l, "a fault") {
+		t.Errorf("the log: %s", l)
+	}
+}
+
+// The nested packages of lockfile version 1, one of them with an entry ahto does not read.
+func TestParseNpm1Nested(t *testing.T) {
+	ds, err := Parse("package-lock.json", []byte(`{"lockfileVersion":1,"dependencies":{"a":{"version":"1.0.0","requires":{"b":"^2"},"dependencies":{"b":{"version":"2.0.0","dependencies":{"c":{"version":"3.0.0"}}}}},"b":{"version":"1.0.0"}}}`),
+		func(string) []byte { return []byte(`{"dependencies":{"a":"1","b":"1"}}`) })
+	var got []string
+	for _, d := range ds {
+		got = append(got, fmt.Sprint(d.Name, " ", d.Version, " ", d.Direct))
+	}
+	slices.Sort(got)
+	if want := []string{"a 1.0.0 true", "b 1.0.0 true", "b 2.0.0 false", "c 3.0.0 false"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
+// Version 2 has the tree of version 1 beside packages: an odd entry in it does not lose the file.
+// Without packages the tree is what is read, and the same entry is an error of the file.
+func TestParseNpm2OddTree(t *testing.T) {
+	for _, tree := range []string{`{"a":true}`, `{"a":{"version":1}}`, `{"a":{"version":"1","dependencies":[]}}`, `[]`} {
+		ds, err := Parse("package-lock.json", []byte(`{"lockfileVersion":2,"packages":{"node_modules/a":{"version":"1.0.0"}},"dependencies":`+tree+`}`), nil)
+		if err != nil || len(ds) != 1 || ds[0].Version != "1.0.0" {
+			t.Errorf("%s: %v, %v", tree, ds, err)
+		}
+		if ds, err := Parse("package-lock.json", []byte(`{"lockfileVersion":1,"dependencies":`+tree+`}`), nil); err == nil {
+			t.Errorf("version 1, %s: no error, %v", tree, ds)
+		}
+	}
+	// A tree in two parts is read whole.
+	for _, two := range []string{`"Dependencies":{}`, `"Dependencies":{"b":{"version":"2.0.0"}}`, `"x":1,"x":2,"Dependencies":{}`} {
+		ds, err := Parse("package-lock.json", []byte(`{"lockfileVersion":1,"dependencies":{"a":{"version":"1.0.0"}},`+two+`}`), nil)
+		if err != nil || !slices.ContainsFunc(ds, func(d Dependency) bool { return d.Name == "a" && d.Version == "1.0.0" }) {
+			t.Errorf("%s: %v, %v", two, ds, err)
+		}
+	}
+	for _, none := range []string{`{"lockfileVersion":1}`, `{"lockfileVersion":1,"dependencies":null}`, `{"lockfileVersion":1,"dependencies":{}}`} {
+		if ds, err := Parse("package-lock.json", []byte(none), nil); err != nil || len(ds) != 0 {
+			t.Errorf("%s: %v, %v", none, ds, err)
+		}
+	}
+}
+
+func BenchmarkNpm1(b *testing.B) {
+	var s strings.Builder
+	s.WriteString(`{"lockfileVersion":1,"dependencies":{"x":{"version":"1"}`)
+	for i := range 1500 {
+		fmt.Fprintf(&s, `,"p%d":{"version":"1.0.%d","integrity":"sha512-0123456789012345678901234567890123456789","requires":{"q":"^1"},"dependencies":{"q%d":{"version":"1.0.0"}}}`, i, i, i)
+	}
+	s.WriteString("}}")
+	data := []byte(s.String())
+	b.SetBytes(int64(len(data)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Parse("package-lock.json", data, nil); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
