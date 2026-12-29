@@ -323,3 +323,11 @@ replace example.com/gone => ../../gone
 		t.Errorf("package-lock: %d direct, %d indirect, %v", direct, indirect, err)
 	}
 }
+
+// A fault of a reader is an error of its file, not the end of the program.
+func TestParseFaultIsAnError(t *testing.T) {
+	_, err := Parse("yarn.lock", []byte("a@1:\n  version \"1.0.0\"\n"), func(string) []byte { panic("a fault") })
+	if err == nil || err.Error() != "yarn.lock: could not be read" {
+		t.Errorf("%v", err)
+	}
+}
