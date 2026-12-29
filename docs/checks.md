@@ -136,6 +136,12 @@ Limits:
   is refused with exit 3: run the whole suite.
 - Nothing is cached: `ahto check run` is the command that skips what already passed.
 
+## Changes from outside
+
+`gate-files` holds a pull request whose head is in another repository, or with a commit whose author is not a code owner of
+`/.github/`, Dependabot's too, whatever files it changes. Like a changed gate file it waits for a code owner's comment
+`gate: yes <the full head commit>`; a new commit needs a new one (RFC 0075).
+
 ## Pull request text
 
 `.github/workflows/pr-body.yml` runs `scripts/pr-text.sh` on the text of every pull request
