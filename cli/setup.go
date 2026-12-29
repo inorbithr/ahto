@@ -81,6 +81,9 @@ func SetupCommand() *ucli.Command {
 			"--helper-prefix \"docker exec ahto\" (the helper still dials the host and port of --mcp-url).\n" +
 			"Claude Code's entry is written at user scope, so every project has it; with --agent-role owner that\n" +
 			"is the owner's rights everywhere, so add it at local scope by hand to keep it to one folder.\n" +
+			"--skills=false copies no skill. --remove takes back what setup wrote: the ahto server of each agent (or\n" +
+			"of each --agent), the tap's addresses and the skills. Setup keeps the hashes of what it writes in\n" +
+			"~/.config/ahto/setup.json, so what was changed since is left and named. A key it made stays.\n" +
 			"--tap also sends Claude Code's and Codex's model calls through the agent tap at --tap-listen\n" +
 			"(ANTHROPIC_BASE_URL in ~/.claude/settings.json, openai_base_url in ~/.codex/config.toml),\n" +
 			"so the debugger shows them; --tap=false takes that out. A base URL of your own is left as\n" +
@@ -99,6 +102,8 @@ func SetupCommand() *ucli.Command {
 			&ucli.StringFlag{Name: "gateway-peer", Usage: "with --owner-key: the gateway's peer id, from where it runs (`ahto p2p id --network <n>`); the owner key signs for no other gateway (setting identity.gateway_peer)"},
 			&ucli.StringFlag{Name: "gateway-network", Usage: "with --owner-key, optional: also pin the network, the `sign-in fingerprint` that `ahto p2p network --network <n>` prints where the gateway runs (setting identity.gateway_network); the peer id alone already names one gateway"},
 			&ucli.StringFlag{Name: "agent-role", Value: "member", Usage: "with identity on, whose rights the agents' sessions carry: " + strings.Join(identity.AgentPresets(), ", ") + " (agent credentials, member reads only), a list of grants such as read,tasks.write, or owner (the node's key)"},
+			&ucli.BoolFlag{Name: "skills", Value: true, Usage: "copy ahto's skill to the agents' skill folders (--skills=false copies none)"},
+			&ucli.BoolFlag{Name: "remove", Usage: "take back what ahto setup wrote (the agents' ahto server, the tap's addresses, the skills) and leave what was changed since; with --agent, for that agent only"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "say what would change and change nothing"},
 			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
 			bundleURLFlag("bundle-url"),
@@ -108,6 +113,14 @@ func SetupCommand() *ucli.Command {
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
+			remove := cmd.Bool("remove")
+			if remove {
+				for _, f := range cmd.LocalFlagNames() {
+					if f != "remove" && f != "agent" && f != "dry-run" {
+						return fmt.Errorf("--remove goes with --agent and --dry-run only, not --%s", f)
+					}
+				}
+			}
 			capture := func(name string, args ...string) (string, error) {
 				c := exec.CommandContext(ctx, name, args...) //nolint:gosec // an agent CLI from setupAgents, or the command --helper-prefix names, with ahto's own arguments
 				out, err := c.Output()
@@ -115,7 +128,7 @@ func SetupCommand() *ucli.Command {
 			}
 			url := cmd.String("mcp-url")
 			switch prefix := cmd.String("helper-prefix"); {
-			case url != "":
+			case url != "" || remove:
 			case prefix != "":
 				// The gateway the prefix reaches, not this host's own protocol.listen.
 				u, err := prefixedMCPURL(prefix, capture)
@@ -147,6 +160,13 @@ func SetupCommand() *ucli.Command {
 				capture: capture,
 				token:   func() string { t, _ := resolveWriteToken(cfg, false); return t },
 			}
+			if dir, err := identity.RemoteDir(); err == nil {
+				s.recordPath = filepath.Join(dir, "setup.json")
+			}
+			if remove {
+				return s.remove(cmd.StringSlice("agent"))
+			}
+			s.noSkills = !cmd.Bool("skills")
 			if t := strings.TrimSpace(cmd.String("tools")); t != "" {
 				if err := protocol.ValidateTools(t); err != nil {
 					return fmt.Errorf("--tools: %w", plain(err))
@@ -261,6 +281,9 @@ type agentSetup struct {
 	tap             *bool        // --tap: nil leaves the agents' base URLs alone
 	tapAddr         string       // the tap's address, as the agents reach it
 	codexAuth       string       // how codex signs in, which picks its tap route
+	noSkills        bool         // --skills=false: no skill is copied
+	recordPath      string       // the record of what setup wrote (setupRecord); "" keeps none
+	removing        bool         // --remove: an agent without the tap is not worth a line
 }
 
 // endpoint is the address an agent's ahto server is written with: s.url, with ?tools= when
@@ -294,10 +317,8 @@ func (s *agentSetup) writeToken() string {
 }
 
 func (s *agentSetup) setup(ctx context.Context, only []string) error {
-	for _, a := range only {
-		if !slices.Contains(setupAgents, a) {
-			return fmt.Errorf("unknown agent %q: ahto setup knows %s", a, strings.Join(setupAgents, ", "))
-		}
+	if err := knownAgents(only); err != nil {
+		return err
 	}
 	if err := s.proveProxy(ctx, only); err != nil {
 		return err
@@ -305,6 +326,15 @@ func (s *agentSetup) setup(ctx context.Context, only []string) error {
 	// The bundle step does not depend on an agent being found, and its failure does not
 	// undo the agents already set up.
 	return errors.Join(s.connect(only), s.offerBundle(ctx))
+}
+
+func knownAgents(only []string) error {
+	for _, a := range only {
+		if !slices.Contains(setupAgents, a) {
+			return fmt.Errorf("unknown agent %q: ahto setup knows %s", a, strings.Join(setupAgents, ", "))
+		}
+	}
+	return nil
 }
 
 func (s *agentSetup) connect(only []string) error {
@@ -334,17 +364,18 @@ func (s *agentSetup) connect(only []string) error {
 			s.say("%s: %v", a, err)
 		} else if ok {
 			added++
+			errs = append(errs, s.recordEntry(a))
 		}
 		if err := s.pointTap(a); err != nil {
 			errs = append(errs, err)
 			s.say("%s: %v", a, err)
 		}
-		if r := skillRoot[a]; !slices.Contains(roots, r) {
+		if r := skillRoot[a]; !s.noSkills && !slices.Contains(roots, r) {
 			roots = append(roots, r)
 		}
 	}
 	for _, r := range roots {
-		errs = append(errs, s.installSkills(filepath.Join(s.home, r)))
+		errs = append(errs, s.installSkills(r))
 	}
 	if found == 0 {
 		s.say("no agent found (%s); install one, or name it with --agent", strings.Join(setupAgents, ", "))
@@ -813,25 +844,74 @@ func (s *agentSetup) roleArgs() []string {
 }
 
 // keptHelper is the headersHelper of Claude Code's ahto server in scope, read from its
-// config file (claude mcp get does not show it): user is mcpServers in .claude.json, local
-// is projects[cwd].mcpServers. "" for none or a file that cannot be read.
+// config file (claude mcp get does not show it). "" for none or a file that cannot be read.
 func (s *agentSetup) keptHelper(scope string) string {
-	m, err := readJSON(claudeJSONPath(s.home))
-	if err != nil {
-		return ""
-	}
-	if scope == "local" {
-		cwd := s.cwd
-		if cwd == "" {
-			cwd, _ = os.Getwd()
-		}
-		p, _ := m["projects"].(map[string]any)
-		m, _ = p[cwd].(map[string]any)
-	}
-	servers, _ := m["mcpServers"].(map[string]any)
-	ahto, _ := servers["ahto"].(map[string]any)
-	h, _ := ahto["headersHelper"].(string)
+	e, _ := s.entry("claude", scope)
+	h, _ := e["headersHelper"].(string)
 	return h
+}
+
+// folder is the folder a local-scope entry belongs to.
+func (s *agentSetup) folder() string {
+	if s.cwd == "" {
+		s.cwd, _ = os.Getwd()
+	}
+	return s.cwd
+}
+
+// entry is the ahto server in the agent's own config file, nil when it has none. Claude Code has
+// one per scope: user is mcpServers in .claude.json, local is projects[folder].mcpServers.
+func (s *agentSetup) entry(agent, scope string) (map[string]any, error) {
+	var m map[string]any
+	key := "mcpServers"
+	switch agent {
+	case "codex", "grok":
+		b, err := readIfAny(s.tomlPath(agent))
+		if err != nil {
+			return nil, err
+		}
+		t, _ := splitTOMLTable(b, "mcp_servers.ahto")
+		if err := toml.Unmarshal([]byte(t), &m); err != nil {
+			return nil, fmt.Errorf("the ahto server in %s cannot be read: %w", s.tomlPath(agent), err)
+		}
+		key = "mcp_servers"
+	default:
+		path := claudeJSONPath(s.home)
+		if agent != "claude" {
+			if path, key = s.jsonAgent(agent); path == "" {
+				return nil, nil
+			}
+		}
+		b, err := readIfAny(path)
+		if err != nil || !bytes.Contains(b, []byte(`"ahto"`)) { // a file without it need not be plain JSON
+			return nil, err
+		}
+		if m, err = parseJSON(path, b); err != nil {
+			return nil, err
+		}
+		if scope == "local" {
+			p, _ := m["projects"].(map[string]any)
+			m, _ = p[s.folder()].(map[string]any)
+		}
+	}
+	servers, _ := m[key].(map[string]any)
+	e, _ := servers["ahto"].(map[string]any)
+	return e, nil
+}
+
+// entryCommand is the command and arguments of an entry that runs a program, nil for another.
+func entryCommand(e map[string]any) []string {
+	c, _ := e["command"].(string)
+	if c == "" {
+		return nil
+	}
+	cmd := []string{c}
+	args, _ := e["args"].([]any)
+	for _, x := range args {
+		a, _ := x.(string)
+		cmd = append(cmd, a)
+	}
+	return cmd
 }
 
 // chooseAuth decides whether the gateway asks for a sign-in (mode on, off, or auto: ask the
@@ -1097,15 +1177,15 @@ func splitTOMLTable(b []byte, name string) (table, rest string) {
 	return in.String(), out.String()
 }
 
-// installSkills copies every shipped skill to dir/<name>, leaving a folder that is a link
-// (someone's own checkout) alone.
+// installSkills copies every shipped skill to root/<name> under home and records each file, leaving
+// a folder that is a link (someone's own checkout) alone.
 func (s *agentSetup) installSkills(root string) error {
 	all, err := skills.All()
 	if err != nil {
 		return err
 	}
 	for _, sk := range all {
-		dir := filepath.Join(root, sk.Name)
+		dir := filepath.Join(s.home, root, sk.Name)
 		show := strings.Replace(dir, s.home, "~", 1)
 		if fi, err := os.Lstat(dir); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 			s.say("skill %s: %s is a link; left it as it is", sk.Name, show)
@@ -1132,6 +1212,13 @@ func (s *agentSetup) installSkills(root string) error {
 			if err := os.WriteFile(p, f.Data, 0o644); err != nil { //nolint:gosec // a skill is public text the agent reads
 				return err
 			}
+		}
+		if err := s.record(func(r *setupRecord) {
+			for _, f := range sk.Files {
+				r.Skills[root+"/"+sk.Name+"/"+f.Path] = sumOf(f.Data)
+			}
+		}); err != nil {
+			return err
 		}
 		s.say("skill %s: wrote %s", sk.Name, show)
 	}
@@ -1394,66 +1481,25 @@ func (s *agentSetup) writeProxyTOML(path string) error {
 // the gateway address it holds (a proxy's --url, an http entry's url) and, for a proxy, its
 // command and arguments.
 func (s *agentSetup) proxyEntry(name string) (kind, at string, cmd []string, err error) {
-	plain := func(u string) (string, string, []string, error) {
-		if u == s.url || s.staleTools(u) {
-			return "http", u, nil, nil
-		}
-		return "other", u, nil, nil
-	}
-	switch name {
-	case "codex", "grok":
-		b, err := readIfAny(s.tomlPath(name))
-		if err != nil {
-			return "", "", nil, err
-		}
-		t, _ := splitTOMLTable(b, "mcp_servers.ahto")
-		if strings.Contains(t, "mcp-proxy") {
-			var doc struct {
-				Servers map[string]struct {
-					Command string   `toml:"command"`
-					Args    []string `toml:"args"`
-				} `toml:"mcp_servers"`
-			}
-			_ = toml.Unmarshal([]byte(t), &doc)
-			e := doc.Servers["ahto"]
-			cmd = append([]string{e.Command}, e.Args...)
-			_, at, _ = proxyParts(cmd)
-			return "proxy", at, cmd, nil
-		}
-		for _, l := range strings.Split(t, "\n") {
-			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "url = "); ok {
-				return plain(strings.Trim(v, `"`))
-			}
-		}
-		return "other", "", nil, nil
-	}
-	path, key := s.jsonAgent(name)
-	if path == "" {
-		return "other", "", nil, nil
-	}
-	m, err := readJSON(path)
+	e, err := s.entry(name, "")
 	if err != nil {
 		return "", "", nil, err
 	}
-	servers, _ := m[key].(map[string]any)
-	e, _ := servers["ahto"].(map[string]any)
-	if cmdName, _ := e["command"].(string); cmdName != "" {
-		if a, _ := e["args"].([]any); slices.Contains(a, any("mcp-proxy")) {
-			cmd = []string{cmdName}
-			for _, x := range a {
-				str, _ := x.(string)
-				cmd = append(cmd, str)
-			}
-			_, at, _ = proxyParts(cmd)
-			return "proxy", at, cmd, nil
+	if cmd = entryCommand(e); cmd != nil {
+		if !slices.Contains(cmd[1:], "mcp-proxy") {
+			return "other", "", nil, nil
 		}
-		return "other", "", nil, nil
+		_, at, _ = proxyParts(cmd)
+		return "proxy", at, cmd, nil
 	}
 	u, _ := e["url"].(string)
 	if u == "" {
 		u, _ = e["serverUrl"].(string) // Antigravity's key for a remote server
 	}
-	return plain(u)
+	if u == s.url || s.staleTools(u) {
+		return "http", u, nil, nil
+	}
+	return "other", u, nil, nil
 }
 
 // proveTimeout is how long the handshake may take (a variable so a test can shorten it).

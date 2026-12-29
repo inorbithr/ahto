@@ -458,7 +458,17 @@ ahto setup --mcp-url http://127.0.0.1:9090/mcp
 ahto setup --tools core+task      # one entry lists the core tools and the task group (?tools=core+task)
 ahto setup --tap                  # also send Claude Code's and Codex's model calls through the agent tap
 ahto setup --identity on --helper-prefix "docker exec ahto"   # identity on, gateway in a container
+ahto setup --skills=false         # register the server, copy no skill
+ahto setup --remove               # take back what setup wrote; --agent and --dry-run work here too
 ```
+
+`--remove` takes out the `ahto` server of each agent, the tap's addresses and the skill files, and
+leaves everything else in those files. Setup keeps the hashes of what it writes in
+`~/.config/ahto/setup.json` (no token, no text), so an entry or a skill file that was changed since is
+left, and the output names it. A version up to 0.2.18 kept no such record: what it wrote is taken out
+when an entry has exactly the form setup writes and a skill file is one of those releases'. With
+`--agent`, a skill folder that another agent with an `ahto` server reads stays. A key that setup had
+admitted for the agents stays too; an admin takes its credential back ([identity](identity.md)).
 
 `--tools` writes `?tools=` on the address (`ahto setup --tools core+task`), so an agent that
 calls only listed tools, Claude Code among them, reaches the task tools through the one `ahto`

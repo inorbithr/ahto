@@ -520,3 +520,27 @@ know it refuses, which leads to the new sign-in. The MCP session id is still dro
 **Built.** `exchange` in `cli/mcpproxy.go`, the two waiting loops in `cli/mcpproxy_relay.go`, one sentence in
 `docs/mcp.md`. No more work per call: one more test of a flag. `TestMCPProxyKeepsAGoodSession` has a refusal by
 status, one inside the answer and a restart; all three fail without the change.
+
+## 29 December 2026: setup without skills, and a removal that takes back what setup wrote
+
+Diagram: art-f78571f5faa4a089dd3f (artifacts/diagrams/ahto-setup-takes-back-what-it-wrote.json)
+
+**Asked.** An app that connects the agents through `ahto setup` and brings its own skills needs two things: a run that
+copies no skill, and a way back that takes out exactly what setup wrote and leaves the rest.
+
+**Found.** Setup copied the skill always, and nothing took an entry or a skill out again. Only the tap had a way back
+(`--tap=false`). An entry can be compared with what setup writes, but a person may have changed it since, and that has
+to stay. The releases v0.1.5 to v0.2.18 shipped four versions of the one skill file.
+
+**Decided.** `--skills=false` copies none. `--remove` takes back, with `--agent` and `--dry-run` as for setup. Setup now
+keeps the SHA-256 of each entry (as the agent's own config holds it, right after it was written) and of each skill file
+in `~/.config/ahto/setup.json`. A hash and not the text, as an entry carries the write token. `--remove` takes out what
+still has that hash; anything else is left and named. For what an older version wrote there is no record: an entry goes
+when it has exactly the form setup writes, with no key more, and a skill file when it is one of the four released ones.
+That list is closed. The removal asks no gateway, so it works while none runs.
+
+A key that setup admitted to a network is not removed: it is a membership, not a setting of the agent.
+
+**Built.** `cli/setup_remove.go`, and in `cli/setup.go` one reader for the `ahto` entry of every agent (`entry`), which the
+proxy check and the helper check now use too. Tests in `cli/setup_remove_test.go`: the home folder after setup and
+`--remove` equals the one before, with and without sign-in.
