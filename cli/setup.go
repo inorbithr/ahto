@@ -1160,20 +1160,30 @@ func setTOMLServer(path, body string) error {
 }
 
 // splitTOMLTable cuts the table [name] and its sub-tables [name.x] out of b: table is those
-// lines ("" when there are none) and rest is everything else.
+// lines ("" when there are none) and rest is everything else. Comments after the table's last key
+// are not its own (they belong to what follows, or are a table commented out), so they are in rest.
 func splitTOMLTable(b []byte, name string) (table, rest string) {
-	var in, out strings.Builder
+	var in, out, after strings.Builder // after: comments and the lines behind them, until it is known whose they are
 	skip := false
 	for _, l := range strings.SplitAfter(string(b), "\n") {
-		if t := strings.TrimSpace(l); strings.HasPrefix(t, "[") {
+		t := strings.TrimSpace(l)
+		head := strings.HasPrefix(t, "[")
+		if head {
 			skip = t == "["+name+"]" || strings.HasPrefix(t, "["+name+".")
 		}
-		if skip {
-			in.WriteString(l)
-		} else {
-			out.WriteString(l)
+		if skip && (strings.HasPrefix(t, "#") || (t == "" && after.Len() > 0)) {
+			after.WriteString(l)
+			continue
 		}
+		to := &out
+		if skip {
+			to = &in
+		}
+		to.WriteString(after.String())
+		after.Reset()
+		to.WriteString(l)
 	}
+	out.WriteString(after.String())
 	return in.String(), out.String()
 }
 

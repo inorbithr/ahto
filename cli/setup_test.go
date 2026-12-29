@@ -381,6 +381,15 @@ func TestSplitTOMLTable(t *testing.T) {
 	if rest != "a = 1\n[mcp_servers.ahtox]\nz = 3\n" || tbl != "[mcp_servers.ahto]\nx = 1\n[mcp_servers.ahto.env]\ny = 2\n" {
 		t.Errorf("got %q and %q", tbl, rest)
 	}
+	// Comments inside the table are its own; those after its last key are not.
+	in = "a = 1\n\n[mcp_servers.ahto]\nx = 1\n# in\ny = 2\n# in too\n[mcp_servers.ahto.env]\nz = 3\n\n# mine\n\n[other]\nb = 1\n"
+	tbl, rest = splitTOMLTable([]byte(in), "mcp_servers.ahto")
+	if rest != "a = 1\n\n# mine\n\n[other]\nb = 1\n" || !strings.Contains(tbl, "# in\n") || !strings.Contains(tbl, "# in too\n") {
+		t.Errorf("with comments: got %q and %q", tbl, rest)
+	}
+	if _, rest = splitTOMLTable([]byte("[mcp_servers.ahto]\nx = 1\n\n# [mcp_servers.old]\n# url = \"y\"\n"), "mcp_servers.ahto"); rest != "# [mcp_servers.old]\n# url = \"y\"\n" {
+		t.Errorf("a table commented out at the end: %q", rest)
+	}
 }
 
 // The helper dials the host and port of --mcp-url, also behind --helper-prefix: a gateway

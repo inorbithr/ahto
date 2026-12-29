@@ -463,7 +463,7 @@ ahto setup --remove               # take back what setup wrote; --agent and --dr
 ```
 
 `--remove` takes out the `ahto` server of each agent, the tap's addresses and the skill files, and
-leaves everything else in those files. Setup keeps the hashes of what it writes in
+leaves everything else in those files; a config file that setup itself made stays, empty. Setup keeps the hashes of what it writes in
 `~/.config/ahto/setup.json` (no token, no text), so an entry or a skill file that was changed since is
 left, and the output names it. A version up to 0.2.18 kept no such record: what it wrote is taken out
 when an entry has exactly the form setup writes and a skill file is one of those releases'. With
