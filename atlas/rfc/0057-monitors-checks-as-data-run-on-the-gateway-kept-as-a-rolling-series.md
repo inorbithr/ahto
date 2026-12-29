@@ -177,3 +177,13 @@ Diagram: art-cdc370e54568a92da349
 - A `changed` event means health moved; there is no edit rpc, so nothing else about a monitor changes.
 
 **Built.** Proto, `src/monitor/watch.go` (fan-out), `Runner.keep`, `Ring.Latest`, `Service.WatchMonitors`, one shared `sampleRun` for `ListRuns` and the snapshot, tests in `src/monitor/watch_test.go` (scheduled run, run once marked, add, change, remove, one-id filter, snapshot, slow-client cut that leaves the scheduler running, public-gateway target hiding, grants, zero allocations with no watcher), `docs/monitors.md`. Benches against the base branch (Apple M-series, `-count=3`): `ScanDue64` ~109 to 130 µs/op, 0 allocs, on both; `Record` ~970 ns/op, 0 allocs, on both; `Record` with 10 draining watchers ~3.2 µs/op, 0 B/op, 0 allocs/op. Not built: the Term page, alerts, peer checks.
+
+## 29 December 2026: a saved monitor of a later kind does not stop ahto
+
+Diagram: none (one rule in one package)
+
+**Found.** A gRPC health check is planned as the third kind. `Settings.Validate` refuses a kind it does not know, so the program of 0.2.17, started with one saved monitor of kind `grpc`, ended at its start. Somebody who adds such a monitor and then goes back one release would have no gateway.
+
+**Decided.** This ahto learns the name of the kind one release before the kind itself. A monitor of kind `grpc` in the settings is kept, listed as paused and never checked; the start logs its id. Its target is not read, every other field is checked as before. It can be removed, and a run-once is refused. `AddMonitor` and `TestMonitor` still refuse it. Only this name is let through: a misspelt kind in a config file stops the start as before, because a monitor that silently does not run is worse than an error.
+
+**Built.** `Item.load` beside `Item.normalize` (`src/monitor/item.go`), `TestAMonitorOfALaterKindIsKeptAndNotChecked`. The scan is unchanged: such a monitor is paused.
