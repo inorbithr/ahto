@@ -4005,7 +4005,8 @@ answered 504 keep running inside DuckDB.
 - `CompactSmall` and `smallFile` in `src/syncer/syncer.go`, called from `Run` and from
   `ahto crawl` (`cli/crawl.go`). Each table it
   compacts logs one line, `crawl: compacted the small files`, with the file counts before
-  and after.
+  and after. Since 2026-12-30 `took` on that line is the table's own time, and one more line has the time of
+  the whole. Before, each table's line had the time of the whole: 21 lines of 86 s for one compaction of 86 s.
 - `TestSyncCompactsSmallFiles` in `src/syncer/compact_test.go`.
 - docs/lake.md says that syncs compact the small tables themselves.
 
