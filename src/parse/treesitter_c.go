@@ -249,6 +249,11 @@ var parseChecks = func(n int) uint64 { return 2000 + uint64(n)/8 } //nolint:gose
 // 2.8 MB (2026-12-30). A parse worker is counted with 256 MB (lake.ParseWorkerBytes).
 var parseHeld = func(n int) int64 { return 80<<20 + 256*int64(n) }
 
+// treeHeld is how many bytes tree-sitter may hold for a tree of which the caller takes n named nodes: 96 MB for 300,000. Of
+// 152,000 real files none with up to 600,000 nodes, named or not, held more than 59 MB, and the one file that held more
+// than 96 MB had 909,000 (2026-12-30).
+func treeHeld(n int) int64 { return 32<<20 + 224*int64(n) }
+
 // parseTime ends the parse of a source over parseTimed bytes, with the copy of its tree, that
 // is slow within its checks: error recovery can cost more with every token. The largest real files take a fraction of a
 // second, so the time decides for no file that is only large.
@@ -268,17 +273,21 @@ func parseClock(n int) (stop *int32, done func()) {
 }
 
 // parseSource parses src with p in one cgo call, or returns nil when it takes more than
-// parseChecks allows or stop is set (parseClock). p must then be closed, not used again: stopped while it
+// parseChecks or parseHeld allows, more than treeHeld for a caller that takes most nodes (0: any number), or stop is set (parseClock). p must then be closed, not used again: stopped while it
 // balances the finished tree, tree-sitter v0.25 keeps that state through a reset, and the
 // next parse aborts the process. go-tree-sitter v0.25.0's Parser.Parse hands tree-sitter a read callback from C
 // into Go that copies the rest of the source into a Go string and again into C memory on
 // each call, kept until the parse ends: 177 MB of Go allocations for tokio's parse, and as
 // much C memory (2026-11-30). tree-sitter only reads the source during the call, so the
 // Go bytes are passed as they are: they hold no Go pointers.
-func parseSource(p *ts.Parser, src []byte, stop *int32) *ts.Tree {
+func parseSource(p *ts.Parser, src []byte, most int, stop *int32) *ts.Tree {
+	held := parseHeld(len(src))
+	if most > 0 {
+		held = min(held, treeHeld(most))
+	}
 	cp := *(**C.TSParser)(unsafe.Pointer(p))
 	t := C.ahto_ts_parse(cp, (*C.char)(unsafe.Pointer(unsafe.SliceData(src))), C.uint32_t(len(src)), //nolint:gosec // G115: len(src) <= MaxSource
-		C.uint64_t(parseChecks(len(src))), C.int64_t(parseHeld(len(src))), (*C.int32_t)(unsafe.Pointer(stop)))
+		C.uint64_t(parseChecks(len(src))), C.int64_t(held), (*C.int32_t)(unsafe.Pointer(stop)))
 	if t == nil {
 		return nil
 	}

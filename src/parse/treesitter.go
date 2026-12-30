@@ -311,17 +311,18 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	defer done()
 	stopped := func() *Result {
 		res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "more parser work or memory than the limit for its size, or nested deeper than the limit"
+		res.TooLarge = o.MaxNodes > 0
 		res.Duration = time.Since(t0)
 		return res
 	}
-	tree := parseSource(p, in, stop)
+	tree := parseSource(p, in, o.MaxNodes, stop)
 	if tree == nil {
 		p.Close()
 		return stopped()
 	}
 	g.put(p)
 	hasErr := tree.RootNode().HasError()
-	tt := copyTree(g, tree, hasErr, int32(len(src)), stop) //nolint:gosec // G115: len(src) <= MaxSource
+	tt := copyTree(g, tree, hasErr, int32(len(src)), o.MaxNodes, stop) //nolint:gosec // G115: len(src) <= MaxSource
 	if tt == nil {
 		return stopped()
 	}
@@ -388,13 +389,14 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 // kids list at its exact length: one allocation per node, with kids grown by append, held
 // 200 MB for a 3 MB C file of two million nodes (2026-11-29). The two slices come from
 // tsTrees and go back after the parse: made anew, they were 3.5 GB of the 14 GB a tokio
-// parse allocated (2026-11-30). It is nil when stop was set.
+// parse allocated (2026-11-30). It is nil when stop was set
+// or the tree has more than most named nodes (0: any number).
 // It closes tree as soon as the records are made, so that the two trees are not held together.
-func copyTree(g *grammar, tree *ts.Tree, hasErr bool, size int32, stop *int32) *tsTree {
+func copyTree(g *grammar, tree *ts.Tree, hasErr bool, size int32, most int, stop *int32) *tsTree {
 	recs, buf := flatten(tree.RootNode(), hasErr, stop)
 	tree.Close()
 	defer putRecs(buf)
-	if recs == nil {
+	if recs == nil || most > 0 && moreNamed(recs, most) {
 		return nil
 	}
 	tt := tsTrees.Get().(*tsTree)
@@ -427,6 +429,15 @@ func copyTree(g *grammar, tree *ts.Tree, hasErr bool, size int32, stop *int32) *
 	}
 	tt.top = &nodes[0]
 	return tt
+}
+
+// moreNamed is whether more than most of recs are named nodes, the ones that Result.Nodes holds.
+func moreNamed(recs []tsRec, most int) bool {
+	n := 0
+	for i := range recs {
+		n += int(recs[i].named)
+	}
+	return n > most
 }
 
 // tsTree is the Go copy of one tree. No Result field points into it, so its slices are

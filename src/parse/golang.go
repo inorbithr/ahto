@@ -105,12 +105,17 @@ type Result struct {
 	Calls    []lake.CallRow
 	Comments []lake.CommentRow
 	Duration time.Duration
+	// TooLarge is whether the tree is over Options.MaxNodes, or its parse took more than ahto allows for one: there are no nodes then.
+	TooLarge bool
 }
 
 // Options says what Go extracts.
 type Options struct {
 	Nodes  bool // the syntax tree
 	Tables bool // symbols, imports, symbol_refs, calls and comments
+	// MaxNodes is the most nodes the caller takes, 0 for any number. A larger tree is given up as early as it shows:
+	// Result.TooLarge, before it is held whole.
+	MaxNodes int
 }
 
 // MaxSource is the largest source Go parses, whatever lake.parse.max_bytes says: every
@@ -124,6 +129,10 @@ func Go(src []byte, o Options) *Result {
 	res := &Result{Status: lake.ParseOK}
 	if len(src) > MaxSource {
 		res.Status = lake.ParseSkippedSize
+		return res
+	}
+	if o.MaxNodes > 0 && moreTokens(src, 4*o.MaxNodes) {
+		res.TooLarge = true
 		return res
 	}
 	fset := token.NewFileSet()
@@ -148,7 +157,7 @@ func Go(src []byte, o Options) *Result {
 	}
 	x := &extractor{src: src, base: tf.Base(), size: tf.Size(), lines: tf.Lines(), res: res}
 	if o.Nodes {
-		x.nodes(f)
+		x.nodes(f, o.MaxNodes)
 	}
 	if o.Tables {
 		x.tables(f)
@@ -268,14 +277,34 @@ func (x *extractor) text(from, to token.Pos) []byte {
 	return x.src[a:b]
 }
 
-// nodes walks the tree in preorder, as ast.Inspect visits it.
-func (x *extractor) nodes(f *ast.File) {
+// moreTokens is whether src has more than most Go tokens. No Go code has four tokens for each node of its tree (the most is
+// three, for an empty literal in a list), so a source with more than four for each node allowed has too many nodes.
+func moreTokens(src []byte, most int) bool {
+	if len(src) <= most {
+		return false
+	}
+	var s scanner.Scanner
+	s.Init(token.NewFileSet().AddFile("", -1, len(src)), src, nil, 0)
+	for n := 0; n <= most; n++ {
+		if _, tok, _ := s.Scan(); tok == token.EOF {
+			return false
+		}
+	}
+	return true
+}
+
+// nodes walks the tree in preorder, as ast.Inspect visits it. Over most nodes (0: any number) it keeps none.
+func (x *extractor) nodes(f *ast.File, most int) {
 	var stack []int32
 	out := make([]Node, 0, len(x.src)/7)
 	ast.Inspect(f, func(n ast.Node) bool {
 		if n == nil {
 			stack = stack[:len(stack)-1]
 			return true
+		}
+		if most > 0 && len(out) >= most {
+			x.res.TooLarge = true
+			return false
 		}
 		nd := Node{Kind: reflect.TypeOf(n).Elem().Name(), Parent: -1, Depth: i32(len(stack)),
 			Start: x.off(n.Pos()), End: x.off(n.End())}
@@ -311,7 +340,9 @@ func (x *extractor) nodes(f *ast.File) {
 		out = append(out, nd)
 		return true
 	})
-	x.res.Nodes = out
+	if !x.res.TooLarge {
+		x.res.Nodes = out
+	}
 }
 
 // tables fills symbols, imports, comments, symbol_refs and calls.

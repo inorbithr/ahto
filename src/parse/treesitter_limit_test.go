@@ -150,6 +150,37 @@ func TestParseHeld(t *testing.T) {
 	}
 }
 
+// A caller that takes few nodes gets a tree of exactly that many, and none of a larger one, whose parse may not hold the
+// memory of a tree that nobody takes.
+func TestParseMaxNodes(t *testing.T) {
+	t.Parallel()
+	for lang, src := range map[string]string{"JavaScript": "a();\nlet b = [1, 2, {}];\n", "Go": "package a\n\nvar b = [][]int{{}, {}, {1}}\n"} {
+		n := len(Parse(lang, []byte(src), Options{Nodes: true}).Nodes)
+		if r := Parse(lang, []byte(src), Options{Nodes: true, MaxNodes: n}); r.TooLarge || r.Status != lake.ParseOK || len(r.Nodes) != n {
+			t.Errorf("%s: %d nodes for a caller that takes %d, too large %v", lang, len(r.Nodes), n, r.TooLarge)
+		}
+		if r := Parse(lang, []byte(src), Options{Nodes: true, MaxNodes: n - 1}); !r.TooLarge || len(r.Nodes) != 0 {
+			t.Errorf("%s: %d nodes for a caller that takes %d, too large %v", lang, len(r.Nodes), n-1, r.TooLarge)
+		}
+	}
+	if list := []byte("package a\n\nvar b = [][]int{" + strings.Repeat("{},", 1000) + "}\n"); moreTokens(list, 4*len(Parse("Go", list, Options{Nodes: true}).Nodes)) {
+		t.Error("a list of empty literals counts as more than its nodes")
+	}
+	loadGrammars()
+	src := []byte(strings.Repeat("a();", 64<<10))
+	for _, most := range []int{0, 10} {
+		p := grammars["JavaScript"].get()
+		tree := parseSource(p, src, most, nil)
+		p.Close()
+		if tree != nil {
+			tree.Close()
+		}
+		if (tree != nil) != (most == 0) {
+			t.Errorf("a tree of 460,000 nodes for a caller that takes %d (0: any): held whole %v", most, tree != nil)
+		}
+	}
+}
+
 func stopAnywhere(t *testing.T, old func(int) uint64, src []byte) {
 	t.Helper()
 	for at, step := uint64(1), uint64(1); ; at += step {

@@ -62,7 +62,7 @@ func TestCopyTreeMatchesCursorWalk(t *testing.T) {
 			// The reference tree comes from go-tree-sitter's own Parse, the copy from parseSource.
 			p := g.get()
 			tree := p.Parse([]byte(src), nil)
-			direct := parseSource(p, []byte(src), nil)
+			direct := parseSource(p, []byte(src), 0, nil)
 			g.put(p)
 			size := int32(len(src)) //nolint:gosec // G115: a small test source
 			cur := tree.Walk()
@@ -73,7 +73,7 @@ func TestCopyTreeMatchesCursorWalk(t *testing.T) {
 			hasErr := root.HasError()
 			var buf []tsRec
 			recs := flattenInto(root, hasErr, &buf, 1, nil)
-			got := copyTree(g, direct, hasErr, size, nil).top // closes direct
+			got := copyTree(g, direct, hasErr, size, 0, nil).top // closes direct
 			if n := sameTree(t, want, got, nil, nil); n < 2 {
 				t.Errorf("%s %d: %d nodes", lang, i, n)
 			} else if n != len(recs) {
@@ -93,7 +93,7 @@ func TestParseSourceEmpty(t *testing.T) {
 	p := g.get()
 	defer g.put(p)
 	for _, src := range [][]byte{nil, {}} {
-		tree := parseSource(p, src, nil)
+		tree := parseSource(p, src, 0, nil)
 		if tree == nil {
 			t.Fatal("no tree for an empty source")
 		}
@@ -182,7 +182,7 @@ func BenchmarkFlatten(b *testing.B) {
 		b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(n), "ns/node")
 	}
 	b.Run("warm", func(b *testing.B) {
-		tree := parseSource(p, src, nil)
+		tree := parseSource(p, src, 0, nil)
 		defer tree.Close()
 		root := tree.RootNode()
 		n := len(flattenInto(root, false, &buf, 0, nil))
@@ -195,7 +195,7 @@ func BenchmarkFlatten(b *testing.B) {
 		var n int
 		for b.Loop() {
 			b.StopTimer()
-			tree := parseSource(p, src, nil)
+			tree := parseSource(p, src, 0, nil)
 			root := tree.RootNode()
 			b.StartTimer()
 			n = len(flattenInto(root, false, &buf, 0, nil))
@@ -215,11 +215,11 @@ func TestCopyTreeStops(t *testing.T) {
 	defer g.put(p)
 	src := []byte("fn a() { b(c); }\n")
 	stop := new(int32)
-	if tt := copyTree(g, parseSource(p, src, nil), false, int32(len(src)), stop); tt == nil {
+	if tt := copyTree(g, parseSource(p, src, 0, nil), false, int32(len(src)), 0, stop); tt == nil {
 		t.Fatal("no copy within the time")
 	}
 	*stop = 1
-	if tt := copyTree(g, parseSource(p, src, nil), false, int32(len(src)), stop); tt != nil {
+	if tt := copyTree(g, parseSource(p, src, 0, nil), false, int32(len(src)), 0, stop); tt != nil {
 		t.Fatal("copied a tree after the time was over")
 	}
 }
