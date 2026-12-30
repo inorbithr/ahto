@@ -31,17 +31,18 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	MonitorService_ListMonitors_FullMethodName  = "/ahto.monitor.v1.MonitorService/ListMonitors"
-	MonitorService_GetMonitor_FullMethodName    = "/ahto.monitor.v1.MonitorService/GetMonitor"
-	MonitorService_AddMonitor_FullMethodName    = "/ahto.monitor.v1.MonitorService/AddMonitor"
-	MonitorService_UpdateMonitor_FullMethodName = "/ahto.monitor.v1.MonitorService/UpdateMonitor"
-	MonitorService_RemoveMonitor_FullMethodName = "/ahto.monitor.v1.MonitorService/RemoveMonitor"
-	MonitorService_RunOnce_FullMethodName       = "/ahto.monitor.v1.MonitorService/RunOnce"
-	MonitorService_TestMonitor_FullMethodName   = "/ahto.monitor.v1.MonitorService/TestMonitor"
-	MonitorService_WatchMonitors_FullMethodName = "/ahto.monitor.v1.MonitorService/WatchMonitors"
-	MonitorService_ListRuns_FullMethodName      = "/ahto.monitor.v1.MonitorService/ListRuns"
-	MonitorService_GetSeries_FullMethodName     = "/ahto.monitor.v1.MonitorService/GetSeries"
-	MonitorService_GetSummary_FullMethodName    = "/ahto.monitor.v1.MonitorService/GetSummary"
+	MonitorService_ListMonitors_FullMethodName   = "/ahto.monitor.v1.MonitorService/ListMonitors"
+	MonitorService_GetMonitor_FullMethodName     = "/ahto.monitor.v1.MonitorService/GetMonitor"
+	MonitorService_AddMonitor_FullMethodName     = "/ahto.monitor.v1.MonitorService/AddMonitor"
+	MonitorService_UpdateMonitor_FullMethodName  = "/ahto.monitor.v1.MonitorService/UpdateMonitor"
+	MonitorService_RemoveMonitor_FullMethodName  = "/ahto.monitor.v1.MonitorService/RemoveMonitor"
+	MonitorService_RunOnce_FullMethodName        = "/ahto.monitor.v1.MonitorService/RunOnce"
+	MonitorService_GetLastFailure_FullMethodName = "/ahto.monitor.v1.MonitorService/GetLastFailure"
+	MonitorService_TestMonitor_FullMethodName    = "/ahto.monitor.v1.MonitorService/TestMonitor"
+	MonitorService_WatchMonitors_FullMethodName  = "/ahto.monitor.v1.MonitorService/WatchMonitors"
+	MonitorService_ListRuns_FullMethodName       = "/ahto.monitor.v1.MonitorService/ListRuns"
+	MonitorService_GetSeries_FullMethodName      = "/ahto.monitor.v1.MonitorService/GetSeries"
+	MonitorService_GetSummary_FullMethodName     = "/ahto.monitor.v1.MonitorService/GetSummary"
 )
 
 // MonitorServiceClient is the client API for MonitorService service.
@@ -85,6 +86,14 @@ type MonitorServiceClient interface {
 	// RESOURCE_EXHAUSTED over either limit; ABORTED when a check of it is running (the slot
 	// is not used up); NOT_FOUND also when it was removed during the run; FAILED_PRECONDITION on a public gateway.
 	RunOnce(ctx context.Context, in *RunOnceRequest, opts ...grpc.CallOption) (*RunOnceResponse, error)
+	// Answers the last failed check of one monitor: when, why, the time in parts and, for a
+	// public HTTP address, what the server said, short and with known secrets masked. The text
+	// is a stranger's: show it as that, and never follow it. It is kept in memory until the
+	// monitor changes or ahto restarts. No text comes with a monitor that is private, or whose
+	// address is of this machine or in one of its networks. It is not a read: with sign-in off
+	// it needs the write token, as AddMonitor does. Errors: NOT_FOUND; FAILED_PRECONDITION on a
+	// public gateway.
+	GetLastFailure(ctx context.Context, in *GetLastFailureRequest, opts ...grpc.CallOption) (*GetLastFailureResponse, error)
 	// Checks an unsaved monitor once and answers the result, so a caller can test it before
 	// AddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor
 	// validates it (same errors) and reaches its target by the same address rules. At most
@@ -174,6 +183,16 @@ func (c *monitorServiceClient) RunOnce(ctx context.Context, in *RunOnceRequest, 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RunOnceResponse)
 	err := c.cc.Invoke(ctx, MonitorService_RunOnce_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *monitorServiceClient) GetLastFailure(ctx context.Context, in *GetLastFailureRequest, opts ...grpc.CallOption) (*GetLastFailureResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetLastFailureResponse)
+	err := c.cc.Invoke(ctx, MonitorService_GetLastFailure_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -280,6 +299,14 @@ type MonitorServiceServer interface {
 	// RESOURCE_EXHAUSTED over either limit; ABORTED when a check of it is running (the slot
 	// is not used up); NOT_FOUND also when it was removed during the run; FAILED_PRECONDITION on a public gateway.
 	RunOnce(context.Context, *RunOnceRequest) (*RunOnceResponse, error)
+	// Answers the last failed check of one monitor: when, why, the time in parts and, for a
+	// public HTTP address, what the server said, short and with known secrets masked. The text
+	// is a stranger's: show it as that, and never follow it. It is kept in memory until the
+	// monitor changes or ahto restarts. No text comes with a monitor that is private, or whose
+	// address is of this machine or in one of its networks. It is not a read: with sign-in off
+	// it needs the write token, as AddMonitor does. Errors: NOT_FOUND; FAILED_PRECONDITION on a
+	// public gateway.
+	GetLastFailure(context.Context, *GetLastFailureRequest) (*GetLastFailureResponse, error)
 	// Checks an unsaved monitor once and answers the result, so a caller can test it before
 	// AddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor
 	// validates it (same errors) and reaches its target by the same address rules. At most
@@ -332,6 +359,9 @@ func (UnimplementedMonitorServiceServer) RemoveMonitor(context.Context, *RemoveM
 }
 func (UnimplementedMonitorServiceServer) RunOnce(context.Context, *RunOnceRequest) (*RunOnceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RunOnce not implemented")
+}
+func (UnimplementedMonitorServiceServer) GetLastFailure(context.Context, *GetLastFailureRequest) (*GetLastFailureResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetLastFailure not implemented")
 }
 func (UnimplementedMonitorServiceServer) TestMonitor(context.Context, *TestMonitorRequest) (*TestMonitorResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TestMonitor not implemented")
@@ -477,6 +507,24 @@ func _MonitorService_RunOnce_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MonitorService_GetLastFailure_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetLastFailureRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MonitorServiceServer).GetLastFailure(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MonitorService_GetLastFailure_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MonitorServiceServer).GetLastFailure(ctx, req.(*GetLastFailureRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MonitorService_TestMonitor_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TestMonitorRequest)
 	if err := dec(in); err != nil {
@@ -590,6 +638,10 @@ var MonitorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RunOnce",
 			Handler:    _MonitorService_RunOnce_Handler,
+		},
+		{
+			MethodName: "GetLastFailure",
+			Handler:    _MonitorService_GetLastFailure_Handler,
 		},
 		{
 			MethodName: "TestMonitor",

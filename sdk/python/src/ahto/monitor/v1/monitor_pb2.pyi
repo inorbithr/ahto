@@ -1,6 +1,7 @@
 import datetime
 
-from ahto.options.v1 import options_pb2 as _options_pb2
+from ahto.base.v1 import options_pb2 as _options_pb2
+from ahto.options.v1 import options_pb2 as _options_pb2_1
 from google.api import annotations_pb2 as _annotations_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
@@ -225,30 +226,82 @@ class UpdateMonitorResponse(_message.Message):
     def __init__(self, monitor: _Optional[_Union[Monitor, _Mapping]] = ...) -> None: ...
 
 class RunOnceRequest(_message.Message):
+    __slots__ = ("id", "parts")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PARTS_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    parts: bool
+    def __init__(self, id: _Optional[str] = ..., parts: _Optional[bool] = ...) -> None: ...
+
+class GetLastFailureRequest(_message.Message):
     __slots__ = ("id",)
     ID_FIELD_NUMBER: _ClassVar[int]
     id: str
     def __init__(self, id: _Optional[str] = ...) -> None: ...
 
+class GetLastFailureResponse(_message.Message):
+    __slots__ = ("failure",)
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    failure: LastFailure
+    def __init__(self, failure: _Optional[_Union[LastFailure, _Mapping]] = ...) -> None: ...
+
+class LastFailure(_message.Message):
+    __slots__ = ("at", "error_class", "latency_ms", "http_status", "grpc_status", "parts", "text")
+    AT_FIELD_NUMBER: _ClassVar[int]
+    ERROR_CLASS_FIELD_NUMBER: _ClassVar[int]
+    LATENCY_MS_FIELD_NUMBER: _ClassVar[int]
+    HTTP_STATUS_FIELD_NUMBER: _ClassVar[int]
+    GRPC_STATUS_FIELD_NUMBER: _ClassVar[int]
+    PARTS_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    at: _timestamp_pb2.Timestamp
+    error_class: ErrorClass
+    latency_ms: int
+    http_status: int
+    grpc_status: str
+    parts: Parts
+    text: str
+    def __init__(self, at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error_class: _Optional[_Union[ErrorClass, str]] = ..., latency_ms: _Optional[int] = ..., http_status: _Optional[int] = ..., grpc_status: _Optional[str] = ..., parts: _Optional[_Union[Parts, _Mapping]] = ..., text: _Optional[str] = ...) -> None: ...
+
+class Parts(_message.Message):
+    __slots__ = ("dns_ms", "connect_ms", "tls_ms", "wait_ms", "receive_ms")
+    DNS_MS_FIELD_NUMBER: _ClassVar[int]
+    CONNECT_MS_FIELD_NUMBER: _ClassVar[int]
+    TLS_MS_FIELD_NUMBER: _ClassVar[int]
+    WAIT_MS_FIELD_NUMBER: _ClassVar[int]
+    RECEIVE_MS_FIELD_NUMBER: _ClassVar[int]
+    dns_ms: int
+    connect_ms: int
+    tls_ms: int
+    wait_ms: int
+    receive_ms: int
+    def __init__(self, dns_ms: _Optional[int] = ..., connect_ms: _Optional[int] = ..., tls_ms: _Optional[int] = ..., wait_ms: _Optional[int] = ..., receive_ms: _Optional[int] = ...) -> None: ...
+
 class RunOnceResponse(_message.Message):
-    __slots__ = ("run", "monitor")
+    __slots__ = ("run", "monitor", "parts")
     RUN_FIELD_NUMBER: _ClassVar[int]
     MONITOR_FIELD_NUMBER: _ClassVar[int]
+    PARTS_FIELD_NUMBER: _ClassVar[int]
     run: Run
     monitor: Monitor
-    def __init__(self, run: _Optional[_Union[Run, _Mapping]] = ..., monitor: _Optional[_Union[Monitor, _Mapping]] = ...) -> None: ...
+    parts: Parts
+    def __init__(self, run: _Optional[_Union[Run, _Mapping]] = ..., monitor: _Optional[_Union[Monitor, _Mapping]] = ..., parts: _Optional[_Union[Parts, _Mapping]] = ...) -> None: ...
 
 class TestMonitorRequest(_message.Message):
-    __slots__ = ("monitor",)
+    __slots__ = ("monitor", "parts")
     MONITOR_FIELD_NUMBER: _ClassVar[int]
+    PARTS_FIELD_NUMBER: _ClassVar[int]
     monitor: Monitor
-    def __init__(self, monitor: _Optional[_Union[Monitor, _Mapping]] = ...) -> None: ...
+    parts: bool
+    def __init__(self, monitor: _Optional[_Union[Monitor, _Mapping]] = ..., parts: _Optional[bool] = ...) -> None: ...
 
 class TestMonitorResponse(_message.Message):
-    __slots__ = ("run",)
+    __slots__ = ("run", "parts")
     RUN_FIELD_NUMBER: _ClassVar[int]
+    PARTS_FIELD_NUMBER: _ClassVar[int]
     run: Run
-    def __init__(self, run: _Optional[_Union[Run, _Mapping]] = ...) -> None: ...
+    parts: Parts
+    def __init__(self, run: _Optional[_Union[Run, _Mapping]] = ..., parts: _Optional[_Union[Parts, _Mapping]] = ...) -> None: ...
 
 class RemoveMonitorRequest(_message.Message):
     __slots__ = ("id",)

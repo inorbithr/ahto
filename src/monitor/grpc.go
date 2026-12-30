@@ -52,18 +52,23 @@ var errTLS = errors.New("monitor: the TLS handshake failed")
 type tlsStep struct {
 	credentials.TransportCredentials
 	why *cause
+	clk *stopwatch
 }
 
 func (t tlsStep) ClientHandshake(ctx context.Context, name string, c net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	t.clk.begin(&t.clk.tls0)
 	conn, info, err := t.TransportCredentials.ClientHandshake(ctx, name, c)
 	if err != nil {
 		_ = t.why.note(errors.Join(err, errTLS))
+	} else {
+		t.clk.end(&t.clk.tls1)
+		t.clk.end(&t.clk.sent)
 	}
 	return conn, info, err
 }
 
 func (t tlsStep) Clone() credentials.TransportCredentials {
-	return tlsStep{t.TransportCredentials.Clone(), t.why}
+	return tlsStep{t.TransportCredentials.Clone(), t.why, t.clk}
 }
 
 // probeGRPC asks the server of it for its health, once, on one fresh connection made by d.
@@ -76,10 +81,10 @@ func (p *NetProber) probeGRPC(ctx context.Context, it *Item, d *net.Dialer) Resu
 	if !ok {
 		return Result{Class: ClassOther}
 	}
-	addr, why, once := net.JoinHostPort(host, port), &cause{}, make(chan struct{}, 1)
+	addr, why, once, clk := net.JoinHostPort(host, port), &cause{}, make(chan struct{}, 1), &stopwatch{}
 	creds := insecure.NewCredentials()
 	if useTLS { // checked against the host of the authority
-		creds = tlsStep{credentials.NewTLS(&tls.Config{RootCAs: p.roots, MinVersion: tls.VersionTLS12}), why}
+		creds = tlsStep{credentials.NewTLS(&tls.Config{RootCAs: p.roots, MinVersion: tls.VersionTLS12}), why, clk}
 	}
 	conn, err := grpc.NewClient("passthrough:///monitor", grpc.WithTransportCredentials(creds), grpc.WithAuthority(addr),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
@@ -88,9 +93,12 @@ func (p *NetProber) probeGRPC(ctx context.Context, it *Item, d *net.Dialer) Resu
 			default:
 				return nil, errOneConnection
 			}
-			c, err := d.DialContext(ctx, "tcp", addr)
+			c, err := d.DialContext(clk.trace(ctx), "tcp", addr)
 			if err != nil {
 				return nil, why.note(err)
+			}
+			if !useTLS {
+				clk.end(&clk.sent)
 			}
 			return c, nil
 		}),
@@ -103,17 +111,22 @@ func (p *NetProber) probeGRPC(ctx context.Context, it *Item, d *net.Dialer) Resu
 		return Result{Class: ClassOther}
 	}
 	defer func() { _ = conn.Close() }()
-	start := time.Now()
+	clk.start = time.Now()
 	ans, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{Service: service})
-	r := Result{LatencyMS: since(start)}
+	if clk.sent.Load() != 0 && (err == nil || ctx.Err() == nil) {
+		clk.end(&clk.first)
+	}
+	r := Result{LatencyMS: since(clk.start), Detail: &Detail{Parts: clk.parts()}}
 	switch {
 	case err == nil && ans.GetStatus() == healthpb.HealthCheckResponse_SERVING:
 		r.OK = true
 		return judge(it, r)
 	case err == nil:
-		r.Class = ClassStatus
+		r.Class, r.Detail.GRPCStatus = ClassStatus, ans.GetStatus().String()
 	default:
-		r.Class = classifyGRPC(ctx, why.first(), err)
+		if r.Class = classifyGRPC(ctx, why.first(), err); r.Class == ClassStatus {
+			r.Detail.GRPCStatus = status.Code(err).String()
+		}
 	}
 	return r
 }

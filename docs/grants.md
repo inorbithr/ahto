@@ -132,6 +132,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.WatchRemoval` | network.admin | read, stream |
 | `ahto.identity.v1.IdentityService.WatchSignIn` | public | read, stream |
 | `ahto.monitor.v1.MonitorService.AddMonitor` | network.admin | write |
+| `ahto.monitor.v1.MonitorService.GetLastFailure` | network.admin | write |
 | `ahto.monitor.v1.MonitorService.GetMonitor` | read | read |
 | `ahto.monitor.v1.MonitorService.GetSeries` | read | read |
 | `ahto.monitor.v1.MonitorService.GetSummary` | read | read |

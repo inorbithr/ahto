@@ -29,7 +29,7 @@ const (
 type event struct {
 	kind eventKind
 	m    *mon
-	res  Result    // evRun
+	run  Sample    // evRun
 	at   time.Time // evRun
 	src  Source    // evRun
 }

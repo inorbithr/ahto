@@ -254,3 +254,61 @@ Diagram: art-e5884f871949d92366df (artifacts/diagrams/a-grpc-health-check-as-a-m
 **Built** the same day, after 0.2.19 had shipped the first step. `probeGRPC` and `Item.grpcTarget` in `src/monitor`; the special case for a later kind is gone. TLS is the library's own, with the reason of a failure noted. Two rules more came with it: a name ends the address, so a lone `/` is refused, and a server that says itself that the time is up is `OTHER`, not `TIMEOUT`. Tests: `TestGRPCHealth` has a case for each row of the table and for answers and headers that are too large; `TestGRPCMakesOneConnection`, `TestGRPCUsesNoProxy`, `TestGRPCTargets`, `TestGRPCLeavesNothingOpen` (a thousand checks), `TestASavedGRPCMonitorRuns`.
 
 The review found three things, all repaired before the merge. The library stops connecting after 20 seconds of its own, so a monitor with a longer limit ended early as `OTHER`; the library gets the monitor's limit and five seconds more now, more so that the two do not race for the reason. A host with a control character is refused for gRPC, and for TCP when a monitor is added or changed (one saved before still loads). The limit of one check in five seconds counts the port as a number: `:0443` is `:443`.
+
+## 29 December 2026: what a monitor said last, and an expected line (design)
+
+Asked on 29 December: the last failed answer of each monitor, short and with secrets masked; the time of a check in parts; and a line the answer must hold.
+
+**What changes in kind.** Today a check says up or down, and nothing of the answer is kept or shown. As soon as text of an answer is shown, the one who may add a monitor can read pages through the gateway. The limits below come from that.
+
+### 1. The last failed answer
+
+- `GetLastFailure(id)` answers for one monitor: when, the class, the whole HTTP status or the name of the gRPC code, the time in parts, and the text. It is not in a list, a watch or a series, so those stay small and nobody gets the text by the way.
+- **The right.** It needs `network.admin`, as adding does, and a public gateway refuses it. It is declared as a call that is not read-only: with sign-in off a gateway lets every read through, and this one shall need the write token there, like `AddMonitor`. It is `secret`, so the call log and the kept answers hold nothing of it. It is not an MCP tool: the text is a stranger's.
+- **The address.** No text of a monitor with `private`. And no text when the address of that very connection belongs to this machine, or lies in the network of one of its interfaces, also when it is a public one: a firewall may keep others out of it, and the gateway would read what only it reaches. Text and check come from one connection, so a name that changes between two checks gains nothing.
+- **What is read.** At most 8 KB of the body, unpacked, and only `text/plain`, JSON and XML. Of HTML the title, its entities decoded. No header: cookies stand there. No message of a gRPC server.
+- **Masked first, cut after.** The rules we have, `git.Redact` for addresses and `secscan.Redact` for the rest, run over all of it, and then it is cut to 512 bytes: a secret cut in half would not be found. For the same reason the last 4 KB are never shown when the body was longer than what was read. Only valid UTF-8. The escapes of a JSON string are read, control characters, those of the C1 block and all invisible ones go out, and then it is masked. One of them can stand in the middle of a secret, or be what sets it off from the word before, so it is masked in the other order too: where the two do not agree there is no text. A private key whose end was not read goes out from its first line on. All this happens before it is kept. A secret the rules do not know stays readable; that is why the right is narrow.
+- It lives in memory, one for each monitor. A restart, any change or the removal of the monitor ends it, and a check that ends during a change keeps none. Nothing goes to the disk, a backup or a peer.
+- The command line and the page say that the text is a stranger's. The guide says one thing more: a public page that lets in only this gateway's address becomes readable for an admin.
+
+### 2. The time in parts
+
+Name, connection, TLS, wait for the first byte, and the rest, in milliseconds. In `GetLastFailure`, and in the answers of `RunOnce` and `TestMonitor` when the request asks for it (`parts`), so that an older program never meets a field it does not know. The history keeps one number as before: eight bytes a check do not hold five.
+
+### 3. The expected line
+
+- `expect_text`, 1 to 200 characters without control characters, for an HTTP target. The check passes when the first 64 KB of the body hold it exactly as written. No pattern language: a pattern is a way to make a check expensive, and nobody has asked for one.
+- **It is a question about a page, and enough questions read the page.** So it is refused with `private`, and a check that connects to an address of the kind above ends as `BLOCKED_ADDRESS`. Should the owner want it for a page of their own, then only from the settings file and never through a call.
+- It is shown where the target is shown and nowhere else, and no error repeats it.
+- Without it the body is dropped after 512 bytes, as today. With it the body is read in a buffer that the workers share, and reading ends with the first find. A body that is packed is unpacked by the library and the limit counts the unpacked bytes.
+- A miss is the new class `TEXT`. A history file from before it reads as it did, and an older ahto shows the class as `OTHER`.
+
+### 4. A saved monitor gets a format number
+
+An ahto refuses settings with a key it does not know, and that is right for a mistyped key in a file. It also means that a monitor saved with a new field stops an older ahto at its start. For the gRPC kind 0.2.19 learned that one name. Once is enough:
+
+- An item may hold `format`. It is written only when a monitor uses something newer than format 1, so all of today's monitors stay as they are.
+- An ahto that meets a higher number than its own keeps the monitor with all its keys, shows it as paused and touches nothing in it. It can be removed, and not changed. An unknown key without such a number is refused as before. Its id and its name are checked all the same, because the id names a file. The ahto that knows the format checks the whole address when it loads it.
+- **This comes one release before `expect_text`.** Going back further than that release means removing such monitors first, and the guide says so.
+
+**Order.** The next release: parts 1, 2 and 4. The one after it: part 3.
+
+**Hot path.** The scan and the record do not change. A check takes five time stamps more; the benchmarks of the HTTP and TCP checks must stay within 5 % of main. The masking runs only when a check has failed, at most once for each check.
+
+**Read by the red team** on 29 December, before any code: the write token, the address of the connection, the order of masking and cutting, and the refusal of `expect_text` for private pages are theirs.
+
+**Not in it.** An answer that passed is not kept. POST, headers and a body of the request, a command and an MCP tool as a monitor are later, and a command only after the red team has a rule for it.
+
+**Built** the same day: parts 1, 2 and 4. `src/monitor/answer.go` holds the times and the text, `egress.HostNetwork` the networks of this machine, `Local.NoTools` keeps the call from the MCP tools, `Item.load` reads the format. The watchers get the eight bytes of a check and nothing of the answer; a first version sent them the pointer too, and a record with ten watchers took 5.3 µs instead of 2.9.
+
+| On a Mac, against a server on it | Before | After |
+|---|---|---|
+| HTTP check | 0.10 ms, 121 allocations | 0.10 ms, 143 allocations |
+| TCP check | 0.05 ms, 42 | 0.05 ms, 64 |
+| gRPC check | 0.21 ms, 830 | 0.20 ms, 847 |
+| A record; with ten watchers | 0.91 µs; 2.9 µs | 0.92 µs; 2.9 µs |
+| The text of a failed check, 8 KB | | 0.4 ms, once for each failed check |
+
+Tried with the built program: a real page with a wrong status answered its title, nothing of it stood in the log or on the disk, a call without the write token was refused, a mistyped key stopped the start with its name, and a monitor of format 2 was kept, paused, with its keys.
+
+Diagram: art-682d4f87813daedb80a0 (artifacts/diagrams/what-a-monitor-said-last.json)

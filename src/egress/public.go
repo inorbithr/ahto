@@ -3,6 +3,7 @@ package egress
 import (
 	"net"
 	"net/netip"
+	"slices"
 )
 
 // block is an address range a Gate never dials, with the reason it logs.
@@ -108,21 +109,44 @@ func ownAddr(a netip.Addr, hosts []netip.Addr) bool {
 	return false
 }
 
-// hostAddrs lists the addresses of this host's own interfaces, public ones too, read at
-// each check so an address added later is refused as well. A guest behind the gate must
-// not reach a service the host serves on its own public address. Tests replace it.
-var hostAddrs = func() ([]netip.Addr, error) {
+// HostNetwork reports whether a is an address of this host or in the network of one of its
+// interfaces, a public one too: a place this host may reach when others cannot. It is true when
+// the interfaces cannot be read.
+func HostNetwork(a netip.Addr) bool {
+	nets, err := hostNets()
+	if err != nil {
+		return true
+	}
+	a = a.Unmap().WithZone("")
+	return slices.ContainsFunc(nets, func(p netip.Prefix) bool { return p.Contains(a) || p.Addr() == a })
+}
+
+// hostNets lists the networks of this host's interfaces, each with the host's address in it.
+// Tests replace it.
+var hostNets = func() ([]netip.Prefix, error) {
 	as, err := net.InterfaceAddrs()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]netip.Addr, 0, len(as))
+	out := make([]netip.Prefix, 0, len(as))
 	for _, a := range as {
 		if p, err := netip.ParsePrefix(a.String()); err == nil {
-			out = append(out, p.Addr())
+			out = append(out, p)
 		} else if ip, err := netip.ParseAddr(a.String()); err == nil {
-			out = append(out, ip)
+			out = append(out, netip.PrefixFrom(ip, ip.BitLen()))
 		}
 	}
 	return out, nil
+}
+
+// hostAddrs lists the addresses of this host's own interfaces, public ones too, read at
+// each check so an address added later is refused as well. A guest behind the gate must
+// not reach a service the host serves on its own public address. Tests replace it.
+var hostAddrs = func() ([]netip.Addr, error) {
+	nets, err := hostNets()
+	out := make([]netip.Addr, len(nets))
+	for i, p := range nets {
+		out[i] = p.Addr()
+	}
+	return out, err
 }
