@@ -477,6 +477,7 @@ func TestStreamBlob(t *testing.T) {
 	work := gittest.Init(t)
 	gittest.Commit(t, work, "small", "12345", "small")
 	gittest.Commit(t, work, "large", strings.Repeat("x", 1<<20), "large")
+	gittest.Commit(t, work, "larger", strings.Repeat("y", 2<<20), "larger")
 	s, err := r.OpenStream(t.Context(), filepath.Join(work, ".git"))
 	if err != nil {
 		t.Fatal(err)
@@ -494,6 +495,16 @@ func TestStreamBlob(t *testing.T) {
 		if errors.As(err, &large) != (c.size != 0) || c.size != 0 && large.Size != c.size || c.size == 0 && err != nil || len(b) != c.bytes {
 			t.Errorf("%s, at most %d: %d bytes, %v", c.rev, c.most, len(b), err)
 		}
+	}
+	larger, err := s.Blob(t.Context(), id("HEAD:larger"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cap(s.buf) > keptBuffer {
+		t.Errorf("the stream keeps %d bytes", cap(s.buf))
+	}
+	if _, err := s.Blob(t.Context(), id("HEAD:large"), 0); err != nil || string(larger) != strings.Repeat("y", 2<<20) {
+		t.Errorf("the next read changed the bytes of the one before: %v", err)
 	}
 	if _, err := s.Blob(t.Context(), id("HEAD^{tree}"), 0); !errors.Is(err, ErrNotBlob) {
 		t.Errorf("a tree: %v", err)

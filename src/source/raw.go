@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -87,10 +88,14 @@ func (s *Server) raw(g *protocol.Gateway, w http.ResponseWriter, r *http.Request
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	data, err := s.blob(r.Context(), repo, oid)
+	data, done, err := s.wholeFile(r.Context(), repo, oid, s.sends, 0)
 	if err != nil {
 		protocol.FromError(err).Write(w)
 		return
+	}
+	defer done()
+	if len(data) > freeRead { // it is held till the client has it, so the client gets the time that a slow line takes and no more
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.sendTime(len(data))))
 	}
 	h := w.Header()
 	h.Set("Content-Type", contentType(r.URL.Query().Get("path"), data))
@@ -164,6 +169,49 @@ func fileText(data []byte, start, end int, match *regexp.Regexp) (text string, b
 		given++
 	}
 	return b.String(), false, int32(lines), 0 //nolint:gosec // a blob has fewer lines than int32
+}
+
+// A file over freeRead that a caller reads whole takes its size of a budget of wholeBytes, over all repositories: one for the
+// calls that end by themselves (reads), one for /raw (sends), where the client sets the pace. A file over the budget goes alone.
+const (
+	freeRead   = 1 << 20
+	wholeBytes = 128 << 20
+)
+
+// sendTime is how long a client may take for n bytes of /raw: 30 s and what a line of 256 KB a second needs.
+func sendTime(n int) time.Duration { return 30*time.Second + time.Duration(n>>18)*time.Second }
+
+// wholeFile is blob for a caller, within budget: it waits at most wait for its turn, then it is refused with errFileBusy.
+// done gives the turn back, once the caller no longer holds the bytes.
+func (s *Server) wholeFile(ctx context.Context, repo string, oid git.OID, budget *semaphore.Weighted, wait time.Duration) (data []byte, done func(), err error) {
+	data, err = s.blobUpTo(ctx, repo, oid, freeRead)
+	var large *git.TooLargeError
+	if !errors.As(err, &large) {
+		return data, func() {}, err
+	}
+	n := min(large.Size, wholeBytes)
+	if !budget.TryAcquire(n) {
+		if wait <= 0 {
+			return nil, nil, errFileBusy
+		}
+		turn, cancel := context.WithTimeout(ctx, wait)
+		err = budget.Acquire(turn, n)
+		cancel()
+		if ctx.Err() != nil {
+			if err == nil {
+				budget.Release(n)
+			}
+			return nil, nil, status.FromContextError(ctx.Err()).Err()
+		}
+		if err != nil {
+			return nil, nil, errFileBusy
+		}
+	}
+	if data, err = s.blobUpTo(ctx, repo, oid, large.Size); err != nil {
+		budget.Release(n)
+		return nil, nil, err
+	}
+	return data, func() { budget.Release(n) }, nil
 }
 
 // blob reads a blob of a repository through the repository's held cat-file stream.

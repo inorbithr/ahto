@@ -89,6 +89,9 @@ func (e *TooLargeError) Error() string {
 	return fmt.Sprintf("%d bytes is over the limit of %d", e.Size, e.Most)
 }
 
+// keptBuffer is the largest buffer that a stream keeps between two calls of Blob.
+const keptBuffer = 1 << 20
+
 // Blob is the contents of one blob of at most most bytes, or of any size when most is 0. A larger one is a
 // *TooLargeError: git is asked for the size first.
 func (s *Stream) Blob(ctx context.Context, id OID, most int64) ([]byte, error) {
@@ -100,6 +103,10 @@ func (s *Stream) Blob(ctx context.Context, id OID, most int64) ([]byte, error) {
 				return ErrNotBlob
 			case most != 0 && info.Size > most:
 				return &TooLargeError{Size: info.Size, Most: most}
+			}
+			if len(b) > keptBuffer { // the buffer itself: a copy beside it would hold a large file twice
+				data, s.buf = b, nil
+				return nil
 			}
 			data = append([]byte{}, b...)
 			return nil

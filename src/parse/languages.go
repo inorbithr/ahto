@@ -87,9 +87,21 @@ func ParserOf(lang string) string {
 	return treeSitterParser(lang)
 }
 
+// largeSource is the size from which sources are parsed one at a time (largeTurn). Of 152,000 real files 179 are larger, with
+// 7 % of the time that all take (2026-12-30).
+const largeSource = 512 << 10
+
+// largeTurn is held while a source over largeSource is parsed, for a run and for a caller (Load) alike: a tree may take
+// hundreds of times its source while it is made, and the workers of a run would hold one each.
+var largeTurn = make(chan struct{}, 1)
+
 // Parse parses src as lang. Go goes through go/parser, the other languages through their
 // tree-sitter grammar. A language this build does not parse gives nil.
 func Parse(lang string, src []byte, o Options) *Result {
+	if len(src) > largeSource {
+		largeTurn <- struct{}{}
+		defer func() { <-largeTurn }()
+	}
 	if lang == Language {
 		return Go(src, o)
 	}

@@ -181,6 +181,30 @@ func TestParseMaxNodes(t *testing.T) {
 	}
 }
 
+// A large source waits for its turn, a small one does not. Not parallel: it holds the turn.
+func TestParseLargeOneAtATime(t *testing.T) {
+	src := []byte("var a = 1;" + strings.Repeat(" ", largeSource))
+	largeTurn <- struct{}{}
+	done := make(chan *Result, 1)
+	go func() { done <- Parse("JavaScript", src, Options{Tables: true}) }()
+	if r := Parse("JavaScript", src[:largeSource], Options{Tables: true}); r.Status != lake.ParseOK {
+		t.Errorf("a source of %d bytes: %s", largeSource, r.Status)
+	}
+	select {
+	case r := <-done:
+		t.Error("a large source was parsed while another one had the turn")
+		done <- r
+	case <-time.After(200 * time.Millisecond):
+	}
+	<-largeTurn
+	if r := <-done; r.Status != lake.ParseOK || len(r.Symbols) != 1 {
+		t.Errorf("after its turn came: %s, %d symbols", r.Status, len(r.Symbols))
+	}
+	if len(largeTurn) != 0 {
+		t.Error("the turn was not given back")
+	}
+}
+
 func stopAnywhere(t *testing.T, old func(int) uint64, src []byte) {
 	t.Helper()
 	for at, step := uint64(1), uint64(1); ; at += step {

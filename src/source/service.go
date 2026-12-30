@@ -156,12 +156,15 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 				return nil
 			}
 			t := time.Now()
-			b, err := s.blob(ctx, req.GetRepo(), git.OID(e.OID))
+			b, done, err := s.wholeFile(ctx, req.GetRepo(), git.OID(e.OID), s.reads, s.placeWait)
 			tr.blob = time.Since(t)
 			if err != nil {
 				return err
 			}
-			data = b
+			defer done()
+			if len(b) <= freeRead { // a larger one is read again below: it is not held while the entry is answered
+				data = b
+			}
 			if _, binary, total, _ := fileText(b, start, end, nil); !binary && int32(start) > total {
 				return status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, total)
 			}
@@ -179,9 +182,11 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 	}
 	if data == nil { // the gate read it when this call computed the answer
 		t := time.Now()
-		if data, err = s.blob(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid())); err != nil {
+		var done func()
+		if data, done, err = s.wholeFile(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid()), s.reads, s.placeWait); err != nil {
 			return nil, err
 		}
+		defer done()
 		tr.blob = time.Since(t)
 	}
 	out = proto.CloneOf(out) // the cached answer is shared

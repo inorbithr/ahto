@@ -611,6 +611,9 @@ func streamSelect(ctx context.Context, engine *query.Engine, sql string, rows, c
 // run and none ends within lake.limits.query_wait.
 var errBusy = status.Error(codes.ResourceExhausted, "too many queries are running; try again in a moment")
 
+// errFileBusy refuses a caller's read of a large file that got no turn (Server.wholeFile).
+var errFileBusy = status.Error(codes.ResourceExhausted, "ahto is reading or sending other large files; try again in a moment")
+
 // errReadBusy refuses a caller's read of a commit that got no place within Server.placeWait.
 var errReadBusy = status.Error(codes.ResourceExhausted, "ahto is reading other commits for other callers; try again in a moment")
 

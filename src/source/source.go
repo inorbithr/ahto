@@ -25,6 +25,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -136,6 +137,10 @@ type Server struct {
 	manifests, codeScans, syntax chan struct{}
 	placeWait                    time.Duration
 	syntaxNodes                  int64
+	// reads and sends are the budgets of bytes for large files that callers read whole (wholeFile). sendTime is how long a
+	// client of /raw may take for one.
+	reads, sends *semaphore.Weighted
+	sendTime     func(n int) time.Duration
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
@@ -244,6 +249,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries:   make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
 		manifests: make(chan struct{}, 2), codeScans: make(chan struct{}, 1), syntax: make(chan struct{}, 1), placeWait: 30 * time.Second, syntaxNodes: maxSyntaxNodes,
+		reads: semaphore.NewWeighted(wholeBytes), sends: semaphore.NewWeighted(wholeBytes), sendTime: sendTime,
 		turns: newTurns(s.Limits.QueryBytes(lake.HostMemory())), holdLimit: holdLimit, usesFirst: usesFirst}
 	srv.pulls.start(ctx)
 	srv.workers = NewWorkers(s, &srv.public, logger)
