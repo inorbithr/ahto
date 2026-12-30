@@ -712,3 +712,21 @@ func TestSearchWords(t *testing.T) {
 		}
 	}
 }
+
+// The engine's words for a lack of memory name its limits and settings: a caller gets a sentence of ours. It is no
+// refusal, since a write may have taken effect before the read that failed (SetSyncSchedule saves, then reads).
+func TestLackOfMemory(t *testing.T) {
+	t.Parallel()
+	engine := errors.New("out of memory error: could not allocate block of size 256.0 KiB (2.7 GiB/2.7 GiB used)")
+	err := StatusOf(engine)
+	if status.Code(err) != codes.Internal || strings.Contains(err.Error(), "GiB") {
+		t.Errorf("a lack of memory is %v, want Internal in our words", err)
+	}
+	if !lacksMemory(err) || !lacksMemory(errQueryMemory) || !lacksMemory(engine) {
+		t.Error("the answer is no longer known as a lack of memory, so no tool asks again with more room")
+	}
+	// The same words in a query of the caller's own are not the engine's lack.
+	if err := StatusOf(&query.QueryError{Kind: "conversion", Message: "Could not convert string 'out of memory' to INT32"}); lacksMemory(err) {
+		t.Errorf("a wrong query is %v", err)
+	}
+}

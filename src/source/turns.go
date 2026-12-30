@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"slices"
 	"sync"
@@ -58,9 +59,13 @@ func (t *turns) run(ctx context.Context, do func() error) error {
 	return err
 }
 
-// lacksMemory is whether err says that the engine had no memory left.
+// lacksMemory is whether err says that the engine had no memory left: its own error, or one of our two answers for
+// it. Another status can hold a caller's own words.
 func lacksMemory(err error) bool {
-	return err != nil && ownLack(err) && buildhealth.IsOutOfMemory(err)
+	if isStatus(err) {
+		return errors.Is(err, errQueryMemory) || errors.Is(err, errLackMemory)
+	}
+	return ownLack(err) && buildhealth.IsOutOfMemory(err)
 }
 
 func (t *turns) with(ctx context.Context, n int64, do func() error) error {

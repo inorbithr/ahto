@@ -318,6 +318,10 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 	missing := 0
 	for i, err := range failed {
 		if ctx.Err() != nil || len(repos) == 1 {
+			if lacksMemory(err) { // a search changes nothing, so it may be asked again
+				s.logger.Warn().Err(err).Str("repo", repos[i].Row.RepoID).Msg("source: a search ran out of memory")
+				return nil, errQueryMemory
+			}
 			return nil, StatusOf(err)
 		}
 		var pe query.PathError
