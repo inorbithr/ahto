@@ -29,6 +29,17 @@ type comingServer struct {
 	call func(tool string) (cached, says bool)
 }
 
+// serveFunctions is a function server over the built-ins bs of srv. It keeps answers, as a gateway does.
+func serveFunctions(t *testing.T, srv *Server, bs []function.Builtin) *function.Server {
+	t.Helper()
+	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: srv.FunctionResolve(), Builtins: bs, Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fns.Close(context.Background()) })
+	return fns
+}
+
 // serveComing serves a small repository through the function server, kept answers included. wrap may change a built-in.
 func serveComing(t *testing.T, wrap func(*Server, string, *function.Builtin)) *comingServer {
 	t.Helper()
@@ -53,11 +64,7 @@ func serveComing(t *testing.T, wrap func(*Server, string, *function.Builtin)) *c
 			wrap(srv, z.id, &bs[i])
 		}
 	}
-	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: srv.FunctionResolve(), Builtins: bs, Logger: zerolog.Nop()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = fns.Close(context.Background()) })
+	fns := serveFunctions(t, srv, bs)
 	z.call = func(tool string) (bool, bool) {
 		t.Helper()
 		out, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: tool, Repository: z.id, Args: map[string]string{"name": "Held"}})

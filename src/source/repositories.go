@@ -240,7 +240,7 @@ func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoSta
 	}
 	now := time.Now().UTC()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	key := "stats\x00" + repo + "\x00" + r.Snapshot + "\x00" + month.Format("2006-01")
+	key := "stats\x00" + repo + "\x00" + r.Version() + "\x00" + month.Format("2006-01")
 	e := s.kept.getOrAdd(key, func() any { return &statsEntry{} }).(*statsEntry)
 	e.once.Do(func() {
 		start := time.Now()

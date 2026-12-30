@@ -108,6 +108,7 @@ type Repo struct {
 	Row lake.RepositoryRow
 	// Snapshot is the id of the repository's last snapshot.
 	Snapshot string
+	history  string // Engine.history
 
 	mu      sync.Mutex
 	g       *graph // the commit graph, loaded on the first walk (graph.go)
@@ -219,7 +220,7 @@ func (e *Engine) Repo(row lake.RepositoryRow) (*Repo, error) {
 	if row.DisplayName != row.RepoID {
 		e.names.Store(row.RepoID, row.DisplayName)
 	}
-	return &Repo{e: e, Row: row, Snapshot: snap,
+	return &Repo{e: e, Row: row, Snapshot: snap, history: e.history(row.RepoID),
 		heads: lrucache.New[git.OID](2), named: lrucache.New[git.OID](lookEntries), unread: lrucache.New[int64](lookEntries), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[*rustSets](rustTreeEntries), rustFull: lrucache.New[[][2]string](4), rustMu: new(sync.Mutex)}, nil
 }
 
@@ -716,8 +717,8 @@ func (r *Repo) HeadUsesOf(commit git.OID, use Use, in func(path string) bool) (o
 }
 
 // KeepFrom takes old's default branch, heads, commit trees, head files and .mailmap when
-// old is the same repository at the same snapshot, as on a new manifest of a sync that
-// found nothing new: all are fixed by the snapshot, and reading them again on a fresh engine costs
+// old is the same repository at the same Version, as on a new manifest of a sync that
+// found nothing new: all are fixed by it, and reading them again on a fresh engine costs
 // about five queries of 10 to 25 ms each (#644). hasFiles is not taken: tree_files can
 // gain a root tree after the snapshot. The uses index (hu) is not taken either: a parse
 // rewrites calls, symbol_refs and symbols without a new snapshot, so the warm-up builds it
@@ -725,7 +726,7 @@ func (r *Repo) HeadUsesOf(commit git.OID, use Use, in func(path string) bool) (o
 func (r *Repo) KeepFrom(old *Repo) {
 	// Both are compared: a repository removed and crawled again can come back with the same snapshot id
 	// (a hash of its refs) and fewer commits, and only its new id keeps the old names from it.
-	if old == nil || old == r || old.Row.RepoID != r.Row.RepoID || old.Snapshot != r.Snapshot {
+	if old == nil || old == r || old.Row.RepoID != r.Row.RepoID || old.Version() != r.Version() {
 		return
 	}
 	r.heads, r.named, r.trees = old.heads, old.named, old.trees

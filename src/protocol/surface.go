@@ -139,11 +139,20 @@ const ImmutableCache = "public, max-age=31536000, immutable"
 // or commit id). With sign-in on the answer is for the caller's grants alone, so a shared
 // cache must not keep it for another: private, and varied by what carries the session.
 func (g *Gateway) SetImmutable(h http.Header) {
+	g.setCache(h, ImmutableCache, "private, max-age=31536000, immutable")
+}
+
+// SetRevalidate sets the cache headers of an answer that may change though its name stays: a cache asks with the ETag
+// before it uses it again. The web app drops such an answer when the lake moves (ui/app/src/source.ts).
+func (g *Gateway) SetRevalidate(h http.Header) { g.setCache(h, "no-cache", "private, no-cache") }
+
+// setCache sets the Cache-Control open with sign-in off, and signedIn with what an answer varies by with it on.
+func (g *Gateway) setCache(h http.Header, open, signedIn string) {
 	if g.opts.Authorize == nil {
-		h.Set("Cache-Control", ImmutableCache)
+		h.Set("Cache-Control", open)
 		return
 	}
-	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	h.Set("Cache-Control", signedIn)
 	h.Add("Vary", "Cookie")
 	h.Add("Vary", "Authorization")
 	h.Add("Vary", SessionHeader)

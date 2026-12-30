@@ -142,13 +142,14 @@ func (s *Server) arrow(g *protocol.Gateway, w http.ResponseWriter, r *http.Reque
 	enc := protocol.Encoding(r)
 	ew := protocol.Encode(w, enc)
 	defer func() { _ = ew.Close() }()
-	etag := ""
+	etag, cache := "", (func(http.Header))(nil) // none for a commit that is not named in full
 	if fixedCommit(r.URL.Query()) {
-		etag = protocol.EncodedETag(s.etag(r), enc)
+		etag, cache = s.etag(g, r, pinnedRepo(r, repo))
+		etag = protocol.EncodedETag(etag, enc)
 	}
 	if etag != "" && matchETag(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
-		g.SetImmutable(w.Header())
+		cache(w.Header())
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -169,7 +170,7 @@ func (s *Server) arrow(g *protocol.Gateway, w http.ResponseWriter, r *http.Reque
 	// The answer of a route never changes for one version of a repository, as the rpcs' answers in cached().
 	// q.Encode sorts the parameters, so their order makes no second entry.
 	key := name + "\x00" + st.version(repoQ.Row.RepoID) + "\x00" + repoQ.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + q.Encode()
-	cw := &cacheWriter{ResponseWriter: ew, g: g, etag: etag}
+	cw := &cacheWriter{ResponseWriter: ew, cache: cache, etag: etag}
 	if v, ok := st.arrows.get(key); ok {
 		protocol.ArrowHeaders(w)
 		_, _ = cw.Write(v.([]byte))

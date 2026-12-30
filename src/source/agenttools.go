@@ -2081,7 +2081,7 @@ FROM d GROUP BY path ORDER BY path`
 // arguments: tools build d differently from the same args.
 func defKey(r *query.Repo, c git.OID, p *parts, q string) langKey {
 	h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%v", q, p.args))
-	return langKey{r.Position(), c, r.Snapshot, string(h[:])}
+	return langKey{r.Position(), c, r.Version(), string(h[:])}
 }
 
 // read adds the rows of b to d: the path, rs and js at the columns from, from+1 and from+2.

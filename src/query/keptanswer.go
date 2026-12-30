@@ -8,7 +8,7 @@ import (
 
 // The answers about a repository's head that its pages open with (src/source, keptRead and the
 // Arrow stats), one kept file per answer and repository (keptfile.go): the key that names the
-// whole question, then the answer's bytes. They follow the snapshot alone, so a file is good
+// whole question, then the answer's bytes. They follow Repo.Version alone, so a file is good
 // until the next one, or until Repair rewrites names (dropAnswers).
 
 // AnswersVersion is the format of the kept answers. Raise it when what one of them says changes
@@ -30,7 +30,7 @@ func answerKind(prefix string) keptKind {
 	return keptKind{prefix: prefix, magic: [4]byte{'A', 'H', 'A', 'N'}, version: AnswersVersion}
 }
 
-// KeepAnswer keeps b as the answer of the call name to the question key at r's snapshot; false
+// KeepAnswer keeps b as the answer of the call name to the question key at r's Version; false
 // when the call is not one of answerKinds or the file cannot be written.
 func (r *Repo) KeepAnswer(name, key string, b []byte) bool {
 	k, ok := answerKinds[name]
@@ -41,7 +41,7 @@ func (r *Repo) KeepAnswer(name, key string, b []byte) bool {
 	})
 }
 
-// KeptAnswer is what KeepAnswer kept for the same call, question and snapshot: the bytes as they
+// KeptAnswer is what KeepAnswer kept for the same call, question and Version: the bytes as they
 // were read, without a copy.
 func (r *Repo) KeptAnswer(name, key string) ([]byte, bool) {
 	k, ok := answerKinds[name]

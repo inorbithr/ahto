@@ -218,7 +218,7 @@ func (s *Server) warmPage(st *state, id string) {
 	if !ok || st.warmOf(id, "") != nil {
 		return
 	}
-	done := "page\x00" + id + "\x00" + r.Snapshot
+	done := "page\x00" + id + "\x00" + r.Version()
 	if _, ok := s.kept.get(done); ok {
 		return
 	}
@@ -296,7 +296,7 @@ func (s *Server) warm(st *state) {
 		if !ok {
 			continue
 		}
-		done := "warm\x00" + row.RepoID + "\x00" + r.Snapshot + "\x00" + st.feeds
+		done := "warm\x00" + row.RepoID + "\x00" + r.Version() + "\x00" + st.feeds
 		if _, ok := s.kept.get(done); ok {
 			continue
 		}
@@ -528,7 +528,7 @@ func (x *Security) upkeepAuthors(ctx context.Context, repo string, commit git.OI
 		x.s.logger.Warn().Err(err).Str("repo", repo).Str("commit", string(commit)).Msg("source: upkeep not read, repository not found in the state")
 		return nil, nil
 	}
-	key := strings.Join([]string{"security.upkeep", st.lakeID, r.Row.RepoID, r.Snapshot, string(commit)}, "\x00")
+	key := strings.Join([]string{"security.upkeep", st.lakeID, r.Row.RepoID, r.Version(), string(commit)}, "\x00")
 	if v, ok := x.s.kept.get(key); ok {
 		return v.(*upkeepEntry), nil
 	}

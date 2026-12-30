@@ -125,3 +125,62 @@ an empty lake and one repository showed it, in 8 of 8 starts.
 
 A state now takes the caches only from one that had a lake. `TestNoLake` asks for a history right after the first
 crawl, which it did not before.
+
+## Update 2026-12-30: a crawl with a greater depth
+
+Diagram: art-1cc9ac66ede50ebafefd (artifacts/diagrams/kept-answers-deeper-crawl.json)
+
+**Found** (by reading, then by tests; the first point also with the released 0.2.19). A snapshot is a hash of the refs. A
+crawl with a greater depth, or of the whole history after a cut one, brings older commits with the same refs, so the
+snapshot stays:
+
+- The answers of the web page's own calls are kept under the snapshot, in memory and in `<lake>/warm/`. They showed the
+  shorter history after every such crawl, and after a restart too, until a ref moved.
+- A browser keeps an answer at a full commit id for a year, and the open tab for its life. The commit id stays as well.
+- `SameSince` noticed the crawl only through the `changes` rows of the commit at the old edge. When that commit changes no
+  file, or when a fork in the lake had brought the commits before, the built-ins kept their old answers as well.
+
+A depth can be given on the command line (`--depth`), in the source service's add request, and in the app's form for a new
+repository ("Recent commits").
+
+**Decided.** What is kept past one state of the lake is kept under `Repo.Version`: the snapshot, and for a repository with a
+shallow row in `repo_commits` also how many rows it has there (`Engine.LoadHistories`).
+
+- The rows are counted, not the commits. A commit can be cut although its parent is there by a shorter branch. A deeper
+  crawl then brings no commit, only a row that says it is no longer cut, and what it changed is known for the first time.
+- The number only grows while the repository is in the lake: a crawl adds a row for each new commit and each changed mark,
+  files put together keep every row, and only a removed repository loses its rows. With several lakes the files of all are
+  read, because their view has only the latest row of a commit.
+- The rows are read when a state opens, and only if the files of `repo_commits` changed. If that fails the state is served
+  all the same: every repository gets the position of that state as its number, so nothing kept is used and nothing is
+  kept for later. The next change of the lake reads them again.
+- Over HTTP the answers about a repository that was ever cut have its Version in the ETag and `no-cache` in place of
+  `immutable`. So have those about a repository that the state does not name: the call may still find it by the commit,
+  or in a newer state. Their ETag has the position of the state, and without a state there is none. `immutable` is only
+  for a repository that was found and never cut, as the state is when the answer is written.
+- The open tab drops its kept answers about such a repository when the lake moves. It knows them by that header, so no
+  message has a new field; event streams all have it, and do not count.
+- Nothing in the lake changes. For a repository that was never cut the Version is the snapshot, so its kept answers, its
+  ETags and its headers stay as they were.
+
+**Looked at and not used:** a mark in `RepoState` (an older ahto refuses a manifest with a field it does not know); the
+shallow commits in the hash of the snapshot (the whole history after a cut one gets the id that an older ahto gave the cut
+one, and it is one more snapshot with all its refs for each depth); the repositories of the new `repo_commits` files in
+`SameSince` (it mends the built-ins, not the page).
+
+**Result.** `TestDeeperCrawlIsAChange` has five cases (an edge commit with and without a file, a fork, the whole history, a
+cut commit that only gets its parent): the running server and one started afterwards answer what a server without any
+kept answer does. With 0.2.19, a lake at depth 2 and then whole showed 2 of 7 commits; opened with this change it showed 7,
+and 0.2.19 opened it again without an error, as it did a lake that this change had written. Counting takes 4 to 5 ms with
+6 million rows and one cut repository of a million commits (4 threads, measured in the review).
+
+In a real browser (headless Chrome, 2026-12-30), a tab stayed open on a repository at depth 2 while its whole history was
+crawled. The history page went from 2 to 7 commits by itself within a second, over the socket and without one. With 0.2.19
+it stayed at 2.
+
+**Limits.**
+
+- What a browser kept from an older ahto stays there until a hard reload or a new commit.
+- In an open tab the Overview and the inspector beside a page read once for each commit. They show the longer history after
+  the next change of view, not by themselves.
+- A symbol's card in an open tab keeps its own answer until the tab is loaded again.

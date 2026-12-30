@@ -81,6 +81,8 @@ So the API has two kinds of call:
 - **Everything else** takes a commit or object id. Its HTTP answer carries
   `Cache-Control: public, max-age=31536000, immutable` and an `ETag` of its key. The browser
   never asks twice, and the server keeps a small in-memory cache of the same keys.
+  Since 2026-12-30 a repository whose history was cut (a crawl with a depth) answers with `no-cache` instead,
+  and its Version is part of the ETag (ADR 0096).
 
 A URL like `/<repo>/blob/main/src/x.go` in the UI resolves `main` once, then fetches by id.
 Prefetching on hover costs nothing extra because the answers are immutable.

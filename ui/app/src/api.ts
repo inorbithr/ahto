@@ -260,6 +260,12 @@ export function readFault(e: unknown): { error: string; detail: string } {
 /** Fired on window when a call answers 401 outside the identity routes. */
 export const SIGNIN_EVENT = "ahto:signin";
 
+/** Hears the path of every answer that the gateway says to ask for again before it is used (Cache-Control: no-cache).
+ *  An event stream is not one: the gateway sends each with that header, whatever it is about. */
+let onRevalidate: ((path: string) => void) | null = null;
+export const hearRevalidate = (on: (path: string) => void) => void (onRevalidate = on);
+const asksAgain = (h: Headers) => /\bno-cache\b/.test(h.get("cache-control") ?? "") && !(h.get("content-type") ?? "").startsWith("text/event-stream");
+
 /** One fetch of the gateway. A read that meets no gateway (502, 503, 504 or a network error) is tried again after
  *  the outage's one shared, capped, jittered wait (src/outage.ts) while the shell shows one "restarting" line; a write is never repeated.
  *  Only when the tries are spent does the caller see the failure, and its panel draw it. */
@@ -305,7 +311,9 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
       }
     } else gatewayUp();
     try {
-      return await failOn(path, res);
+      const ok = await failOn(path, res);
+      if (asksAgain(ok.headers)) onRevalidate?.(path);
+      return ok;
     } catch (e) {
       throw refusedWith(e, sent);
     }
