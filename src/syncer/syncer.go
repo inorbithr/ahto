@@ -402,7 +402,10 @@ func CompactSmall(ctx context.Context, l *lake.Lake, logger zerolog.Logger) {
 	compactBackoffs.succeeded(l.Dir())
 	for _, w := range ws {
 		logger.Info().Str("table", w.Table).Int("files_before", w.FilesBefore).Int("files_after", w.FilesAfter).
-			Dur("took", time.Since(start)).Msg("crawl: compacted the small files")
+			Dur("took", w.Took).Msg("crawl: compacted the small files")
+	}
+	if len(ws) > 0 {
+		logger.Info().Int("tables", len(ws)).Dur("took", time.Since(start)).Msg("crawl: the compaction of the small files is done")
 	}
 }
 

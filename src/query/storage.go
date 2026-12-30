@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
@@ -72,6 +73,9 @@ type Rewritten struct {
 	RowsAfter   int64  `json:"rows_after"`
 	BytesBefore int64  `json:"bytes_before"`
 	BytesAfter  int64  `json:"bytes_after"`
+	// Took is how long Compact and CompactSmall read and wrote the table's rows; the publish, one for all
+	// tables, is not in it.
+	Took time.Duration `json:"-"`
 }
 
 // maintenance is one storage run: a lake run to stage the new files in and a raw engine
@@ -545,7 +549,9 @@ func putTogether(ctx context.Context, l *lake.Lake, files map[string][]lake.File
 			panic(p)
 		}
 	}()
-	for _, t := range tables {
+	took := make([]time.Duration, len(tables))
+	for i, t := range tables {
+		start := time.Now()
 		var n, want int64
 		for _, f := range files[t] {
 			want += f.Rows
@@ -557,6 +563,7 @@ func putTogether(ctx context.Context, l *lake.Lake, files map[string][]lake.File
 			err = fmt.Errorf("query: compacting %s wrote %d rows, the manifest has %d", t, n, want)
 			break
 		}
+		took[i] = time.Since(start)
 	}
 	if err := mt.finish(ctx, lake.ManifestChange{Drop: drop}, err); err != nil {
 		return nil, err
@@ -565,6 +572,7 @@ func putTogether(ctx context.Context, l *lake.Lake, files map[string][]lake.File
 	out := make([]Rewritten, len(tables))
 	for i, t := range tables {
 		out[i] = result(m, after, t)
+		out[i].Took = took[i]
 	}
 	return out, nil
 }
