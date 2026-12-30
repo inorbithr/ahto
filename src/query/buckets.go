@@ -56,19 +56,9 @@ func (e *Engine) BlobRanges(ctx context.Context) ([]BlobRange, error) {
 	return BlobBuckets(BucketCount(blobs, treeFiles, e.EngineMemory(ctx))), nil
 }
 
-// EachBlobRange runs the query q gives for each range of BlobRanges in order and hands fn
-// the rows one at a time, so the tables DuckDB builds hold a part of the lake and the
-// rows of the ranges in order are in blob order when q orders them by blob id. A lake that
-// fits is one query.
-func (e *Engine) EachBlobRange(ctx context.Context, q func(BlobRange) string, fn func(row []any) error) error {
-	ranges, err := e.BlobRanges(ctx)
-	if err != nil {
-		return err
-	}
-	return e.EachInRanges(ctx, ranges, q, fn)
-}
-
-// EachInRanges is EachBlobRange over the given ranges.
+// EachInRanges runs the query q gives for each of the ranges in order and hands fn the rows one at a time, so the
+// tables DuckDB builds hold a part of the lake and the rows are in blob order when q orders them by blob id. The
+// ranges are those of BlobRanges, or fewer for a query that reads a part of the lake.
 func (e *Engine) EachInRanges(ctx context.Context, ranges []BlobRange, q func(BlobRange) string, fn func(row []any) error) error {
 	for _, b := range ranges {
 		if err := e.Each(ctx, q(b), nil, fn); err != nil {

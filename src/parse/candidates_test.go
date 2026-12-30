@@ -7,10 +7,14 @@ import (
 	"math/big"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/inorbithr/ahto/src/buildhealth"
 	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
@@ -43,7 +47,7 @@ func TestCandidatesOnlyNewBlobs(t *testing.T) {
 	}
 	crawlRepo(map[string]string{"a.go": "package a\n\nfunc A() {}\n", "b.go": "package a\n\nfunc B() {}\n"})
 
-	cands, err := candidates(t.Context(), l, nil, false)
+	cands, err := candidates(t.Context(), l, nil, false, new(steps))
 	if err != nil || len(cands) != 2 {
 		t.Fatalf("before any parse: %d candidates, %v; want the 2 blobs of repository A", len(cands), err)
 	}
@@ -52,14 +56,14 @@ func TestCandidatesOnlyNewBlobs(t *testing.T) {
 	}
 	crawlRepo(map[string]string{"c.go": "package c\n\nfunc C() {}\n", "d.go": "package c\n\nfunc D() {}\n", "e.go": "package a\n\nfunc A() {}\n"})
 
-	cands, err = candidates(t.Context(), l, nil, false)
+	cands, err = candidates(t.Context(), l, nil, false, new(steps))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(cands) != 2 { // e.go is A's blob again: the same id, parsed already
 		t.Fatalf("after crawling repository B: %d candidates %v; want only B's 2 new blobs", len(cands), cands)
 	}
-	all, err := candidates(t.Context(), l, nil, true)
+	all, err := candidates(t.Context(), l, nil, true, new(steps))
 	if err != nil || len(all) != 4 {
 		t.Fatalf("rebuild: %d candidates, %v; want all 4 blobs", len(all), err)
 	}
@@ -136,7 +140,7 @@ func TestRunReposParsesOwnBlobsOnly(t *testing.T) {
 	backlog := crawlOwn(t, l, s, "a.go", "b.go", "c.go")
 	small := crawlOwn(t, l, s, "x.go")
 
-	cands, err := candidates(t.Context(), l, []string{small}, false)
+	cands, err := candidates(t.Context(), l, []string{small}, false, new(steps))
 	if err != nil || len(cands) != 1 {
 		t.Fatalf("candidates of the small repository: %d, %v; want 1", len(cands), err)
 	}
@@ -368,6 +372,164 @@ func TestAsInt64(t *testing.T) {
 	for _, v := range []any{nil, "7", 7.0, uint64(math.MaxUint64), new(big.Int).Lsh(big.NewInt(1), 70)} {
 		if _, ok := asInt64(v); ok {
 			t.Errorf("asInt64(%T %v) read an integer, want false", v, v)
+		}
+	}
+}
+
+// addBlobs gives the repository n more .go files that no run has parsed.
+func addBlobs(t *testing.T, l *lake.Lake, repo string, n int) {
+	t.Helper()
+	e, err := query.Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	r, err := l.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for table, q := range map[string]string{
+		lake.TableChanges: `SELECT c.* REPLACE ('gen/' || i || '.go' AS path, sha1(i::VARCHAR) AS new_oid)
+  FROM (SELECT * FROM changes WHERE commit_oid IN (SELECT commit_oid FROM repo_commits WHERE repo_id = '` + repo + `') LIMIT 1) c, range(` + strconv.Itoa(n) + `) x(i)`,
+		lake.TableFileVersions: `SELECT v.* REPLACE ('gen/' || i || '.go' AS path, sha1(i::VARCHAR) AS blob_oid) FROM (SELECT * FROM file_versions LIMIT 1) v, range(` + strconv.Itoa(n) + `) x(i)`,
+		lake.TableBlobs:        `SELECT b.* REPLACE (sha1(i::VARCHAR) AS blob_oid) FROM (SELECT * FROM blobs LIMIT 1) b, range(` + strconv.Itoa(n) + `) x(i)`,
+	} {
+		name := r.Dir() + "/more-" + table + ".parquet"
+		if _, err := e.SQL(t.Context(), "COPY ("+q+") TO '"+filepath.Join(l.Dir(), filepath.FromSlash(name))+"' (FORMAT parquet)"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.AddFile(table, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Publish(t.Context(), lake.ManifestChange{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A run over some of the repositories lists their blobs in one range, however large the lake is; when the
+// engine has not the memory for that, in the ranges of the lake, with the same blobs in the same order. The
+// engine answers after such a failure, and the engine of the queries during it.
+func TestCandidatesOneRangeFirst(t *testing.T) {
+	const files = 300_000
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l := laketest.OpenWrite(t, s)
+	large, other := crawlOwn(t, l, s, "a.go"), crawlOwn(t, l, s, "b.go")
+	addBlobs(t, l, large, files)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// What the engine cannot hold it spills, so one range fails only when it may not spill much either:
+	// from 50 to 130 MB here (2026-12-30, 8 and 14 processors), when 16 ranges pass.
+	little := func() { s.Limits.StageMemory, s.Limits.SpillMax = "80MB", "1MB" }
+	list := func(stage string, repos ...string) ([]candidate, *steps) {
+		t.Helper()
+		s.Limits.StageMemory = stage
+		l, err := lake.Open(t.Context(), s, lake.Read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = l.Close() }()
+		at := &steps{last: time.Now()}
+		out, err := candidates(t.Context(), l, repos, false, at)
+		if err != nil {
+			t.Fatalf("stage memory %s: %v", stage, err)
+		}
+		return out, at
+	}
+
+	want, at := list("4GB", large)
+	if len(want) != files+1 || at.ranges != 1 || at.oneRange != 0 {
+		t.Fatalf("a lake that fits: %d candidates, %+v", len(want), at)
+	}
+	got, at := list("600MB", large)
+	if !slices.Equal(got, want) || at.ranges != 1 || at.oneRange == 0 || at.lackedMemory {
+		t.Errorf("one of two repositories: %d candidates, %+v; want the %d of one range", len(got), at, len(want))
+	}
+	little()
+	got, at = list("80MB", large)
+	if !slices.Equal(got, want) || !at.lackedMemory || at.ranges < 2 {
+		t.Errorf("not enough memory for one range: %d candidates, %+v; want the same %d from the ranges", len(got), at, len(want))
+	}
+	s.Limits.SpillMax = ""
+	// Every repository named, or none: there is no part of the lake to try first.
+	for _, repos := range [][]string{{large, other}, nil} {
+		if got, at = list("600MB", repos...); len(got) != len(want)+1 || at.oneRange != 0 || at.ranges < 2 {
+			t.Errorf("the whole lake, %d repositories named: %d candidates, %+v", len(repos), len(got), at)
+		}
+	}
+
+	little()
+	l, err := lake.Open(t.Context(), s, lake.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	stage, err := query.OpenStage(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stage.Close() }()
+	e, err := query.Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	failed := make(chan error, 1)
+	go func() {
+		_, err := listCandidates(t.Context(), stage, query.BlobBuckets(1), []string{large}, false)
+		failed <- err
+	}()
+	const count = "SELECT count(*) FROM blobs WHERE blob_oid > ''"
+	for answers := 0; ; answers++ {
+		select {
+		case err := <-failed:
+			if !buildhealth.IsOutOfMemory(err) || answers == 0 {
+				t.Errorf("one range with little memory: %v, with %d answers beside it; want out of memory and some", err, answers)
+			}
+			if _, err := stage.SQL(t.Context(), count); err != nil {
+				t.Errorf("the engine after it had no memory left: %v", err)
+			}
+			return
+		default:
+			if _, err := e.SQL(t.Context(), count); err != nil {
+				t.Fatalf("the engine of the queries, beside one with no memory left: %v", err)
+			}
+		}
+	}
+}
+
+// Nothing of a failed try stays, and only a lack of memory leads to the ranges.
+func TestOneRangeFirstFailure(t *testing.T) {
+	lack, other := errors.New("Out of Memory Error: failed to allocate"), errors.New("IO Error: no such file")
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	row := func(id string) []candidate { return []candidate{{oid: git.OID(id)}} }
+	for _, c := range []struct {
+		name  string
+		ctx   context.Context
+		err   error
+		calls int
+		want  error
+	}{
+		{"no memory left", t.Context(), lack, 2, nil},
+		{"another error", t.Context(), other, 1, other},
+		{"cancelled", stopped, lack, 1, lack},
+	} {
+		calls := 0
+		out, err := oneRangeFirst(c.ctx, query.BlobBuckets(4), true, &steps{last: time.Now()}, func(ranges []query.BlobRange) ([]candidate, error) {
+			if calls++; len(ranges) == 1 {
+				return row("half"), c.err // the rows that came before the failure
+			}
+			return row("whole"), nil
+		})
+		if calls != c.calls || !errors.Is(err, c.want) {
+			t.Errorf("%s: %d lists, %v; want %d, %v", c.name, calls, err, c.calls, c.want)
+		}
+		if c.want == nil && !slices.Equal(out, row("whole")) || c.want != nil && out != nil {
+			t.Errorf("%s: candidates %v", c.name, out)
 		}
 	}
 }
