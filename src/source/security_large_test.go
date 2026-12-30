@@ -87,8 +87,12 @@ func TestPlaces(t *testing.T) {
 	}
 	f, repo := postureGradedFixture(t, files)
 	srv, x := f.srv, f.srv.Security()
-	commits, err := srv.peek().engine.SQL(t.Context(), "SELECT commit_oid FROM commits ORDER BY commit_oid")
-	if err != nil || len(commits.Rows) != 12 {
+	head, _, err := x.analyse(t.Context(), repo, "") // the warm-up may have read the newest one already: it is the first here
+	if err != nil {
+		t.Fatal(err)
+	}
+	commits, err := srv.peek().engine.SQL(t.Context(), "SELECT commit_oid FROM commits ORDER BY commit_oid <> '"+string(head.Commit)+"', commit_oid")
+	if err != nil || len(commits.Rows) != 12 || commits.Rows[0][0] != string(head.Commit) {
 		t.Fatalf("%v commits, %v", commits, err)
 	}
 	for _, c := range []struct {
