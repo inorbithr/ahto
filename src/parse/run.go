@@ -23,7 +23,6 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
-	"github.com/inorbithr/ahto/src/buildhealth"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/diskfree"
 	"github.com/inorbithr/ahto/src/lake"
@@ -257,7 +256,7 @@ type steps struct {
 	engine, count, oneRange, list        time.Duration
 	seen, locate, space, slices, between time.Duration
 	ranges, candidates                   int
-	lackedMemory                         bool // one range had not enough memory
+	oneRangeFailed                       error // why the ranges followed the try of one
 }
 
 // done adds the time since the last part ended to d.
@@ -269,7 +268,7 @@ func (s *steps) done(d *time.Duration) {
 
 func (s *steps) log(took time.Duration) {
 	log.Debug().Dur("open_engine", s.engine).Dur("count_rows", s.count).Dur("list_one_range", s.oneRange).
-		Bool("one_range_lacked_memory", s.lackedMemory).Dur("list_ranges", s.list).Int("ranges", s.ranges).
+		AnErr("one_range_failed", s.oneRangeFailed).Dur("list_ranges", s.list).Int("ranges", s.ranges).
 		Int("candidates", s.candidates).Dur("seen", s.seen).Dur("locate_blobs", s.locate).Dur("check_space", s.space).
 		Dur("slices", s.slices).Dur("between_slices", s.between).Dur("took", took).Msg("parse: the parts of the run")
 }
@@ -721,8 +720,9 @@ func candidates(ctx context.Context, l *lake.Lake, repos []string, rebuild bool,
 	return out, nil
 }
 
-// oneRangeFirst is list over ranges. With try it lists every blob in one range first, and goes on to ranges,
-// with nothing of the first try, only when the engine had no memory left for it.
+// oneRangeFirst is list over ranges. With try it lists every blob in one range first and, when that fails, goes on
+// to ranges with nothing of the first try: they need less memory and no room to spill, and a real fault comes back
+// from them.
 func oneRangeFirst(ctx context.Context, ranges []query.BlobRange, try bool, at *steps, list func([]query.BlobRange) ([]candidate, error)) ([]candidate, error) {
 	if try && len(ranges) > 1 {
 		out, err := list(query.BlobBuckets(1))
@@ -731,10 +731,10 @@ func oneRangeFirst(ctx context.Context, ranges []query.BlobRange, try bool, at *
 			at.ranges = 1
 			return out, nil
 		}
-		if ctx.Err() != nil || !buildhealth.IsOutOfMemory(err) {
+		if ctx.Err() != nil {
 			return nil, err
 		}
-		at.lackedMemory = true
+		at.oneRangeFailed = err
 	}
 	at.ranges = len(ranges)
 	out, err := list(ranges)

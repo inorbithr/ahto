@@ -445,12 +445,12 @@ func TestCandidatesOneRangeFirst(t *testing.T) {
 		t.Fatalf("a lake that fits: %d candidates, %+v", len(want), at)
 	}
 	got, at := list("600MB", large)
-	if !slices.Equal(got, want) || at.ranges != 1 || at.oneRange == 0 || at.lackedMemory {
+	if !slices.Equal(got, want) || at.ranges != 1 || at.oneRange == 0 || at.oneRangeFailed != nil {
 		t.Errorf("one of two repositories: %d candidates, %+v; want the %d of one range", len(got), at, len(want))
 	}
 	little()
 	got, at = list("80MB", large)
-	if !slices.Equal(got, want) || !at.lackedMemory || at.ranges < 2 {
+	if !slices.Equal(got, want) || !buildhealth.IsOutOfMemory(at.oneRangeFailed) || at.ranges < 2 {
 		t.Errorf("not enough memory for one range: %d candidates, %+v; want the same %d from the ranges", len(got), at, len(want))
 	}
 	s.Limits.SpillMax = ""
@@ -501,7 +501,8 @@ func TestCandidatesOneRangeFirst(t *testing.T) {
 	}
 }
 
-// Nothing of a failed try stays, and only a lack of memory leads to the ranges.
+// Nothing of a failed try stays, the ranges follow it unless the run was cancelled, and a fault that stays is
+// the ranges' own.
 func TestOneRangeFirstFailure(t *testing.T) {
 	lack, other := errors.New("Out of Memory Error: failed to allocate"), errors.New("IO Error: no such file")
 	stopped, stop := context.WithCancel(t.Context())
@@ -510,18 +511,23 @@ func TestOneRangeFirstFailure(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		ctx   context.Context
-		err   error
+		err   error // of the one range
+		all   error // of the ranges
 		calls int
 		want  error
 	}{
-		{"no memory left", t.Context(), lack, 2, nil},
-		{"another error", t.Context(), other, 1, other},
-		{"cancelled", stopped, lack, 1, lack},
+		{"no memory left", t.Context(), lack, nil, 2, nil},
+		{"no room to spill", t.Context(), other, nil, 2, nil},
+		{"a fault that stays", t.Context(), lack, other, 2, other},
+		{"cancelled", stopped, lack, nil, 1, lack},
 	} {
 		calls := 0
 		out, err := oneRangeFirst(c.ctx, query.BlobBuckets(4), true, &steps{last: time.Now()}, func(ranges []query.BlobRange) ([]candidate, error) {
 			if calls++; len(ranges) == 1 {
 				return row("half"), c.err // the rows that came before the failure
+			}
+			if c.all != nil {
+				return nil, c.all
 			}
 			return row("whole"), nil
 		})

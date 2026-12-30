@@ -25,7 +25,7 @@
     },
     {
       "from": "lack",
-      "label": "no memory left",
+      "label": "any error",
       "to": "drop"
     },
     {
@@ -34,7 +34,7 @@
     },
     {
       "from": "lack",
-      "label": "another error or a cancel",
+      "label": "a cancel",
       "to": "fail"
     },
     {
@@ -80,14 +80,6 @@
     },
     {
       "h": 46,
-      "id": "ranges",
-      "name": "List the blobs in the ranges",
-      "w": 200,
-      "x": 89,
-      "y": 628
-    },
-    {
-      "h": 46,
       "id": "one",
       "name": "List the blobs in one range",
       "w": 200,
@@ -113,10 +105,18 @@
     {
       "h": 46,
       "id": "fail",
-      "name": "The run fails, as before",
+      "name": "The run ends",
       "w": 196,
       "x": 166,
       "y": 526
+    },
+    {
+      "h": 46,
+      "id": "ranges",
+      "name": "List the blobs in the ranges",
+      "w": 200,
+      "x": 89,
+      "y": 628
     },
     {
       "h": 46,
@@ -135,6 +135,7 @@
       "y": 832
     }
   ],
-  "text": "A sync of one repository\nCount the rows of the whole lake and choose the ranges\nSome of the repositories, and more than one range?\nList the blobs in the ranges\nList the blobs in one range\nDid it work?\nDrop what came\nThe run fails, as before\nParse the new files\nOne debug line with the time of each part\nA sync of one repository → Count the rows of the whole lake and choose the ranges\nCount the rows of the whole lake and choose the ranges → Some of the repositories, and more than one range?\nSome of the repositories, and more than one range? → List the blobs in the ranges: no\nSome of the repositories, and more than one range? → List the blobs in one range: yes\nList the blobs in one range → Did it work?\nDid it work? → Drop what came: no memory left\nDrop what came → List the blobs in the ranges\nDid it work? → The run fails, as before: another error or a cancel\nDid it work? → Parse the new files: yes\nList the blobs in the ranges → Parse the new files\nParse the new files → One debug line with the time of each part",
+  "text": "A sync of one repository\nCount the rows of the whole lake and choose the ranges\nSome of the repositories, and more than one range?\nList the blobs in one range\nDid it work?\nDrop what came\nThe run ends\nList the blobs in the ranges\nParse the new files\nOne debug line with the time of each part\nA sync of one repository → Count the rows of the whole lake and choose the ranges\nCount the rows of the whole lake and choose the ranges → Some of the repositories, and more than one range?\nSome of the repositories, and more than one range? → List the blobs in the ranges: no\nSome of the repositories, and more than one range? → List the blobs in one range: yes\nList the blobs in one range → Did it work?\nDid it work? → Drop what came: any error\nDrop what came → List the blobs in the ranges\nDid it work? → The run ends: a cancel\nDid it work? → Parse the new files: yes\nList the blobs in the ranges → Parse the new files\nParse the new files → One debug line with the time of each part",
+  "title": "Parse: candidates in one range first",
   "width": 378
 }

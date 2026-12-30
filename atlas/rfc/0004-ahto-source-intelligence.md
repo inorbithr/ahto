@@ -5341,8 +5341,9 @@ Found: `candidates` in `src/parse/run.go` reads the lake in the ranges of `query
 lake's write lock is not in the 18 s: the lock is held before `parse.Run` starts.
 
 Decided:
-- A run over some of the repositories lists their blobs in one range first. When the engine has no memory left for that, what
-  came is dropped and the ranges of the lake follow, as before. Another error or a cancel ends the run, as before.
+- A run over some of the repositories lists their blobs in one range first. When that fails, what came is dropped and the ranges
+  of the lake follow, as before. That holds for any error, not only for a lack of memory: one range may have to spill where the ranges do not,
+  so a spill folder that cannot be written would fail a run that worked before. A real fault comes back from the ranges. A cancel ends the run.
 - A run over every repository, and one that names none, uses the ranges at once: there the try is a sure loss.
 - Not a count of the repository's own rows: it needs one more figure of bytes per row, which would be wrong for some lake. The limit is the test.
 - The try is in `src/parse`. The other caller of `BlobRanges`, `src/function/derive`, has no filter on repositories. `Engine.EachBlobRange`
@@ -5369,7 +5370,7 @@ Not known: the rest of the 18 s. The next log of a working gateway at debug leve
 
 **Tests** in `src/parse/candidates_test.go`: `TestCandidatesOneRangeFirst` (300,000 files: the same candidates in the same order from one range,
 from the ranges and after a try that ran out of memory; the whole lake is not tried first; the stage engine answers after the failure, the
-engine of the queries during it) and `TestOneRangeFirstFailure` (nothing of a failed try stays; another error and a cancel do not lead to the
-ranges).
+engine of the queries during it) and `TestOneRangeFirstFailure` (nothing of a failed try stays; the ranges follow any error but a cancel, and
+their own error ends the run).
 
 **Hot path**: the parse after each sync with new commits.
