@@ -111,8 +111,14 @@ func (p *NetProber) probeGRPC(ctx context.Context, it *Item, d *net.Dialer) Resu
 		return Result{Class: ClassOther}
 	}
 	defer func() { _ = conn.Close() }()
+	// The call ends with ctx but does not carry its deadline: the library would send it along, and a
+	// server that keeps it answers DEADLINE_EXCEEDED, at times before ctx itself is over. Then
+	// nothing tells that answer from a server's own fault.
+	call, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	defer context.AfterFunc(ctx, cancel)()
 	clk.start = time.Now()
-	ans, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{Service: service})
+	ans, err := healthpb.NewHealthClient(conn).Check(call, &healthpb.HealthCheckRequest{Service: service})
 	if clk.sent.Load() != 0 && (err == nil || ctx.Err() == nil) {
 		clk.end(&clk.first)
 	}

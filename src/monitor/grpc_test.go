@@ -414,3 +414,29 @@ func BenchmarkProbeGRPCLoopback(b *testing.B) {
 		}
 	}
 }
+
+// The watched server is not told when the check gives up, so it cannot say so before the check
+// does: a check without an answer is a timeout each time, also with many at once.
+func TestGRPCDeadlineIsOurs(t *testing.T) {
+	var told atomic.Int32
+	target := "grpc://" + grpcServer(t, answers{f: func(ctx context.Context, _ *healthpb.HealthCheckRequest) (*healthpb.HealthCheckResponse, error) {
+		if _, ok := ctx.Deadline(); ok {
+			told.Add(1)
+		}
+		<-ctx.Done()
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}})
+	p := NewNetProber()
+	var wg sync.WaitGroup
+	for range 100 {
+		wg.Go(func() {
+			if r := p.Probe(t.Context(), &Item{Kind: KindGRPC, Target: target, TimeoutMS: 150}, true); r.Class != ClassTimeout {
+				t.Errorf("%+v, want class %d", r, ClassTimeout)
+			}
+		})
+	}
+	wg.Wait()
+	if n := told.Load(); n != 0 {
+		t.Errorf("the server was told the deadline of %d checks", n)
+	}
+}
