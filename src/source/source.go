@@ -513,7 +513,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 	slices.Sort(snaps)
 	st.snaps = strings.Join(snaps, " ")
 	s.keepVersions(ctx, st, prev, ms)
-	if prev != nil {
+	if prev != nil && prev.engine != nil { // a state without a lake has no caches
 		st.cache, st.arrows = prev.cache, prev.arrows
 	}
 	for id, r := range st.repos {

@@ -882,6 +882,16 @@ func TestNoLake(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	// The state without a lake has no caches to hand on: a call that keeps its answer needs the new state's own.
+	for range 2 {
+		l, err := srv.ListHistory(t.Context(), &sourcev1.ListHistoryRequest{})
+		if err != nil || len(l.GetCommits()) != 1 {
+			t.Fatalf("ListHistory after the crawl: %d commits, %v", len(l.GetCommits()), err)
+		}
+	}
+	if st := srv.peek(); st.cache == nil || st.arrows == nil {
+		t.Error("the first state with a lake has no caches")
+	}
 	if _, err := os.Stat(s.Dir); err != nil {
 		t.Fatal(err)
 	}
