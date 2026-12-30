@@ -359,9 +359,10 @@ func reviewed(data, code []byte, starts []int, k int) (reason string, ok bool) {
 // noteReason is the first group of re in text, without the closing of a block comment.
 func noteReason(re *regexp.Regexp, text []byte) string {
 	m := re.FindSubmatch(text)
-	r := strings.TrimSpace(string(m[1]))
-	r = strings.TrimSpace(strings.TrimSuffix(r, "*/"))
-	r = strings.TrimSpace(strings.TrimSuffix(r, "-->"))
+	b := bytes.TrimSpace(m[1])
+	b = bytes.TrimSpace(bytes.TrimSuffix(b, []byte("*/")))
+	b = bytes.TrimSpace(bytes.TrimSuffix(b, []byte("-->")))
+	r := string(b) // a copy, so the line can go
 	if rs := []rune(r); len(rs) > maxReasonRunes {
 		r = strings.TrimSpace(string(rs[:maxReasonRunes])) + "…"
 	}

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,6 +116,42 @@ func TestScanCodeKeepsNoMoreThanTheBound(t *testing.T) {
 		t.Errorf("three files: %d bytes kept, %+v, %v", files.Size(), cs, err)
 	}
 	sameScans(t, r, read, new(int), []string{one, full, one})
+}
+
+// TestCodeFilesHoldNoRoomForVendoredFiles checks that what a scan keeps is as small as Size says when
+// most files of the commit are vendored: those are not read and not kept.
+func TestCodeFilesHoldNoRoomForVendoredFiles(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.go", "package a\n", "first")
+	blob := gittest.Git(t, w, "rev-parse", "HEAD:a.go")
+	var index strings.Builder
+	for i := range 20_000 {
+		index.WriteString("100644 " + blob + "\tvendor/p/" + strconv.Itoa(i) + ".go\n")
+	}
+	cmd := exec.CommandContext(t.Context(), "git", "-C", w, "update-index", "--index-info")
+	cmd.Stdin = strings.NewReader(index.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	gittest.Git(t, w, "commit", "-qm", "vendored")
+	r, read, _ := scanLake(t, w)
+	cs, files, err := r.ScanCodeFrom(t.Context(), git.OID(gittest.Git(t, w, "rev-parse", "HEAD")), nil, read, nil)
+	if err != nil || cs.Files != 1 || cs.Skipped != 20_000 {
+		t.Fatalf("%+v, %v", cs, err)
+	}
+	heap := func() int64 {
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	with, size := heap(), files.Size()
+	runtime.KeepAlive(files)
+	files = nil
+	if held := with - heap(); held > size+256<<10 {
+		t.Errorf("one file kept: %d KB held, Size says %d bytes", held>>10, size)
+	}
 }
 
 // TestScanCodeFrom checks that a scan that starts from the files of another commit answers as one

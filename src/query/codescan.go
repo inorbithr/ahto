@@ -208,8 +208,10 @@ type codeFile struct {
 	publicCert bool  // secscan.PublicCertOnly, looked at only when the path alone is a hit
 }
 
-func newCodeFiles(n int) *CodeFiles {
-	return &CodeFiles{files: make(map[codeFileKey]codeFile, n), hits: map[codeFileKey][]secscan.Hit{}}
+// newCodeFiles gives the map no size: most files of a commit can be vendored ones that never go in,
+// and a map keeps its room.
+func newCodeFiles() *CodeFiles {
+	return &CodeFiles{files: map[codeFileKey]codeFile{}, hits: map[codeFileKey][]secscan.Hit{}}
 }
 
 func keyOfCodeFile(p string, oid git.OID) codeFileKey {
@@ -287,7 +289,7 @@ ORDER BY f.path`, args, func(row []any) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cs := &CodeScan{}
-	next := newCodeFiles(len(files))
+	next := newCodeFiles()
 	var mu sync.Mutex // cs, emit and next.hits
 	var failed error
 	counts := map[string]*CodeCount{}
