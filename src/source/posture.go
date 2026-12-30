@@ -20,6 +20,7 @@ import (
 	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
+	lrucache "github.com/inorbithr/ahto/src/internal/lru"
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
@@ -117,6 +118,12 @@ func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds
 	return v.(*analysis), st.seq, fi, nil
 }
 
+// keptCode keeps the files of the last code scan of each repository's head, so a new head scans only
+// the files that are new in it. Each scan read and scanned every file: 3 to 14 s on three
+// processors for the larger repositories of a working gateway, 30 times in 4.6 hours (2026-12-30). A
+// repository with more than all of the bytes is not kept and is scanned whole, as before.
+var keptCode = lrucache.NewWith(lrucache.Options[*query.CodeFiles]{Entries: 1024, Bytes: query.MaxCodeFilesBytes, MaxValue: query.MaxCodeFilesBytes, Size: (*query.CodeFiles).Size})
+
 // codeScan is the code scan of repo at commit (query.Repo.ScanCode). It is kept across
 // manifests, since a commit's files never change, and shared by the calls that ask at the
 // same time. emit, when not nil, gets each finding as it is found, those found before the
@@ -150,10 +157,15 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 	st.users.Add(1)
 	f, started := x.s.do(key, func(ctx context.Context, f *flight) (any, error) {
 		defer st.users.Done()
-		cs, err := r.ScanCode(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) },
+		old, _ := keptCode.Get(r.Row.RepoID)
+		cs, files, err := r.ScanCodeFrom(ctx, commit, old, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) },
 			func(q query.Finding) error { return f.emit(q) })
 		if err != nil {
 			return nil, StatusOf(err)
+		}
+		// Only the head's files are kept: the next head is close to it, an old commit someone opens is not.
+		if head, err := r.Head(ctx, "commit"); files != nil && err == nil && head == commit {
+			keptCode.Add(r.Row.RepoID, files)
 		}
 		return cs, nil
 	}, func(v any) { x.s.kept.add(key, v) })

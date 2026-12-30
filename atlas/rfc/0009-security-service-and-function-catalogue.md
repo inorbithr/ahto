@@ -1525,3 +1525,52 @@ refused for all 116 s before. `ahto deps sync` still asks its registries while i
 `TestFailedDownloadThenAnotherSync` and `TestDownloadsTakeTurns` are the two syncs at the same time.
 
 **Hot path**: none of a question's. A sync runs once at the first start and when it is asked for.
+
+## Addition (2026-12-30): a new head scans only its new files
+
+Diagram: art-efa13307bacb01a9bd80 (artifacts/diagrams/a-new-head-scans-only-its-new-files.json)
+
+Asked (owner): find where a gateway loses time, and make it better without breaking anything else.
+
+Found: a code scan is kept by commit, so each move of a default branch read and scanned every file of the new head. On a working
+gateway (four processors, 11 repositories) about 30 scans in 4.6 hours took more than half a second, most of them 3 to 14 s on three
+workers. Two heads next to each other differ in a few files.
+
+Decided:
+- `ScanCodeFrom` starts from the files of an earlier scan of the same repository. A file with the same path and blob is not read
+  and not scanned again: `secscan.Scan` looks at nothing else. What the read decided is kept with the raw hits: the bytes, whether the file was
+  binary or too big, whether it is a public certificate.
+- What a hit becomes is worked out for each commit: severity in a test, counted or listed, set aside. That depends on other files
+  too: a new test that names a key sets the key aside while the key's blob stays the same.
+- A read that failed is not kept. `ahto security` starts from nothing, as before.
+- `keptCode` in `src/source/posture.go` holds one value per repository, the files of its head's last scan, 32 MB for all of them. One entry per
+  file would not do: a scan goes through all paths in order, and a cache smaller than a repository would drop each one just before
+  its turn. The scan of an older commit starts from the head's files and does not take their place. It is in memory only, so a
+  start scans each head once.
+- A file is kept as 16 bytes of a hash of its blob id and path, not as the two strings.
+- The bound of 32 MB holds during a scan too: once the hits weigh more, the scan stops keeping them and gives nothing to the next one.
+  Counted hits (`unsafe` and the like) have no limit in a file, and before this change they went away with it.
+
+Measured (2026-12-30, linux/amd64, eight processors, blobs in memory, load average 5 to 9, three rounds that took turns with main 76ba66fa):
+
+| Repository | Scan | main | now |
+|---|---|---|---|
+| golang/go, 14,892 files, 96 MB | first | 3.04 to 3.06 s, 182 MB | 3.02 to 3.05 s, 184 MB |
+| | next head | 3.07 to 3.10 s, 182 MB, 172,000 allocations | 0.82 to 0.84 s, 16 MB, 134,000 allocations |
+| tokio, 900 files, 7 MB | first | 152 to 157 ms, 26 MB | 148 to 154 ms, 26 MB |
+| | next head | 148 to 155 ms, 26 MB | 65 to 69 ms, 1.5 MB |
+
+The estimated weight of the kept files is 2.8 MB for golang/go and 0.2 MB for tokio.
+
+In a running gateway on a busy Mac with ahto's own repository, three commits each: the security work after a commit took 1.9 and 2.0 s on main (the
+third did not end before the measurement did) and 0.16 to 0.18 s now.
+
+**Tests**: `TestScanCodeFrom` compares every field with a scan of every file over an edit, a rename, a delete, a file that turns binary
+or too big, a new test that names a key, changed review notes, a move back to an older commit and a rewritten branch. It fails when the key
+leaves out the path, when Aside is kept with the file and when kept hits are not passed on. `TestScanCodeKeepsNoMoreThanTheBound` has 300,000
+counted hits. `TestScanCodeFromFailedRead` and
+`TestCodeScanKeepsTheHeadsFiles` are the failed read and the gateway. `TestScanCodeFromHistory` does the same comparison over the
+last 40 heads of the repository `AHTO_BENCH_REPO` names: the same answers for tokio, and for golang/go with its last 60 trees on a history of
+their own; a scan read 1 to 18 blobs of 900 and 35 to 157 of 14,927.
+
+**Hot path**: the security warm-up after a commit, and the first question about a new head. No question reads more than before.
