@@ -78,7 +78,7 @@ names the tool). `function_call` also reaches them, but it is not needed.
    ```
 
 4. `explain_change` with the same target says why the code is as it is: `impact` plus the
-   commits that changed these files (`history`) and who wrote them (`owner`). A name alone
+   commits that changed these files (`history`) and who last changed them (`owner`). A name alone
    answers as `explain_symbol`.
 
    ```json explain_change
