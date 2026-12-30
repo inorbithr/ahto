@@ -93,6 +93,9 @@ type Server struct {
 	turns *turns
 	// holdLimit is the longest a head is held (holdHeads); a test sets a shorter one.
 	holdLimit time.Duration
+	// usesFirst is how long after the heads are ready the security work waits for the uses index (waitSymbols);
+	// a test sets a shorter one.
+	usesFirst time.Duration
 	// workers runs the queries that need caps (isolate.go); it shares public.
 	workers *Workers
 	// runs is the agent run table a network admin's SQL and the run built-ins read
@@ -134,7 +137,9 @@ type Server struct {
 	// find every default branch head ready (Warmed).
 	warmed     chan struct{}
 	warmedOnce sync.Once
-	started    time.Time
+	// warmedAt is when warmed closed. Read it only after that.
+	warmedAt time.Time
+	started  time.Time
 }
 
 // state is one manifest version of the lake and the engine over it.
@@ -185,6 +190,10 @@ type state struct {
 	// uses is closed when the background build of who uses which name is over (waitUses).
 	uses     chan struct{}
 	usesOnce sync.Once
+	// symbols is closed when what every question about a symbol reads is there or given up: the uses index and
+	// the fix commits of each head. The security work waits for it in the first seconds (waitSymbols).
+	symbols     chan struct{}
+	symbolsOnce sync.Once
 	// headIdx is the one build of the head files (Server.buildHeadIndex): a slot of one that
 	// the builder holds, and headIdxDone once a build finished.
 	headIdx     chan struct{}
@@ -225,7 +234,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
-		turns:   newTurns(s.Limits.QueryBytes(lake.HostMemory())), holdLimit: holdLimit}
+		turns:   newTurns(s.Limits.QueryBytes(lake.HostMemory())), holdLimit: holdLimit, usesFirst: usesFirst}
 	srv.pulls.start(ctx)
 	srv.workers = NewWorkers(s, &srv.public, logger)
 	if n := s.Limits.SearchBytes(); n > 0 {
@@ -351,6 +360,7 @@ func (s *Server) warmDone(st *state) {
 			s.logger.Info().Int64("manifest_seq", st.seq).Int("repositories", len(st.live)).
 				Dur("took", time.Since(s.started)).Msg("source: heads ready")
 		}
+		s.warmedAt = time.Now()
 		close(s.warmed)
 	})
 }
@@ -456,7 +466,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		}
 	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: at, lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), retired: make(chan struct{}), indexed: make(chan struct{}), uses: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: at, lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), retired: make(chan struct{}), indexed: make(chan struct{}), uses: make(chan struct{}), symbols: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
@@ -650,6 +660,12 @@ func (s *Server) swap(st *state) {
 // stops when the state is replaced.
 func (s *Server) warmHeads(st *state) {
 	defer st.users.Done()
+	indexing := false
+	defer func() {
+		if !indexing {
+			st.closeSymbols() // indexHeads, which closes it, does not run for this state
+		}
+	}()
 	defer func() {
 		st.cold.Store(false) // done, failed or replaced: no repository waits any longer
 		// Under Start: the first heads loaded open `ahto serve`'s port. Only the state that is
@@ -717,6 +733,7 @@ func (s *Server) warmHeads(st *state) {
 	defer func() {
 		if ctx.Err() == nil {
 			st.users.Add(1)
+			indexing = true
 			go s.indexHeads(st, repos)
 		}
 	}()
@@ -760,6 +777,7 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	defer st.users.Done()
 	defer st.closeIndexed()
 	defer st.closeUses()
+	defer st.closeSymbols()
 	ctx, cancel := st.untilGone()
 	defer cancel()
 	start := time.Now()
@@ -797,6 +815,7 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 			s.logger.Debug().Err(err).Str("repo", r.Row.RepoID).Msg("source: fix commits not kept")
 		}
 	}
+	st.closeSymbols()
 	for _, r := range repos {
 		if err := s.withHeavy(ctx, func() error { return keepHead(ctx, r) }); err != nil && ctx.Err() == nil {
 			s.logger.Debug().Err(err).Str("repo", r.Row.RepoID).Msg("source: tables of the head not kept")
@@ -897,6 +916,49 @@ func (st *state) closeUses() {
 	if st.uses != nil {
 		st.usesOnce.Do(func() { close(st.uses) })
 	}
+}
+
+// closeSymbols marks what the questions about a symbol read as over, done or not.
+func (st *state) closeSymbols() {
+	if st.symbols != nil {
+		st.symbolsOnce.Do(func() { close(st.symbols) })
+	}
+}
+
+// usesFirst is how long after the heads are ready (Warmed) the security work waits for the uses index, which can only
+// be built then. A lake of 11 repositories had the index 12 s after a start, 3 s of them behind the security work
+// (2026-12-30).
+const usesFirst = 15 * time.Second
+
+// waitSymbols waits until the questions about a symbol have what they read. It is false when st was replaced or
+// the server ends first. A state that took the uses index over from the one before does not wait: its
+// questions are quick already. Nor does any state wait once usesFirst is over: manifests that come faster than
+// the index is built, or a long call on the state before, would keep the security work away for good. A server that
+// found no lake at its start counts from then, so its first lake mostly does not wait.
+func (s *Server) waitSymbols(st *state) bool {
+	select {
+	case <-s.warmed:
+	default:
+		return true // the heads were never ready
+	}
+	left := s.usesFirst - time.Since(s.warmedAt)
+	if left <= 0 || !slices.ContainsFunc(st.reposOf(), func(r *query.Repo) bool { return !r.UsesReady() }) {
+		return true
+	}
+	start := time.Now()
+	limit := time.NewTimer(left)
+	defer limit.Stop()
+	select {
+	case <-limit.C:
+		s.logger.Debug().Int64("manifest_seq", st.seq).Dur("waited", time.Since(start)).Msg("source: security before the head uses")
+		return true
+	case <-st.symbols:
+		s.logger.Debug().Int64("manifest_seq", st.seq).Dur("waited", time.Since(start)).Msg("source: security after the head uses")
+		return true
+	case <-st.gone:
+	case <-s.ctx.Done():
+	}
+	return false
 }
 
 // usesWait is the longest a question that lacked memory waits for the index of who uses which name.

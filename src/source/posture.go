@@ -211,7 +211,8 @@ func (s *Server) warmPage(st *state, id string) {
 // manifest already warmed is skipped: a scheduled sync that finds nothing new still
 // publishes a manifest, and all three answers live in Server.kept. It stops when a newer
 // manifest replaces st; that one warms itself. The first state of a start waits until its heads are
-// in: before that a page and a security analysis answer stillReading, and nothing here asks again.
+// in: before that a page and a security analysis answer stillReading, and nothing here asks again. The security
+// work waits for the uses index of st (waitSymbols).
 func (s *Server) warm(st *state) {
 	if st.cold.Load() {
 		select {
@@ -246,6 +247,13 @@ func (s *Server) warm(st *state) {
 		s.repoStats(s.ctx, st, row.RepoID)
 		s.warmPage(st, row.RepoID)
 		st.users.Done()
+	}
+	// The uses index first: until it is there every question about a symbol reads whole tables. It is built in one
+	// go, and both want the heavy slot, which the first repository's scan mostly took before it (2026-12-30:
+	// the index was there 2 s later in 25 of 27 starts). Only in the first seconds of a server. st is not held
+	// meanwhile, so a newer manifest can replace it.
+	if !s.waitSymbols(st) {
+		return
 	}
 	x := &Security{s: s}
 	for _, row := range st.live {
