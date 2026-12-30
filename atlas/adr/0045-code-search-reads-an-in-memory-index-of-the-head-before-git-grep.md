@@ -142,7 +142,8 @@ per head.
 
 Diagram: art-43e66f28d747a4d1dfa9 (artifacts/diagrams/symbol-search-without-an-index.json)
 
-- **What was seen.** On a gateway with very large repositories a search could fail, with DuckDB's own text as the answer.
+- **What was seen.** On a gateway with eight repositories, two of them as large as torvalds/linux and nodejs/node, and
+  `query_memory` 3 GB, a search in these two could fail after some seconds, with DuckDB's own text as the answer.
 - **Why.** The first search of a repository starts the build of its index and asks the lake with SQL meanwhile. The build
   read all symbols of the head in one query: DuckDB held a join over them and then the whole result, for the 5,967,890
   symbols of torvalds/linux 2.8 GB for 10 s. The index was then over its limit and thrown away. The SQL search beside it also carried the signature of every match through the join,
@@ -178,3 +179,15 @@ is named:
 | a generated repository of 3,000 files, one hit / many hits | 21.4 / 28.7 ms | 25.0 / 35.0 ms |
 
 The last row is the price: a small repository is asked 4 to 6 ms longer while it has no index.
+
+**After the release (2026-12-30).** The same gateway with 0.2.20: 13 searches in torvalds/linux and nodejs/node, none
+failed for memory. One that was not kept from before took 7 to 9 s while nothing else ran and 9 to 13 s while
+torvalds/linux was fetched. The code part says that it is partial when its time ran out, for torvalds/linux and, beside
+the fetch, for nodejs/node too.
+
+**Not solved here.** The indexes still push each other out when they do not fit together, and are built again at the next
+question; torvalds/linux has none with 1 GB.
+
+**Not shown.** That other questions or the whole gateway fail was not shown: with node, linux, go and ahto in one lake and
+the same limits, 11 searches in a row passed in all versions on a Mac, which is through with the build sooner than a small
+server.

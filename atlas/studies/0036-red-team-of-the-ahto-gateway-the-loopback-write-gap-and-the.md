@@ -760,6 +760,104 @@ do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reaso
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
 
+## Red team (2026-12-30): a page that could be framed, a search that took the engine's memory, and a short text that held a long line
+
+Diagram: art-ca346304e811ad3a9910 (artifacts/diagrams/page-frame-headers.json)
+
+Three faults, all repaired in 0.2.20. All three were in 0.2.19. Since when the first was there stands below; for the
+other two the first version was not looked for.
+
+### The web page could be shown inside another page (Medium)
+
+**What was believed.** Another origin cannot read ahto's page, and a write needs the gateway's own origin and a secret
+that only that page has. So a page of another origin could do nothing.
+
+**Result.** The gateway did not say who may show its page in a frame. A page that did could not read ahto, but it could
+lay ahto invisibly over something harmless, and a click of the person then pressed a button of ahto. The write came from
+ahto's own page, so every check let it through. There are two cases:
+
+- **Sign-in off, and no remote callers: the usual start on one's own computer (CVSS 4.0: 5.9).** The gateway puts the
+  write token into the page it serves, and no cookie is needed. So the outer page could be one of any website, as far as
+  the browser lets that website load an address of this computer.
+- **Sign-in on (CVSS 4.0: 4.1).** The session cookie is `SameSite=Strict`, so a page of another site did not get a
+  signed-in ahto. A page on another port of the same host did, because it is the same site for the browser.
+
+By the code, versions 0.1.2 to 0.2.19 have the first case (until 0.1.3 a write from this computer needed no token at
+all), and every version with sign-in up to 0.2.19 the second.
+
+**Method.** The first case was shown with the released programs in a lab, sign-in off, with Chrome 159 on macOS and an
+outer page of another site. With 0.2.19 one click changed what Claude Code may do when ahto starts it, from reading only
+to editing the workspace, and it was saved. With 0.2.20 the frame stayed empty and nothing was sent. For the second case
+one click was shown on a build that was not released, with a stand-in for the gateway.
+
+**What browsers do, as of 30 December 2026.** They have begun to ask the person before a website may load an address of
+this computer. It makes the first case harder and does not replace the update.
+
+- Chrome does since version 142, for frames too
+  ([Chrome's blog](https://developer.chrome.com/blog/local-network-access), note of 29 September 2025). In our lab we
+  told Chrome 159 to treat the outer page as one from the internet. It refused the frame to a page without https, and to
+  one with https as long as the person had not allowed it. Once it was allowed, the click worked. A page that Chrome was
+  told to treat as one from the local network got the frame without a question. No real website was used.
+- Firefox does for everybody since version 153
+  ([release notes](https://www.firefox.com/en-US/firefox/153.0/releasenotes/), 21 July 2026). We did not try it, and the
+  notes do not name frames.
+- For Safari we found no such question and did not try it.
+
+**What was built (#2125, merged as `08655558a`).** Each answer that carries the page has
+`Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`. The web server in our Ansible role
+sets both too, because there it serves the page itself. `TestWebApp` checks ahto's answers and
+`deploy/ansible/tests/render-caddy.yml` checks a real Caddy.
+
+**For you.** After the update, look once at the settings of a gateway that ran without sign-in, above all at what the
+agents may do. If a web server of your own serves ahto's page as files, set the two headers there.
+
+### A search without its index could take the memory of the query engine (Medium)
+
+**What was believed.** The engine has a memory limit, so one question cannot harm the others.
+
+**Result.** The limit is one for the whole engine, not for each question. In a very large repository, the first search
+and the building of its index could need most of it. Searches in two very large repositories failed after some seconds,
+on a gateway with 3 GB for the engine, and the answer carried the engine's own error text. Other questions share that
+limit, so they could lack memory too; that was not shown. On a public gateway any visitor can search. It was found by
+those who build ahto; the red team measured it. In our lab nothing failed while the engine had much room on disk; with
+little room, searches and index builds failed. No data was lost or shown to anybody who may not see it.
+
+A second fault was found beside it. When one repository of several could not be read, the answer did not say so, and it
+was kept as if it were whole.
+
+**What was built (#2154, merged as `943feb89e`, and #2174, merged as `fc44ee47d`).**
+- The index build counts first and stops when the symbols cannot fit. Else it reads them in slices.
+- A search without its index waits for its turn, as the other questions do, and reads long texts only for the rows it shows.
+- A search that lacks memory says so in plain words.
+- An answer names each repository that could not be read, and is not kept.
+
+In the lab, with little room on disk and the first repair in, up to 8 of 9 searches without an index still failed in one
+run without turns; with turns none of 136 did. Tests: `TestSearchIndexInSlices`, `TestLackOfMemory`,
+`TestSearchWithoutAnIndexTakesATurn` and `TestSearchNamesARepositoryItCouldNotRead`.
+
+**What stays.** A turn is given back after two seconds, so that a slow question does not stop the others. A gateway with
+little memory and very large repositories can still be slow, or tell a search to come again.
+
+### A short reason kept its whole line in memory (Low)
+
+**Result.** The security scan keeps the reason that a comment gives for a reviewed line, at most 200 characters. In Go a
+piece of a text holds the whole text in memory, so a short reason on a very long line held that line. The size the scan
+counted did not show it: 40 made-up files held 36 MB while it said 11 KB. It takes a hostile repository that somebody
+adds to the gateway, and it costs memory only.
+
+**What was built (#2164, merged as `b12a7291f`).** The reason is a copy. The same measurement shows nothing above the
+noise now.
+
+### Checked, and not checked
+
+The red team ran its attacks on the heads of the repairs and compared each merged change with them. In the released
+0.2.20 the two headers were seen on the demo's answers. The red team did not try the searches or a click on a gateway in
+use; ADR 0045 has the numbers of searches that others ran after the release.
+
+**Lessons.** Say in each answer that carries a page who may frame it: a secret inside the page protects it from being
+read, not from being clicked. One memory limit for all questions does not share the memory out between them; what may
+wait has to wait for a turn. And measure what a program holds, not what it counts.
+
 ## Red team (2026-12-29): a web page's session was one cookie, and cookies are shared by all ports (GHSA-6x2v-6cv4-5wxv)
 
 Diagram: art-424d95042e61ccb4ea0e (artifacts/diagrams/page-session-two-parts.json)
