@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"crypto/ed25519"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -95,6 +96,72 @@ func Found(l *p2p.LogV2, f Founding) error {
 		}
 	}
 	return nil
+}
+
+// Carry brings a founding l up to date at time at, signed by admin: a workload that members names
+// as removed or run out, or has in another form, is revoked, one it lacks is admitted, and key becomes
+// a credential of person when it is none. A workload members does not name stays: a member log that
+// was lost, or begun again, says nothing about it. It only adds entries, each stamped by the log, so never
+// before the last one there.
+func Carry(l *p2p.LogV2, admin crypto.Signer, members []p2p.Member, person string, key []byte, at time.Time) error {
+	ds, err := missing(l, members, person, key, at)
+	if err != nil {
+		return err
+	}
+	for _, d := range ds {
+		if _, err := l.Add(admin, d); err != nil {
+			return fmt.Errorf("authority: founding entry kind %d: %w", d.Kind, err)
+		}
+	}
+	return nil
+}
+
+// missing is what Carry adds to l.
+func missing(l *p2p.LogV2, members []p2p.Member, person string, key []byte, at time.Time) ([]p2p.Draft, error) {
+	type admission struct {
+		entry p2p.EntryV2
+		hash  [32]byte
+	}
+	in := map[string]admission{}
+	for i, raw := range l.Since(0) {
+		e, err := p2p.ParseV2(raw)
+		if err != nil {
+			return nil, err
+		}
+		switch e.Kind {
+		case p2p.KindAdmit:
+			h, _ := l.HeadAt(uint64(i) + 1)
+			in[string(e.F[0])] = admission{e, h}
+		case p2p.KindRevokeNode:
+			delete(in, string(e.F[0]))
+		}
+	}
+	var gone, come []p2p.Draft
+	named := map[string]bool{}
+	for _, m := range members {
+		named[string(m.ID)] = true
+		if !m.Live(at) {
+			continue
+		}
+		d := admit(m)
+		if a, ok := in[string(m.ID)]; ok && a.entry.Arg == d.Arg && a.entry.Expires == d.Expires && bytes.Equal(a.entry.F[1], d.F[1]) {
+			delete(in, string(m.ID))
+			continue
+		}
+		come = append(come, d)
+	}
+	for _, id := range slices.Sorted(maps.Keys(in)) {
+		if !named[id] {
+			continue
+		}
+		h := in[id].hash
+		gone = append(gone, p2p.Draft{Kind: p2p.KindRevokeNode, F: [][]byte{[]byte(id), h[:]}})
+	}
+	ds := slices.Concat(gone, come)
+	if _, ok := l.Snapshot().Credential(key); !ok {
+		ds = append(ds, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte(person), key, nil, nil}})
+	}
+	return ds, nil
 }
 
 // admit is the v2 admission of a v1 member: a workload, its own principal, with its v1

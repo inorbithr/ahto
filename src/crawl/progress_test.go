@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 // A crawl reports every stage in order, once each started, with the input and the read
@@ -35,6 +36,10 @@ func TestCrawlProgress(t *testing.T) {
 			stages = append(stages, p.Stage)
 		}
 		last[p.Stage] = p
+	}
+	head := git.OID(strings.TrimSpace(gittest.Git(t, src, "rev-parse", "HEAD")))
+	if last[StageDiscover].Newest != "" || last[StageFetch].Newest != head || last[StagePublish].Newest != head {
+		t.Errorf("newest %q, %q, %q; want none, then %s", last[StageDiscover].Newest, last[StageFetch].Newest, last[StagePublish].Newest, head)
 	}
 	want := []string{StageDiscover, StageFetch, StageKeep, StageList, StageRead, StageDiff, StageBlobs, StageWrite, StagePublish}
 	if !slices.Equal(stages, want) {

@@ -1,0 +1,107 @@
+{
+  "artifact": "art-144e85470853d1bc0b18",
+  "edges": [
+    {
+      "from": "commit",
+      "label": "published",
+      "style": "event",
+      "to": "state"
+    },
+    {
+      "from": "before",
+      "label": "carried over",
+      "state": "new",
+      "style": "data",
+      "to": "near"
+    },
+    {
+      "from": "q",
+      "label": "asks",
+      "style": "call",
+      "to": "state"
+    },
+    {
+      "from": "state",
+      "label": "reads a few files",
+      "state": "new",
+      "style": "data",
+      "to": "near"
+    },
+    {
+      "from": "state",
+      "label": "no longer",
+      "state": "removed",
+      "style": "data",
+      "to": "tables"
+    }
+  ],
+  "height": 286,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "its files are not read yet",
+      "h": 70,
+      "id": "commit",
+      "kind": "file",
+      "name": "New commit",
+      "w": 210,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "head A with the index of who uses which name",
+      "h": 70,
+      "id": "before",
+      "kind": "db",
+      "name": "State before",
+      "w": 300,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "answers from head A until B is read",
+      "h": 70,
+      "id": "state",
+      "kind": "gateway",
+      "name": "New state",
+      "w": 280,
+      "x": 420,
+      "y": 40
+    },
+    {
+      "detail": "kept beside the newest head",
+      "h": 70,
+      "id": "near",
+      "kind": "db",
+      "name": "Index of head A",
+      "state": "new",
+      "w": 280,
+      "x": 420,
+      "y": 200
+    },
+    {
+      "detail": "about a name",
+      "h": 70,
+      "id": "q",
+      "kind": "agent",
+      "name": "First question",
+      "w": 200,
+      "x": 800,
+      "y": 40
+    },
+    {
+      "detail": "read for each question before",
+      "h": 70,
+      "id": "tables",
+      "kind": "db",
+      "name": "Whole tables",
+      "state": "removed",
+      "w": 220,
+      "x": 800,
+      "y": 200
+    }
+  ],
+  "text": "New commit (its files are not read yet)\nState before (head A with the index of who uses which name)\nNew state (answers from head A until B is read)\nIndex of head A (kept beside the newest head) (new)\nFirst question (about a name)\nWhole tables (read for each question before) (removed)\nNew commit → New state: published\nState before → Index of head A: carried over (new)\nFirst question → New state: asks\nNew state → Index of head A: reads a few files (new)\nNew state → Whole tables: no longer (removed)",
+  "title": "The head before a new commit keeps its index",
+  "width": 1036
+}

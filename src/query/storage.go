@@ -59,6 +59,7 @@ var sortKeys = map[string]string{
 // files of about CompactFileBytes.
 const (
 	CompactMinFiles  = 64
+	CompactReadFiles = 16 // the limit of small files of a table every question opens (CompactSmall)
 	CompactFileBytes = 512 << 20
 )
 
@@ -123,18 +124,20 @@ func (mt *maintenance) finish(ctx context.Context, c lake.ManifestChange, err er
 // rewrite stages the rows of table t that keep (a condition on the table aliased t, empty
 // for all rows) holds, sorted by the table's key, as files of about fileBytes, and checks
 // that the staged files hold that many rows in that order. It returns the number of rows.
-func (mt *maintenance) rewrite(ctx context.Context, t, keep string, fileBytes int64) (int64, error) {
-	files := mt.m.Files(t)
-	if len(files) == 0 {
+func (mt *maintenance) rewrite(ctx context.Context, t string, of []lake.File, keep string, fileBytes int64) (int64, error) {
+	if len(of) == 0 {
 		return 0, nil
 	}
-	var bytes int64
-	for _, f := range mt.m.Tables[t] {
+	files := make([]string, len(of))
+	var rows, bytes int64
+	for i, f := range of {
+		files[i] = f.Path
+		rows += f.Rows
 		bytes += f.Bytes
 	}
 	return mt.exportSorted(ctx, t, "rewrite-"+t, sortedSource{
 		from: readParquet(mt.e.dir, files, true), cols: "* EXCLUDE (filename, file_row_number)",
-		keep: keep, tie: ", filename, file_row_number", rows: mt.m.Rows(t), bytes: bytes,
+		keep: keep, tie: ", filename, file_row_number", rows: rows, bytes: bytes,
 	}, fileBytes)
 }
 
@@ -477,7 +480,56 @@ func Compact(ctx context.Context, l *lake.Lake, tables []string, minFiles int, f
 			}
 		}
 	}
-	tables = slices.DeleteFunc(slices.Clone(tables), func(t string) bool { return len(m.Files(t)) == 0 })
+	files := map[string][]lake.File{}
+	for _, t := range tables {
+		files[t] = m.Tables[t]
+	}
+	return putTogether(ctx, l, files, fileBytes)
+}
+
+// CompactSmall puts the small files of the tables together, sorted, into new files; a table's files
+// of small bytes and more stay as they are. It is Compact for a lake that grows by a small file at
+// a time: what it reads and writes is the small files only.
+//
+// It is due when a table has more than CompactMinFiles small files, or one of headTables, which
+// every question about a symbol opens, more than CompactReadFiles. Then every table with more than
+// CompactReadFiles goes in the same manifest: an answer is not kept over a merge (SameSince), so
+// one for all of them costs less than one for each.
+func CompactSmall(ctx context.Context, l *lake.Lake, small int64) ([]Rewritten, error) {
+	files := map[string][]lake.File{}
+	due := false
+	for _, t := range lake.Tables {
+		var under []lake.File
+		for _, f := range l.Current().Tables[t] {
+			if f.Bytes < small {
+				under = append(under, f)
+			}
+		}
+		if len(under) > CompactReadFiles {
+			files[t] = under
+			due = due || len(under) > CompactMinFiles || slices.Contains(headTables, t)
+		}
+	}
+	if !due {
+		return nil, nil
+	}
+	return putTogether(ctx, l, files, CompactFileBytes)
+}
+
+// putTogether replaces files, by table, with sorted files of about fileBytes that hold the same rows.
+func putTogether(ctx context.Context, l *lake.Lake, files map[string][]lake.File, fileBytes int64) ([]Rewritten, error) {
+	m := l.Current()
+	var tables []string
+	drop := map[string][]string{}
+	for _, t := range lake.Tables {
+		if len(files[t]) == 0 {
+			continue
+		}
+		tables = append(tables, t)
+		for _, f := range files[t] {
+			drop[t] = append(drop[t], f.Path)
+		}
+	}
 	if len(tables) == 0 {
 		return nil, nil
 	}
@@ -494,16 +546,19 @@ func Compact(ctx context.Context, l *lake.Lake, tables []string, minFiles int, f
 		}
 	}()
 	for _, t := range tables {
-		var n int64
-		if n, err = mt.rewrite(ctx, t, "", fileBytes); err != nil {
+		var n, want int64
+		for _, f := range files[t] {
+			want += f.Rows
+		}
+		if n, err = mt.rewrite(ctx, t, files[t], "", fileBytes); err != nil {
 			break
 		}
-		if n != m.Rows(t) {
-			err = fmt.Errorf("query: compacting %s wrote %d rows, the manifest has %d", t, n, m.Rows(t))
+		if n != want {
+			err = fmt.Errorf("query: compacting %s wrote %d rows, the manifest has %d", t, n, want)
 			break
 		}
 	}
-	if err := mt.finish(ctx, lake.ManifestChange{Replace: tables}, err); err != nil {
+	if err := mt.finish(ctx, lake.ManifestChange{Drop: drop}, err); err != nil {
 		return nil, err
 	}
 	after := l.Current()
@@ -621,6 +676,7 @@ func GC(ctx context.Context, l *lake.Lake) (Collected, error) {
 	if err := mt.finish(ctx, change, err); err != nil {
 		return Collected{}, err
 	}
+	mt.e.PruneKept(nil) // what a removed repository left beside the lake goes with its rows
 	after := l.Current()
 	for i := range c.Tables {
 		c.Tables[i] = result(m, after, c.Tables[i].Table)
@@ -741,7 +797,7 @@ func (mt *maintenance) gc(ctx context.Context, c *Collected) (map[string]int64, 
 		if lose == 0 {
 			continue
 		}
-		n, err := mt.rewrite(ctx, t, keep, CompactFileBytes)
+		n, err := mt.rewrite(ctx, t, mt.m.Tables[t], keep, CompactFileBytes)
 		if err != nil {
 			return nil, change, err
 		}

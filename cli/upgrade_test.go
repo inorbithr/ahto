@@ -193,18 +193,33 @@ func TestRunUpgradeFlags(t *testing.T) {
 	if now, _ := os.ReadFile(exe); string(now) != "old" {
 		t.Fatal("verify-only changed the file")
 	}
-	if r, err := run("v0.2.0", upgradeOpts{From: old, AllowDowngrade: true}); err != nil || !r.Upgraded || r.Version != "v0.1.0" {
+	r1, err := run("v0.2.0", upgradeOpts{From: old, AllowDowngrade: true})
+	if r := r1; err != nil || !r.Upgraded || r.Version != "v0.1.0" {
 		t.Fatalf("allow-downgrade: %+v, %v", r, err)
 	}
+	// The answer has the sum of the program put in place, for whoever starts it next.
+	inPlace := func(r upgradeResult) {
+		t.Helper()
+		b, err := os.ReadFile(exe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sum := sha256.Sum256(b); r.BinarySHA256 != hex.EncodeToString(sum[:]) {
+			t.Errorf("%s: binary_sha256 = %q, the file's is %x", r.Note, r.BinarySHA256, sum)
+		}
+	}
+	inPlace(r1)
 	if _, err := run("v0.1.0", upgradeOpts{Rollback: true}); err == nil || !strings.Contains(err.Error(), "no kept signed statement") {
 		t.Fatalf("rollback with nothing kept signed: %v", err)
 	}
 	if _, err := run("v0.1.0", upgradeOpts{From: mk("v0.1.5")}); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := run("v0.1.5", upgradeOpts{Rollback: true}); err != nil || r.Version != "v0.1.0" || !strings.Contains(r.Note, "rolled back from v0.1.5 to v0.1.0") {
-		t.Fatalf("rollback: %+v, %v", r, err)
+	back, err := run("v0.1.5", upgradeOpts{Rollback: true})
+	if err != nil || back.Version != "v0.1.0" || !strings.Contains(back.Note, "rolled back from v0.1.5 to v0.1.0") {
+		t.Fatalf("rollback: %+v, %v", back, err)
 	}
+	inPlace(back)
 	// A release candidate installed with --version is a release, not a build from source: --check
 	// names the stable release after it, going back needs --allow-downgrade, and a plain upgrade
 	// installs the stable one.

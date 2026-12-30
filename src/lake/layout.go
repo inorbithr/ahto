@@ -247,7 +247,10 @@ func TmpDir(dir string) string {
 // FeedDir is the absolute path of feeds/, where `ahto security sync` keeps the last copy
 // of each advisory feed it downloaded with its ETag. Recovery leaves it alone: a sync
 // that fails to download a feed reads the copy kept here instead.
-func (l *Lake) FeedDir() string { return path.Join(l.root.Name(), feedDir) }
+func (l *Lake) FeedDir() string { return l.settings.FeedDir() }
+
+// FeedDir is Lake.FeedDir of the settings' lake, for a download that does not hold the lake open.
+func (s Settings) FeedDir() string { return filepath.Join(s.Dir, feedDir) }
 
 // Settings are the settings the lake was opened with.
 func (l *Lake) Settings() Settings { return l.settings }

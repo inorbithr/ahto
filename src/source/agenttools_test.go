@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -12,7 +13,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -29,6 +32,7 @@ import (
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/testcmd"
+	"github.com/rs/zerolog"
 )
 
 // agentFixture is a Go module of one package with a function called from another file
@@ -115,7 +119,7 @@ func Near(name string) {
 		t.Fatal(err)
 	}
 	gittest.Git(t, w, "add", "--", "pkg/a/mode.go")
-	gittest.Commit(t, w, "pkg/a/a.go", open("name string, mode int", "\n\tfmt.Print()"), "Open takes a mode (CVE-2026-0042)")
+	gittest.Commit(t, w, "pkg/a/a.go", open("name string, mode int", "\n\tfmt.Print()"), "Open takes a mode, not head_files('nowhere') (CVE-2026-0042)")
 	s := strings.Replace(open("name string, mode int", "\n\tfmt.Print()"), "func helper() {}", "func helper() { _ = 1 }", 1)
 	gittest.Commit(t, w, "pkg/a/a.go", s, "helper")
 	// Two documented copies of one body: duplicate_functions answers their name lines.
@@ -139,9 +143,15 @@ func Near(name string) {
 // defaults of its params under args, and answers its rows by column name.
 func runTool(t *testing.T, f *fixtureServer, name string, args map[string]string) ([]map[string]string, error) {
 	t.Helper()
+	return runToolAt(t, f, "", name, args)
+}
+
+// runToolAt is runTool at commit, a full id, or "" for the head.
+func runToolAt(t *testing.T, f *fixtureServer, commit, name string, args map[string]string) ([]map[string]string, error) {
+	t.Helper()
 	var repos sourcev1.ListRepositoriesResponse
 	f.rest(t, "/v1/source/repositories", nil, &repos)
-	return callBuiltin(t, f.srv.Builtins(), repos.GetRepositories()[0].GetId(), name, args)
+	return callBuiltinAt(t, f.srv.Builtins(), repos.GetRepositories()[0].GetId(), commit, name, args)
 }
 
 // callBuiltin calls the built-in name of bs on repository (empty for one that reads no
@@ -149,12 +159,18 @@ func runTool(t *testing.T, f *fixtureServer, name string, args map[string]string
 // column name.
 func callBuiltin(t *testing.T, bs []function.Builtin, repository, name string, args map[string]string) ([]map[string]string, error) {
 	t.Helper()
+	return callBuiltinAt(t, bs, repository, "", name, args)
+}
+
+// callBuiltinAt is callBuiltin at commit, a full id, or "" for the head.
+func callBuiltinAt(t *testing.T, bs []function.Builtin, repository, commit, name string, args map[string]string) ([]map[string]string, error) {
+	t.Helper()
 	i := slices.IndexFunc(bs, func(b function.Builtin) bool { return b.Name == name })
 	if i < 0 {
 		t.Fatalf("no built-in %s", name)
 	}
 	b := bs[i]
-	call := function.BuiltinCall{Repository: repository, Args: map[string]string{}}
+	call := function.BuiltinCall{Repository: repository, Commit: commit, Args: map[string]string{}}
 	for _, p := range b.Params {
 		call.Args[p.Name] = p.Default
 	}
@@ -220,7 +236,7 @@ func TestAgentTools(t *testing.T) {
 	}
 
 	// explain_symbol: every section of Open in one answer.
-	rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open"}))
+	rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "all"}))
 	for _, want := range []map[string]string{
 		// line is the func line, not the doc comment's line above it.
 		{"section": "definition", "path": "pkg/a/a.go", "name": "Open", "line": "10"},
@@ -246,7 +262,7 @@ func TestAgentTools(t *testing.T) {
 		}
 	}
 	// Several definitions (T.Run and R.Run): each caller says which one it calls.
-	run := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Run"}))
+	run := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Run", "section": "all"}))
 	named := 0
 	for _, r := range run {
 		if r["section"] == "caller" && strings.Contains(r["detail"], " call of ") {
@@ -278,12 +294,48 @@ func TestAgentTools(t *testing.T) {
 		t.Errorf("explain_symbol lists its own file or one changed apart from it as a co-change: %v", rows)
 	}
 	// A path narrows the definitions, not the co-changes: mode.go is outside pkg/a/a.go.
-	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a/a.go"})); !has(rows, map[string]string{"section": "co_change", "path": "pkg/a/mode.go"}) {
+	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a/a.go", "section": "co_change"})); !has(rows, map[string]string{"section": "co_change", "path": "pkg/a/mode.go"}) {
 		t.Errorf("explain_symbol path=pkg/a/a.go lost the co-change outside the path: %v", rows)
 	}
 	// A symbol whose commits name no id has no security row.
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Use"})); slices.ContainsFunc(rows, func(r map[string]string) bool { return r["section"] == "security" }) {
 		t.Errorf("explain_symbol Use has a security row: %v", rows)
+	}
+	// With the kept fix commits the answers are the same, also for a symbol whose files no fix
+	// changed: its history is not read then.
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for _, r := range st.repos {
+		if err := keepFixes(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		head, err := r.Head(t.Context(), "commit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := fixesKey(t.Context(), r, head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, ok := keptFixes.Get(key)
+		if !ok || noFixIn(t.Context(), r, head, []string{"pkg/a/a.go"}) || !noFixIn(t.Context(), r, head, []string{"none.go"}) {
+			t.Fatalf("kept fix commits: %v, paths %v", ok, h.paths)
+		}
+		for _, name := range []string{"Open", "Use", "Run", "Nope"} {
+			for _, section := range []string{"", "security", "definition,security"} {
+				args := map[string]string{"name": name, "section": section}
+				kept := must(runTool(t, f, "explain_symbol", args))
+				keptFixes.Add(key, headFixes{}) // as when they are too many to keep
+				tables := must(runTool(t, f, "explain_symbol", args))
+				keptFixes.Add(key, h)
+				if !reflect.DeepEqual(kept, tables) {
+					t.Errorf("%s, section %q: kept\n%v\ntables\n%v", name, section, kept, tables)
+				}
+			}
+		}
 	}
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope"})); len(rows) != 1 || rows[0]["section"] != "not_found" {
 		t.Errorf("a missing symbol answers %v, want one not_found row", rows)
@@ -319,10 +371,21 @@ func TestAgentTools(t *testing.T) {
 	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(plain(got), plain(must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a"})))) {
 		t.Errorf("explain_symbol a.Open = %v, want the rows of Open in pkg/a", got)
 	}
-	// section answers only the sections named, with the rows the full answer has; empty answers all of them.
-	all := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open"}))
-	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": ""})); !reflect.DeepEqual(got, all) {
-		t.Errorf("explain_symbol section= changed the answer: %v, want %v", got, all)
+	// section answers only the sections named, with the rows the full answer has; all
+	// names every one, and empty leaves out those that are asked for.
+	all := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "all"}))
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": strings.Join(explainSections, ",")})); !reflect.DeepEqual(got, all) {
+		t.Errorf("explain_symbol section=all = %v, want %v", all, got)
+	}
+	var byDefault []map[string]string
+	for _, r := range all {
+		if !slices.Contains(askedSections, r["section"]) {
+			byDefault = append(byDefault, r)
+		}
+	}
+	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open"}))
+	if n := len(got) - 1; n < 1 || got[n]["section"] != "sections" || got[n]["detail"] != sectionsHint || !reflect.DeepEqual(got[:n], byDefault) || len(byDefault) == len(all) {
+		t.Errorf("explain_symbol Open = %v, want %v and the sections row", got, byDefault)
 	}
 	for _, sections := range []string{"caller,test", "definition", "history, owner", "co_change,security"} {
 		got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": sections}))
@@ -357,7 +420,7 @@ func TestAgentTools(t *testing.T) {
 		}
 	}
 	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
-	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
+	got = must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
 	if len(got) != 1 || got[0]["section"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["detail"], `no type or directory "nosuchpkg" holds "Open"; call again with name "Open"`) {
 		t.Errorf("explain_symbol nosuchpkg.Open = %v, want one not_found row with the hint", got)
 	}
@@ -492,7 +555,7 @@ func TestAgentTools(t *testing.T) {
 			t.Errorf("an email address is not masked: %v", r)
 		}
 	}
-	if !slices.Equal(changes, []string{"signature", "body", "added"}) || rows[0]["signature"] == "" || rows[0]["subject"] != "Open takes a mode (CVE-2026-0042)" {
+	if !slices.Equal(changes, []string{"signature", "body", "added"}) || rows[0]["signature"] == "" || rows[0]["subject"] != "Open takes a mode, not head_files('nowhere') (CVE-2026-0042)" {
 		t.Errorf("symbol_history = %v", rows)
 	}
 	if rows := must(runTool(t, f, "symbol_history", map[string]string{"name": "Open", "changes": "all"})); len(rows) != 4 || rows[0]["change"] != "touched" {
@@ -503,7 +566,7 @@ func TestAgentTools(t *testing.T) {
 	if got, want := must(runTool(t, f, "symbol_history", map[string]string{"name": "T.Run"})), must(runTool(t, f, "symbol_history", map[string]string{"name": "Run", "container": "T"})); len(got) == 0 || !reflect.DeepEqual(plain(got), plain(want)) {
 		t.Errorf("symbol_history T.Run = %v, want the rows of Run in T: %v", got, want)
 	}
-	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open"})); len(got) != 3 || got[0]["subject"] != "Open takes a mode (CVE-2026-0042)" {
+	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open"})); len(got) != 3 || got[0]["subject"] != "Open takes a mode, not head_files('nowhere') (CVE-2026-0042)" {
 		t.Errorf("symbol_history a.Open = %v, want the three changes of Open", got)
 	}
 
@@ -770,6 +833,7 @@ func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlParsed(t, s, w)
 	f := serveSettings(t, w, s)
+	sameWithKeptTables(t, f, "rsu", "crates")
 	duckdbtest.NeedArrow(t)
 	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "consume_budget", "path": "tokio/src/task/coop"})
 	if err != nil {
@@ -2004,19 +2068,15 @@ func TestProbeOnce(t *testing.T) {
 
 // TestSitesGatedByLanguage: the Rust and relative-import rules are branches of the site
 // queries only for a tree that has files of that language, so a Go tree reads the SQL it
-// read before them. A name is a constant filter of every branch, quoted.
+// read before them. A name is a constant filter, quoted, of the one read all branches share.
 func TestSitesGatedByLanguage(t *testing.T) {
 	for name, site := range map[string]func(langs, string) string{
 		"calls": func(l langs, n string) string { return callSitesSQL(l, n, headBlobs{}) },
 		"refs":  func(l langs, n string) string { return refSitesSQL(l, n, headBlobs{}) },
 	} {
 		q := func(l langs) string { return site(l, "") }
-		want := 5
-		if name == "calls" {
-			want = 6 // and swiftBareCalls
-		}
-		if n := strings.Count(site(langs{js: true, rs: true, sw: true, dt: true}, "it's"), " = 'it''s'"); n != want {
-			t.Errorf("%s: the name filters %d of the %d branches", name, n, want)
+		if n := strings.Count(site(langs{js: true, rs: true, sw: true, dt: true}, "it's"), " = 'it''s'"); n != 1 {
+			t.Errorf("%s: the uses of the name are read %d times, want once for all branches", name, n)
 		}
 		if all := q(langs{js: true, rs: true}); strings.Contains(all, "c.callee = '") || strings.Contains(all, "x.name = '") {
 			t.Errorf("%s: no name must add no filter", name)
@@ -2040,15 +2100,20 @@ func TestDefLangs(t *testing.T) {
 	duckdbtest.NeedArrow(t)
 	w := gittest.Init(t)
 	for p, txt := range map[string]string{
-		"go.mod":         "module m\n\ngo 1.22\n",
-		"a.go":           "package m\n\nfunc GoAdd() int { return 1 }\n",
-		"a_test.go":      "package m\n\nimport \"testing\"\n\nfunc TestGoAdd(t *testing.T) { GoAdd() }\n",
-		"Cargo.toml":     "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
-		"src/lib.rs":     "pub fn rs_add() -> i32 { 1 }\n",
-		"tests/api.rs":   "use m::rs_add;\n\n#[test]\nfn adds() { rs_add(); }\n",
-		"w/package.json": "{}\n",
-		"w/a.ts":         "export function tsAdd() { return 1 }\n",
-		"w/a.test.ts":    "import { tsAdd } from './a'\ntest('adds', () => { tsAdd() })\n",
+		"go.mod":                       "module m\n\ngo 1.22\n",
+		"a.go":                         "package m\n\nfunc GoAdd() int { return 1 }\n",
+		"a_test.go":                    "package m\n\nimport \"testing\"\n\nfunc TestGoAdd(t *testing.T) { GoAdd() }\n",
+		"Cargo.toml":                   "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":                   "pub fn rs_add() -> i32 { 1 }\n",
+		"tests/api.rs":                 "use m::rs_add;\n\n#[test]\nfn adds() { rs_add(); }\n",
+		"w/package.json":               "{}\n",
+		"w/a.ts":                       "export function tsAdd() { return 1 }\n",
+		"w/a.test.ts":                  "import { tsAdd } from './a'\ntest('adds', () => { tsAdd() })\n",
+		"sw/Sources/M/a.swift":         "func swAdd() -> Int { 1 }\n",
+		"sw/Tests/MTests/ATests.swift": "import XCTest\n@testable import M\n\nfinal class ATests: XCTestCase { func testAdd() { _ = swAdd() } }\n",
+		"d/pubspec.yaml":               "name: d\n",
+		"d/lib/a.dart":                 "int dtAdd() => 1;\n",
+		"d/test/a_test.dart":           "import 'package:d/a.dart';\nvoid main() { test('adds', () { dtAdd(); }); }\n",
 	} {
 		gittest.Commit(t, w, p, txt, "add "+p)
 	}
@@ -2068,20 +2133,23 @@ func TestDefLangs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]struct {
-		rs, js bool
-		test   string
-	}{"GoAdd": {false, false, "a_test.go"}, "rs_add": {true, false, "tests/api.rs"}, "tsAdd": {false, true, "w/a.test.ts"}} {
+		l    langs
+		test string
+	}{
+		"GoAdd": {langs{}, "a_test.go"}, "rs_add": {langs{rs: true}, "tests/api.rs"}, "tsAdd": {langs{js: true}, "w/a.test.ts"},
+		"swAdd": {langs{sw: true}, "sw/Tests/MTests/ATests.swift"}, "dtAdd": {langs{dt: true}, "d/test/a_test.dart"},
+	} {
 		p := &parts{}
 		if _, err := addChange(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": name}}, p); err != nil {
 			t.Fatal(err)
 		}
-		got, err := defLangs(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": name}}, p, langs{rs: true, js: true})
+		got, err := defLangs(t.Context(), r, c, function.BuiltinCall{Args: map[string]string{"name": name}}, p, langs{rs: true, js: true, sw: true, dt: true})
 		p.free()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.rs != want.rs || got.js != want.js {
-			t.Errorf("%s: defLangs = %+v, want rs %v js %v", name, got, want.rs, want.js)
+		if got != want.l {
+			t.Errorf("%s: defLangs = %+v, want %+v", name, got, want.l)
 		}
 		rows, err := callBuiltin(t, srv.Builtins(), id, "relevant_tests", map[string]string{"name": name})
 		if err != nil {
@@ -2273,7 +2341,15 @@ func sameWithoutHeadIndex(t *testing.T, w, dir string, symbols []string, diff st
 	}
 	swift := false // a query had the Swift branch
 	read := regexp.MustCompile(`(?:FROM|JOIN) (calls|symbol_refs|symbols|imports|blob_contents|comments)\b`)
-	for name, tool := range tools {
+	// The head, and a commit that is not: its index is made from the head's (query.Repo.IndexNear).
+	older := git.OID(strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD~1")))
+	type at struct {
+		c    git.OID
+		name string
+	}
+	for _, q := range []at{{c, "explain_symbol"}, {c, "symbol_history"}, {c, "similar_code"}, {c, "impact"}, {c, "explain_change"}, {c, "relevant_tests"},
+		{older, "explain_symbol"}, {older, "symbol_history"}, {older, "similar_code"}, {older, "impact"}, {older, "explain_change"}, {older, "relevant_tests"}} {
+		c, name, tool := q.c, q.name, tools[q.name]
 		rows := 0
 		for _, ask := range tool.asks {
 			args := maps.Clone(ask)
@@ -2303,7 +2379,7 @@ func sameWithoutHeadIndex(t *testing.T, w, dir string, symbols []string, diff st
 			}
 		}
 		if rows < minRows {
-			t.Errorf("%s: only %d rows compared", name, rows)
+			t.Errorf("%s at %s: only %d rows compared", name, c, rows)
 		}
 	}
 	if has := slices.ContainsFunc(paths, func(p string) bool { return strings.HasSuffix(p, ".swift") }); swift != has {
@@ -2572,6 +2648,81 @@ func TestAUseIsCountedOnce(t *testing.T) {
 	}
 }
 
+// sameWithKeptTables asks the agent tools about the names of the lake, with the tables of the head
+// read and with them kept: want, those of its language, beside its files and its imports.
+func sameWithKeptTables(t *testing.T, f *fixtureServer, want ...string) {
+	t.Helper()
+	// A server of its own that warms nothing: f's keeps the tables by itself.
+	srv, err := New(f.s, "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+	if err := srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	st, release, err := srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	r := st.reposOf()[0]
+	if err := st.engine.IndexHeadUses(t.Context(), st.reposOf()); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	if err := r.Each(t.Context(), "SELECT DISTINCT name FROM symbols ORDER BY name LIMIT 40", nil, func(row []any) error {
+		names = append(names, row[0].(string))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func() map[string][]map[string]string {
+		out := map[string][]map[string]string{}
+		for _, n := range names {
+			for _, tool := range []string{"explain_symbol", "relevant_tests"} {
+				rows, err := callBuiltin(t, srv.Builtins(), r.Row.RepoID, tool, map[string]string{"name": n})
+				if err != nil {
+					t.Fatal(err)
+				}
+				out[tool+" "+n] = rows
+			}
+		}
+		return out
+	}
+	kept := func() bool {
+		head, err := r.Head(t.Context(), "commit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, h := range r.HeadTables(head) {
+			if strings.HasPrefix(h.From, "kept_") && slices.Contains(append(want, "imports", "head_paths"), h.Table) {
+				n++
+			}
+		}
+		if n != 0 && n != len(want)+2 {
+			t.Fatalf("%d of the tables are kept, want all or none of %v", n, want)
+		}
+		return n > 0
+	}
+	if kept() {
+		t.Fatal("the tables are kept already")
+	}
+	read := ask()
+	if err := keepHead(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	if !kept() {
+		t.Fatal("the tables are not kept")
+	}
+	for k, rows := range ask() {
+		if !reflect.DeepEqual(rows, read[k]) {
+			t.Errorf("%s: kept\n%v\nread\n%v", k, rows, read[k])
+		}
+	}
+}
+
 // TestSwiftBareCalls: a method called with no receiver from another file is linked when the caller
 // is of its type (an extension) or inherits from it, and to no other type's method of the name.
 func TestSwiftBareCalls(t *testing.T) {
@@ -2605,6 +2756,7 @@ func TestSwiftBareCalls(t *testing.T) {
 			t.Errorf("Pane's call is a caller of Other.run: %v", r)
 		}
 	}
+	sameWithKeptTables(t, f, "sws", "swe", "swc")
 }
 
 // TestSwiftParentsUp: a call reaches a method two classes up, through super, self and no receiver,
@@ -2641,6 +2793,7 @@ func TestSwiftParentsUp(t *testing.T) {
 			t.Errorf("callers of %s: %s\nwant %s", c.name, s, c.want)
 		}
 	}
+	sameWithKeptTables(t, f, "sws", "swe", "swc")
 }
 
 // TestSwiftValueTypes: a call on a property or a parameter whose type is written is a caller of
@@ -2693,6 +2846,7 @@ func TestSwiftValueTypes(t *testing.T) {
 			t.Errorf("callers of %s: %s\nwant %s", c.name, s, c.want)
 		}
 	}
+	sameWithKeptTables(t, f, "sws", "swe", "swc")
 }
 
 // TestAGuessedTestSaysSo: a test whose call only the name links to the change is listed after the
@@ -2843,5 +2997,230 @@ func TestGoCallersOwnPackage(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: callers %q, want %q", name, got, want)
 		}
+	}
+}
+
+// The title of a test is the name of a symbol: asked whole it is one name, however many words and
+// commas are in it, at the head and at a commit no index is kept for. Any other text is a list.
+func TestExplainANameOfSeveralWords(t *testing.T) {
+	t.Parallel()
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins need -tags=duckdb_arrow")
+	}
+	titles := []string{"opens the file", "closes, then opens", "fails rather than show a wrong frame: rows before their bucket, or a stream cut short"}
+	w := agentFixture(t)
+	body := "import { test } from 'node:test'\n\nfunction helper() {}\n"
+	for _, title := range titles {
+		body += "\ntest('" + title + "', () => {\n  helper()\n})\n"
+	}
+	gittest.Commit(t, w, "ui/title.test.ts", body, "add titles")
+	old := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD"))
+	gittest.Commit(t, w, "pkg/later/l.go", "package later\n\nfunc Later() {}\n", "later")
+	gittest.Git(t, w, "tag", "-f", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	for _, commit := range []string{"", old} {
+		for _, title := range titles {
+			rows, err := runToolAt(t, f, commit, "explain_symbol", map[string]string{"name": " " + title})
+			if err != nil {
+				t.Errorf("%q at %q: %v", title, commit, err)
+				continue
+			}
+			if rows[0]["section"] != "definition" || rows[0]["name"] != title || rows[0]["path"] != "ui/title.test.ts" {
+				t.Errorf("%q at %q: the first row is %v, want its definition", title, commit, rows[0])
+			}
+		}
+		rows, err := runToolAt(t, f, commit, "explain_symbol", map[string]string{"name": "helper the file", "section": "definition"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, r := range rows {
+			if r["section"] == "symbol" {
+				names = append(names, r["name"])
+			}
+		}
+		if !slices.Equal(names, []string{"helper", "the", "file"}) {
+			t.Errorf("a list at %q answers %v", commit, names)
+		}
+	}
+	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "one two three four five six seven eight nine"}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("nine names: %v, want InvalidArgument", err)
+	}
+}
+
+// TestExplainSeveralNamesAndCode: name takes several names, answered in the order asked
+// under their own symbol rows as one name is, and section=code adds the lines of the
+// definitions, cut where they are long.
+func TestExplainSeveralNamesAndCode(t *testing.T) {
+	t.Parallel()
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins need -tags=duckdb_arrow")
+	}
+	w := agentFixture(t)
+	gittest.Commit(t, w, "pkg/long/long.go", "package long\n\n// Long is long, see head_files('nowhere') and commits_of(').\nfunc Long() {\n"+strings.Repeat("\t_ = 1 // dev@example.com\n", 200)+"}\n", "add long")
+	for i := range maxCodeDefs {
+		d := "wide" + strconv.Itoa(i)
+		gittest.Commit(t, w, "pkg/"+d+"/w.go", "package "+d+"\n\nfunc Wide() {\n"+strings.Repeat("\t_ = 1\n", 200)+"}\n", "add "+d)
+	}
+	gittest.Git(t, w, "tag", "-f", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	ask := func(args map[string]string) []map[string]string {
+		t.Helper()
+		rows, err := runTool(t, f, "explain_symbol", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	// Calls with several names do not wait for each other's connections.
+	many, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	bs := f.srv.Builtins()
+	b := bs[slices.IndexFunc(bs, func(b function.Builtin) bool { return b.Name == "explain_symbol" })]
+	g, gctx := errgroup.WithContext(many)
+	for i := range 24 {
+		g.Go(func() error {
+			rr, err := b.Run(gctx, function.BuiltinCall{Repository: repos.GetRepositories()[0].GetId(), Args: map[string]string{
+				"name": "Open,Close,T.Run,Long,Wide,Nope,Run,N" + strconv.Itoa(i)}})
+			if err == nil {
+				rr.Release()
+			}
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		t.Fatalf("24 calls of 8 names at once: %v", err)
+	}
+	// What a comment says is text, also when it reads like a call of ours; a name is text too.
+	if rows := ask(map[string]string{"name": "Long,Open,head_files('nowhere')", "section": "all"}); !slices.ContainsFunc(rows, func(r map[string]string) bool {
+		return r["section"] == "doc" && strings.Contains(r["detail"], "head_files('nowhere')")
+	}) {
+		t.Errorf("the doc of Long is not in\n%v", rows)
+	}
+	for _, name := range []string{"a\x00b", "a\xffb"} {
+		if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open," + name}); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("name %q: %v, want InvalidArgument", name, err)
+		}
+	}
+	// Each name answers as alone, without its own sections row, which ends the answer once.
+	for _, section := range []string{"", "all", "definition,caller,code"} {
+		var want []map[string]string
+		for _, name := range []string{"Open", "Nope", "T.Run"} {
+			want = append(want, map[string]string{"section": "symbol", "name": name})
+			one := ask(map[string]string{"name": name, "section": section})
+			if n := len(one) - 1; one[n]["section"] == "sections" {
+				one = one[:n]
+			}
+			want = append(want, one...)
+		}
+		if section == "" {
+			want = append(want, map[string]string{"section": "sections", "detail": sectionsHint})
+		}
+		got := ask(map[string]string{"name": "Open, Nope T.Run,Open", "section": section})
+		if !reflect.DeepEqual(filled(got), filled(want)) {
+			t.Errorf("explain_symbol of three names, section=%q =\n%v\nwant\n%v", section, got, want)
+		}
+	}
+
+	code := ask(map[string]string{"name": "Open", "section": "code"})
+	if len(code) != 1 || code[0]["section"] != "code" || code[0]["path"] != "pkg/a/a.go" || code[0]["line"] == "" ||
+		!strings.HasPrefix(code[0]["detail"], "// Open") && !strings.Contains(code[0]["detail"], "func Open(name string, mode int)") {
+		t.Errorf("explain_symbol Open section=code = %v", code)
+	}
+	long := ask(map[string]string{"name": "Long", "section": "code"})[0]["detail"]
+	if !strings.Contains(long, "read pkg/long/long.go lines ") || !strings.Contains(long, "with source_get_file") || strings.Count(long, "\n") != maxCodeDefLines {
+		t.Errorf("explain_symbol Long section=code is not cut at %d lines: %d lines\n%s", maxCodeDefLines, strings.Count(long, "\n"), long)
+	}
+	if strings.Contains(long, "dev@example.com") {
+		t.Error("the code section shows an e-mail address")
+	}
+
+	// Past maxCodeLines a definition is named with its lines, and its file is not read.
+	wide := ask(map[string]string{"name": "Wide", "section": "code"})
+	if last := wide[len(wide)-1]["detail"]; len(wide) != maxCodeDefs || !strings.HasPrefix(last, "... not read; read pkg/wide4/w.go lines ") {
+		t.Errorf("explain_symbol Wide section=code: %d rows, the last %q", len(wide), last)
+	}
+
+	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "a b c d e f g h i"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "at most 8 names") {
+		t.Errorf("explain_symbol of nine names = %v", err)
+	}
+	// A name is data, never SQL.
+	if got := ask(map[string]string{"name": "Open,x'--", "section": "definition"}); !has(got, map[string]string{"section": "not_found", "name": "x'--"}) {
+		t.Errorf("explain_symbol of a quoted name = %v", got)
+	}
+}
+
+// filled is rows without their empty columns and matched.
+func filled(rows []map[string]string) []map[string]string {
+	out := plain(rows)
+	for _, r := range out {
+		maps.DeleteFunc(r, func(_, v string) bool { return v == "" })
+	}
+	return out
+}
+
+// A commit that only shifts a symbol to another line did not change it: it is in no count of the
+// commits that did, and changes=all still shows it.
+func TestAShiftedSymbolIsNotChanged(t *testing.T) {
+	t.Parallel()
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins need -tags=duckdb_arrow")
+	}
+	w := agentFixture(t)
+	cut := "func Cut() int { return 1 }\n"
+	gittest.Commit(t, w, "pkg/s/s.go", "package s\n\n"+cut, "add Cut")
+	for i, above := range []string{"var a = 1\n\n", "var a, b = 1, 2\n\nvar c = 3\n\n"} {
+		gittest.Commit(t, w, "pkg/s/s.go", "package s\n\n"+above+cut, fmt.Sprintf("shift %d", i))
+	}
+	gittest.Commit(t, w, "pkg/s/s.go", "package s\n\nvar a, b = 1, 2\n\nvar c = 3\n\nfunc Cut() int { return 2 }\n", "change Cut")
+	gittest.Git(t, w, "tag", "-f", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	run := func(tool string, args map[string]string) []map[string]string {
+		t.Helper()
+		args["name"], args["path"] = "Cut", "pkg/s"
+		rows, err := runTool(t, f, tool, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	changes := func(rows []map[string]string) (out []string) {
+		for _, r := range rows {
+			out = append(out, r["change"])
+		}
+		return out
+	}
+	if got := changes(run("symbol_history", map[string]string{})); !slices.Equal(got, []string{"body", "added"}) {
+		t.Errorf("symbol_history = %v, want the two commits that changed Cut", got)
+	}
+	if got := changes(run("symbol_history", map[string]string{"changes": "all"})); !slices.Equal(got, []string{"body", "moved", "moved", "added"}) {
+		t.Errorf("symbol_history changes=all = %v", got)
+	}
+	history := 0
+	for _, r := range run("explain_symbol", map[string]string{"section": "history,owner,co_change"}) {
+		switch {
+		case r["section"] == "history":
+			history++
+		case r["section"] == "owner" && !strings.HasPrefix(r["detail"], "2 change(s)"),
+			r["section"] == "co_change" && !strings.Contains(r["detail"], " of 2 commits"):
+			t.Errorf("%s counts the shifts: %v", r["section"], r)
+		}
+	}
+	if history != 2 {
+		t.Errorf("explain_symbol has %d history rows, want 2", history)
 	}
 }

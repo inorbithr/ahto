@@ -72,6 +72,10 @@ Every issue gets labels so anyone can see how urgent it is and where it lands:
   look the task up, so open the task and give it to someone before you name it.
 - A pull request leaves draft only after a review by someone other than its author. A report
   that the work is done is checked against the diff, not taken on trust.
+- A pull request from outside the project is read for safety first: what it could damage, what it
+  could give away, and where it comes from. Before that reading nobody runs it, and its CI runs
+  are not approved, so its checks wait. Each new commit is read again. The owner decides on the
+  merge. Sometimes we take the idea, write the change ourselves and name you in it.
 - By contributing, you agree that your contribution is licensed under the
   [Apache License 2.0](LICENSE), as its section 5 says.
 

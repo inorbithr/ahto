@@ -180,9 +180,13 @@ func senseWeakTests(ctx context.Context, c Caller, repo, at string, opt Options)
 		}
 		probed++
 		line := int(num(r, "line"))
-		secs, err := c.Builtin(ctx, "explain_symbol", repo, at, map[string]string{
-			"name": name, "path": path, "line": strconv.Itoa(line),
-		})
+		args := map[string]string{"name": name, "path": path, "section": "caller,test"}
+		symbol := name
+		if container := strings.TrimLeft(str(r, "container"), "*"); container != "" {
+			// Two types in one file may both have a Close: each is asked for by itself.
+			args["container"], symbol = container, container+"."+name
+		}
+		secs, err := c.Builtin(ctx, "explain_symbol", repo, at, args)
 		if err != nil {
 			failed++ // one symbol failing to explain does not sink the pass, but it is not complete
 			continue
@@ -204,11 +208,11 @@ func senseWeakTests(ctx context.Context, c Caller, repo, at string, opt Options)
 			continue // not found in the tree, or reached by a test: not weak
 		}
 		out = append(out, Finding{
-			Signal: WeakTest, File: path, Line: line, Symbol: name,
+			Signal: WeakTest, File: path, Line: line, Symbol: symbol,
 			Raw:      float64(callers) + 1, // +1 so an untested leaf still ranks above nothing
-			Detail:   fmt.Sprintf("exported %s %s has no test reaching it (%d caller(s))", kind, name, callers),
+			Detail:   fmt.Sprintf("exported %s %s has no test reaching it (%d caller(s))", kind, symbol, callers),
 			Evidence: []Row{r, {"tests": tests, "callers": callers}},
-			Call:     fmt.Sprintf("exported_api + explain_symbol(name=%s, path=%s)", name, path),
+			Call:     fmt.Sprintf("exported_api + explain_symbol(name=%s, path=%s)", symbol, path),
 		})
 	}
 	note := fmt.Sprintf("%d untested exported funcs/methods (probed %d)", len(out), probed)

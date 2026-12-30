@@ -29,6 +29,7 @@ const (
 	MDLoopback   = "ahto-loopback"    // "1" when the caller is on this machine, empty otherwise
 	MDSurface    = "ahto-surface"     // the surface the call came in on (SurfaceREST, SurfaceGRPC, SurfaceMCP, ...)
 	MDFiltered   = "ahto-filtered"    // "1" when Options.Redact edits the answer (Filtered), absent otherwise
+	MDNoFiles    = "ahto-no-files"    // the setting that denies source.GetFile on the call's surface, absent otherwise
 	MDPage       = "ahto-page"        // "1" when the caller is a web page in a browser, absent otherwise
 	MDSetSession = "ahto-set-session" // a new session secret in hex; empty clears it
 )
@@ -281,13 +282,13 @@ func FromGateway(ctx context.Context, key string) string {
 // The gateway owns these keys: each one replaces any value already in the outgoing
 // metadata (Set), and a key the gateway sends nothing for (address, session, loopback) is
 // dropped, so FromGateway reads only the gateway's value. Other keys (a trace id) stay.
-func (c *Caller) outgoing(ctx context.Context, person, surface string, filtered bool) context.Context {
+func (c *Caller) outgoing(ctx context.Context, person, surface, noFiles string, filtered bool) context.Context {
 	md, _ := metadata.FromOutgoingContext(ctx) // already a copy: ctx's own MD is not touched
 	if md == nil {
 		md = make(metadata.MD, 8)
 	}
 	// One backing array for every single-value key: one allocation, not one per key.
-	vals := new([9]string)
+	vals := new([10]string)
 	set := func(i int, key, v string) { vals[i] = v; md[key] = vals[i : i+1 : i+1] }
 	set(0, MDOrigin, c.Origin)
 	set(1, MDClient, c.Client)
@@ -317,6 +318,11 @@ func (c *Caller) outgoing(ctx context.Context, person, surface string, filtered 
 		set(8, MDPage, "1")
 	} else {
 		delete(md, MDPage)
+	}
+	if noFiles != "" {
+		set(9, MDNoFiles, noFiles)
+	} else {
+		delete(md, MDNoFiles)
 	}
 	return metadata.NewOutgoingContext(ctx, md)
 }

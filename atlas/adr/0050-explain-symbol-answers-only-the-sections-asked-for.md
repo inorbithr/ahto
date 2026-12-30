@@ -65,3 +65,40 @@ and references, so a call count could not be read from it.
   defines, through `addSymbols`, and `mbt`, their files' lines. Both are built only when the
   member section is asked for. Tested in `TestAgentTools` and `TestExportedAPIRustModuleForms`; the
   bench run is in Study 0009, "A type's members in `explain_symbol`".
+
+## Amendment, 2026-12-29: a shorter default answer
+
+Diagram: art-3e8ded40566ece8c5706 (artifacts/diagrams/explain-symbol-several-names-code-section-history-on-request.json)
+
+An empty `section` no longer answers every section. It leaves out `history`, `owner` and `co_change`, which read the
+history and are most of a long answer (`askedSections` in `src/source/agenttools.go`). They come when `section` names
+them, or with `section=all`. `member`, and the new `code`, still come only by name, also not with `all`. The last row of
+an answer that asked for no section names what was left out. This replaces the sentence above that an empty `section`
+answers every other section. The reasons and the times are in study 0157 and ADR 0061.
+
+## Amendment, 2026-12-29: history and owner go on where a file was moved
+
+Diagram: art-062294aa7c0c9fc36fcb (artifacts/diagrams/history-follows-a-moved-file.json)
+
+The history of a definition ended at the commit that put its file at the path it has now, and that commit's author
+was named as an owner. golang/go moved `src/pkg` to `src` on 2014-09-08, so ahto named the author of that move for
+functions like `SplitN` in `src/bytes/bytes.go`, last changed by someone else in 2011.
+
+- **What is a move.** A first-parent commit that adds the path and deletes another one with the same blob id. When it
+  deletes several with that blob, the one with the same file name, and none when that does not leave exactly one. A copy
+  that leaves the file in place is no move. An old path counts back to the commit that added it: what stood there before
+  was another file. At most 16 moves of a file are followed (`spans` in `src/query/moves.go`).
+- **What the answer says.** The `history` rows go on at the old path, each with the path of its commit. The move itself
+  is no change of the symbol. `owner` counts the changes on all of these paths.
+- **Not followed.** A file that is moved and edited in one commit: which file it was is then a guess. Its history starts
+  at that commit, as before. `symbol_history`, `impact`, `explain_change` and `ahto history` do not follow moves.
+
+Measured on golang/go with its whole history, 60 functions of `src` picked by hash, 0.2.19 and this change in turn on
+clones of one lake: 4 have a longer history and 11 other owners, none a shorter history, no errors. The owners that
+changed are the ones the older history names. `section=history,owner`, 54 names after 6 to warm up: middle 65 ms before,
+83 now; nine of ten 93 and 120; worst 411 and 321. An answer that asks for neither section reads nothing more.
+
+nodejs/node with its whole history (551,743 file versions), the same way: 1 of 60 has a longer history and another owner;
+middle 85 ms before, 95 now; nine of ten 144 and 162; worst 291 and 277. Names that stand in many files, one question
+each with 20 rows a section, before and now: `toString` (76 files) 329 and 367 ms, `constructor` (775) 201 and 203,
+`main` (1,135) 179 and 178, `run` (247) 140 and 179, `get` (246) 97 and 99, `Init` (133) 194 and 235.

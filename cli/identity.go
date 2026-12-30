@@ -58,13 +58,9 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	if err != nil {
 		return nil, err
 	}
-	var ca []byte
-	if n.CA != "" {
-		pub, err := p2p.ParseCA(n.CA)
-		if err != nil {
-			return nil, err
-		}
-		ca = p2p.TagEd25519(pub)
+	ca, err := identityCA(n)
+	if err != nil {
+		return nil, err
 	}
 	caKey, err := caHolder(s, n)
 	if err != nil {
@@ -357,4 +353,17 @@ func wireRemoval(svc *identity.Service, nd *p2p.Node, g *authority.Group, voters
 		go func() { _ = nd.SendRemovalAck(context.Background(), to, a) }()
 	}
 	nd.OnRemovalAck(svc.Acked)
+}
+
+// identityCA is the CA key the settings give network n, in the form the identity log holds a key
+// (p2p.TagEd25519), nil when they give none.
+func identityCA(n p2p.Network) ([]byte, error) {
+	if n.CA == "" {
+		return nil, nil
+	}
+	pub, err := p2p.ParseCA(n.CA)
+	if err != nil {
+		return nil, err
+	}
+	return p2p.TagEd25519(pub), nil
 }

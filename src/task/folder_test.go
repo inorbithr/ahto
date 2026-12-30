@@ -33,6 +33,7 @@ func titles(ts []*taskv1.Task) []string {
 // TestFolderScope (owner ask 2026-12-14): an agent in a folder that is no git repository
 // lists the open work of the project bound to that folder, not every project's.
 func TestFolderScope(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	ahto := add(t, st, "", "ahto", func(r *taskv1.AddTaskRequest) { r.Folders = []string{fp("/x/ahto/")} })

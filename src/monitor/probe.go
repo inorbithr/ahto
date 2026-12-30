@@ -138,6 +138,10 @@ func judge(it *Item, r Result) Result {
 
 func since(t time.Time) uint16 { return uint16(min(time.Since(t).Milliseconds(), 65535)) }
 
+// wsaRefused is a refused connection on Windows (WSAECONNREFUSED), which syscall.ECONNREFUSED
+// is not there. No other system has an error of this number.
+const wsaRefused = syscall.Errno(10061)
+
 // classify names why a call failed, never keeping its text.
 func classify(err error) uint8 {
 	var (
@@ -156,7 +160,7 @@ func classify(err error) uint8 {
 		return ClassTimeout
 	case errors.As(err, &dns):
 		return ClassDNS
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, wsaRefused):
 		return ClassRefused
 	case errors.As(err, &ua), errors.As(err, &hn), errors.As(err, &ci), errors.As(err, &cv), errors.As(err, &rec):
 		return ClassTLS

@@ -1,0 +1,106 @@
+{
+  "artifact": "art-3a5c3d0e8a66d2b381fd",
+  "edges": [
+    {
+      "from": "agents",
+      "label": "ask",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "label": "known answer",
+      "style": "data",
+      "to": "cache"
+    },
+    {
+      "from": "gw",
+      "label": "waits",
+      "state": "new",
+      "style": "flow",
+      "to": "turns"
+    },
+    {
+      "from": "turns",
+      "label": "computes",
+      "style": "call",
+      "to": "db"
+    },
+    {
+      "from": "db",
+      "label": "no memory left",
+      "state": "new",
+      "style": "fail",
+      "to": "alone"
+    }
+  ],
+  "height": 300,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "several tabs ask at once",
+      "h": 64,
+      "id": "agents",
+      "kind": "agent",
+      "name": "Agents",
+      "w": 160,
+      "x": 20,
+      "y": 90
+    },
+    {
+      "detail": "explain_symbol, impact, ...",
+      "h": 64,
+      "id": "gw",
+      "kind": "gateway",
+      "name": "Built-in",
+      "w": 170,
+      "x": 240,
+      "y": 90
+    },
+    {
+      "detail": "need no turn",
+      "h": 64,
+      "id": "cache",
+      "kind": "db",
+      "name": "Kept answers",
+      "w": 170,
+      "x": 240,
+      "y": 220
+    },
+    {
+      "detail": "engine memory / 300 MiB",
+      "h": 64,
+      "id": "turns",
+      "kind": "queue",
+      "name": "Turns",
+      "state": "new",
+      "w": 170,
+      "x": 480,
+      "y": 90
+    },
+    {
+      "detail": "one memory limit for all",
+      "h": 64,
+      "id": "db",
+      "kind": "db",
+      "name": "DuckDB engine",
+      "w": 170,
+      "x": 730,
+      "y": 90
+    },
+    {
+      "detail": "with every turn",
+      "h": 64,
+      "id": "alone",
+      "kind": "queue",
+      "name": "Once more, alone",
+      "state": "new",
+      "w": 170,
+      "x": 730,
+      "y": 220
+    }
+  ],
+  "text": "Agents (several tabs ask at once)\nBuilt-in (explain_symbol, impact, ...)\nKept answers (need no turn)\nTurns (engine memory / 300 MiB) (new)\nDuckDB engine (one memory limit for all)\nOnce more, alone (with every turn) (new)\nAgents → Built-in: ask\nBuilt-in → Kept answers: known answer\nBuilt-in → Turns: waits (new)\nTurns → DuckDB engine: computes\nDuckDB engine → Once more, alone: no memory left (new)",
+  "title": "Built-in questions take turns by memory",
+  "width": 916
+}

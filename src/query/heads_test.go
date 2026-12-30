@@ -162,8 +162,11 @@ func TestRepoArgs(t *testing.T) {
 		{q: "SELECT * FROM commits_of('a'||'b', 'head')", heads: "[]", names: "[]", every: true},
 		{q: "SELECT * FROM commits_of('a'||'b')", heads: "[]", names: "[]"},
 		{q: "SELECT * FROM commits_of('a', 'v1.2'), commits_of('b', 'c58fec1c')", heads: "[]", names: "[]", revs: "[{a v1.2} {b c58fec1c}]"},
+		// A quote in a name, and a name or a branch that is named like a macro.
+		{q: "SELECT * FROM commits_of('o''b', 'head'), commits_of('o''b'), commits_of('a', 'it''s')", heads: "[o'b]", names: "[o'b]", revs: "[{a it's}]"},
+		{q: "SELECT 'commits_of(''z'', ''head'')' FROM commits_of('x/head_files', 'files_at')", heads: "[]", names: "[]", revs: "[{x/head_files files_at}]"},
 	} {
-		heads, names, revs, every := repoArgs(c.q)
+		heads, names, revs, every := repoArgs(unquoted(c.q))
 		if c.revs == "" {
 			c.revs = "[]"
 		}
@@ -326,6 +329,13 @@ func TestHeadReachConcurrent(t *testing.T) {
 	defer func() { _ = e.Close() }()
 	if err := e.makeMacros(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	// A string that reads like calls loads nothing.
+	if err := e.withMacros(t.Context(), `SELECT 'commits_of(NULL, ''head''), commits_of(''x''), head_files(y), head_tree(''z'')'`); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.headFilled) > 0 || len(e.headWalked) > 0 || len(e.argFilled) > 0 {
+		t.Errorf("a string loaded history of %v, files of %v, names %v", e.headFilled, e.headWalked, e.argFilled)
 	}
 	var wg sync.WaitGroup
 	for range 4 {

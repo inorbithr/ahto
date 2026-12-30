@@ -1,0 +1,66 @@
+{
+  "artifact": "art-c1088e80a12660024579",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "app",
+      "id": "run",
+      "label": "Trial run of a release"
+    },
+    {
+      "icon": "gateway",
+      "id": "new",
+      "label": "New gateway"
+    },
+    {
+      "icon": "cloud",
+      "id": "gh",
+      "label": "GitHub releases"
+    },
+    {
+      "icon": "app",
+      "id": "old",
+      "label": "Released program"
+    }
+  ],
+  "steps": [
+    {
+      "from": "run",
+      "text": "builds and starts it, sign-in on",
+      "to": "new"
+    },
+    {
+      "from": "run",
+      "mark": "new",
+      "text": "0.2.12 and the newest, sums checked",
+      "to": "gh"
+    },
+    {
+      "from": "gh",
+      "mark": "new",
+      "text": "the program",
+      "to": "old"
+    },
+    {
+      "from": "old",
+      "mark": "new",
+      "text": "identity join and login",
+      "to": "new"
+    },
+    {
+      "from": "old",
+      "mark": "new",
+      "text": "mcp-headers, mcp-proxy",
+      "to": "new"
+    },
+    {
+      "from": "old",
+      "mark": "new",
+      "reply": true,
+      "text": "one that fails ends the run: nothing is published",
+      "to": "run"
+    }
+  ],
+  "text": "1. Trial run of a release → New gateway: builds and starts it, sign-in on\n2. Trial run of a release → GitHub releases: 0.2.12 and the newest, sums checked (new)\n3. GitHub releases → Released program: the program (new)\n4. Released program → New gateway: identity join and login (new)\n5. Released program → New gateway: mcp-headers, mcp-proxy (new)\n6. Released program → Trial run of a release (reply): one that fails ends the run: nothing is published (new)",
+  "title": "Released programs at the new gateway in a trial run"
+}

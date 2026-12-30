@@ -1687,8 +1687,10 @@ enum SearchKind {
 
 // SearchRequest is the input of Search.
 message SearchRequest {
-  // The words to find, separated by spaces, ignoring case. Every word must match. An empty
-  // text finds nothing.
+  // The words to find, separated by spaces, ignoring case. Every word must match. A |
+  // (also written \|) with a letter, digit or _ on both sides means or: foo|bar finds
+  // either. Any other | is ordinary text, as in ||, |x| and a | b. An empty text finds
+  // nothing.
   string text = 1 [(google.api.field_behavior) = REQUIRED];
   // The repository id or name. Empty searches every repository of the lake.
   string repo = 2;
@@ -1705,12 +1707,18 @@ message SearchRequest {
   // branch head. Needs one repository: repo, or a commit id only one repository holds. A
   // search at another commit than the head reads the lake and git grep, not the indexes.
   string commit = 6;
+  // A file or folder of the repository (no leading slash) to search in: files, symbols and
+  // code under it. Empty searches everything. Commits and people have no path: without
+  // kinds they are left out, asked for they are refused.
+  string path = 7;
 }
 
 // SearchResponse is the output of Search.
 message SearchResponse {
   // One group per kind asked for, in the order of SearchKind.
   repeated SearchGroup groups = 1;
+  // How the text was read, set only when a | was read as or: "foo or bar".
+  string read_as = 2;
 }
 
 // SearchGroup is the hits of one kind.

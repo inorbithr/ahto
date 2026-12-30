@@ -32,6 +32,7 @@ import {
   severityCounts,
   severityKey,
   countedRows,
+  developmentNote,
   type Check,
   type Level,
   type SeverityKey,
@@ -385,7 +386,7 @@ export function PostureKpis({
         label="Open findings"
         value={g ? num(total) : "…"}
         level={g && p ? checks.find((c) => c.key === "vulns")?.level : undefined}
-        sub={g && p ? `${num(inDeps)} in dependencies · ${num(Math.max(0, total - inDeps))} in the code` : "ListFindings"}
+        sub={g && p ? [`${num(inDeps)} in dependencies · ${num(Math.max(0, total - inDeps))} in the code`, developmentNote(int(g.development), severityCounts(g.developmentBySeverity))].filter(Boolean).join(" · ") : "ListFindings"}
         chart={g ? <SeverityBar counts={counts} height={8} what="findings" /> : null}
         onOpen={go(findingsHref(base, {}))}
       />

@@ -60,3 +60,9 @@ The gateway never waits for a watcher. Each watcher has a queue of 256 events; o
 is cut with `RESOURCE_EXHAUSTED` and the reason `watcher_too_slow`, and reconnects to get a fresh snapshot.
 Each open watch counts against `protocol.limits.streams` like any long-lived stream. With no watcher the
 scheduler pays nothing for the feature.
+
+## A monitor from a newer ahto
+
+After a step back to an older ahto the settings can hold a monitor of the kind `grpc`, which this version
+cannot check yet. It is kept and shown as paused, and it is checked again after the update. Versions up to
+0.2.18 do not start with such a monitor: remove it before you go back to one of them.

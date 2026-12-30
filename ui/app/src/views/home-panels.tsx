@@ -31,6 +31,7 @@ import {
   GRADED_KINDS,
   postureNumbers,
   sumGraded,
+  developmentNote,
   unreadNote,
   postureView,
   badgeText,
@@ -130,12 +131,12 @@ function postureSum(all: RepoPosture[] | null) {
   // A repository whose graded read failed is left out of the sum and counted in `unread`, never dropped silently.
   const read = graded.filter((x) => x.g);
   const unread = graded.filter((x) => !x.g);
-  const { findings, kev, fixable, counts } = sumGraded(read.flatMap((x) => (x.g ? [x.g] : [])));
+  const { findings, kev, fixable, counts, development, devCounts } = sumGraded(read.flatMap((x) => (x.g ? [x.g] : [])));
   // The gateway's own findings check (GetPosture checks, key vulns) per repository, the worst of them.
   // None when no repository's gateway sends checks (an older server): no level, never "not checked".
   const levels = graded.flatMap((x) => vulnsLevel(x.p) ?? []);
   const level = graded.length ? (levels.length ? worstOf(levels) : undefined) : "unchecked";
-  return { graded, read, unread, counts, findings, kev, fixable, level };
+  return { graded, read, unread, counts, findings, kev, fixable, level, development: developmentNote(development, devCounts) };
 }
 
 /** Whether this gateway serves the Debugger to this browser; unknown counts as off. */
@@ -358,6 +359,7 @@ function PSecurity({ repos }: { repos: RepoLake[] }) {
           ) : null}
           <SeverityBar counts={s.counts} what="findings" />
           <SeverityLegend counts={s.counts} />
+          {s.development ? <p className="text-muted-foreground text-[11.5px]">{s.development}, in packages marked as development only.</p> : null}
           <p className="text-muted-foreground text-[11.5px]">
             Findings in dependencies, commits, secrets and sensitive files, as the Security page counts them. Dangerous calls are not counted here.
           </p>

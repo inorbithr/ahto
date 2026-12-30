@@ -39,6 +39,7 @@ ahto security sources              # the feeds of the last sync and how each wen
 
 A sync downloads the feeds and replaces the advisory tables in one lake run, so a query
 never sees half a sync. It keeps a copy of each download, and `--offline` reads only those.
+The lake is locked only while the copies are read into it, not during the download.
 
 ## Asking about a repository
 
@@ -55,7 +56,8 @@ The status of `posture` is the worst of five checks: findings, risky code, maint
 advisory data. Any check at risk or to watch makes it "Needs attention", and the line names the check
 that does (for example `Ownership: One person`). Ownership is a watch when one person made half of the
 commits of those who changed the repository in the last 12 months (bus factor 1). When every check that ran is
-good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". The web app's badge
+good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". While a
+lock file of the product cannot be read, the findings check is not good and says how many were not read. The web app's badge
 and the CLI both show the one answer the gateway computes (`status`, `status_check` and `checks` of
 `GET /v1/security/posture`); `-o json` prints the same fields.
 
@@ -96,6 +98,34 @@ one finding, and it counts when any record's range holds the pinned version. The
 `records` list every record that names the package with its range and `matched`, so a reader sees
 which record matched and where the ranges disagree (for example `introduced 0, last_affected
 0.20.0` against `introduced 0`).
+
+## Development-only packages
+
+Where the project's own lock file marks a package as for development only, its findings have a
+count of their own, always shown: "49 findings counted: 3 critical, ...; 12 more in development
+tools (3 critical, 9 high)". The grade, the status and the worst finding go by the shipped ones.
+
+| File | Mark |
+|---|---|
+| `package-lock.json`, `npm-shrinkwrap.json` | `dev`; `devOptional` counts as shipped |
+| `pnpm-lock.yaml` versions 5 and 6 | `dev: true`; version 9 has none |
+| `composer.lock` | `packages-dev` |
+| `Pipfile.lock` | `develop` |
+| `poetry.lock` | no group but `dev`; category `dev` where there are no groups |
+
+`yarn.lock`, `uv.lock`, `Cargo.lock`, `go.mod`, `Gemfile.lock` and requirements files have no
+mark that ahto reads: all their packages count as shipped. A path or a file name is never a mark.
+
+The project file beside the lock file decides over a mark: a package that `package.json`,
+`pyproject.toml`, `Pipfile` or `composer.json` names as shipped, or pnpm's own list of
+dependencies, is shipped. So is a package whose mark cannot be read. What a shipped package needs
+in turn is taken from the lock file's marks, which the package manager writes.
+
+- A package (ecosystem, name, version) used both ways, in one lock file or several, is shipped.
+- A known-exploited finding (KEV) and a malicious package (`MAL-` id) count in full.
+- The findings stay in the default list, marked `development`. The total, the severities, `kev`,
+  `fixable` and the facets do not hold them; `development` and `development_by_severity` do.
+  A package's `development_findings` is its part of `findings`.
 
 ## Rust: notices and the project's own ignore list
 

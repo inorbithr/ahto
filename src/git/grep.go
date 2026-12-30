@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 )
 
 // GrepLine is a line `git grep` found: the path in the commit's tree, the line number
@@ -19,9 +20,11 @@ type GrepLine struct {
 var errGrepFull = errors.New("git grep: enough lines")
 
 // Grep runs `git grep` on the text files of commit for the lines that hold every word,
-// as fixed strings, ignoring case. It returns the first max lines in path and line order,
-// and whether there are more. No line found is not an error.
-func (r *Runner) Grep(ctx context.Context, gitDir string, commit OID, words []string, max int) ([]GrepLine, bool, error) {
+// as fixed strings, ignoring case. A word with line feeds in it is that many alternatives,
+// one of which a line holds. path, when set, is one file or folder to read, taken as it is
+// written (no pattern). It returns the first max lines in path and line order, and whether
+// there are more. No line found is not an error.
+func (r *Runner) Grep(ctx context.Context, gitDir string, commit OID, words []string, path string, max int) ([]GrepLine, bool, error) {
 	// Like Blame, the commit is checked to be an object id so it never reads as an option.
 	if _, _, err := ParseOID(string(commit)); err != nil {
 		return nil, false, err
@@ -34,9 +37,23 @@ func (r *Runner) Grep(ctx context.Context, gitDir string, commit OID, words []st
 		if i > 0 {
 			args = append(args, "--and")
 		}
-		args = append(args, "-e", w)
+		if !strings.Contains(w, "\n") {
+			args = append(args, "-e", w)
+			continue
+		}
+		args = append(args, "(")
+		for j, alt := range strings.Split(w, "\n") {
+			if j > 0 {
+				args = append(args, "--or")
+			}
+			args = append(args, "-e", alt)
+		}
+		args = append(args, ")")
 	}
 	args = append(args, string(commit), "--")
+	if path != "" {
+		args = append(args, ":(literal)"+path)
+	}
 	prefix := string(commit) + ":"
 	var out []GrepLine
 	// With -z each line is "<commit>:<path>\0<line>\0<text>\n".

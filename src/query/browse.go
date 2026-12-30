@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -91,7 +92,11 @@ const maxChains = 8
 // Repo is one repository of the engine's manifest and its last snapshot. It is safe for
 // concurrent use and lives as long as its engine.
 type Repo struct {
-	e *Engine
+	unread *unreadFiles // by commit
+	held   *Held        // set before the state is served
+	// Coming, when set, is the commit a running sync is bringing in, "" for none. It is set before the state is served.
+	Coming func() git.OID
+	e      *Engine
 	// Row is the repository's row of repositories.
 	Row lake.RepositoryRow
 	// Snapshot is the id of the repository's last snapshot.
@@ -145,6 +150,9 @@ type Repo struct {
 	// hu is the files of the default branch head that call or name each symbol, once
 	// IndexHeadUses read them.
 	hu atomic.Pointer[headUses]
+	// was is the last uses index of the repository's head at an earlier state, for the next one
+	// to start from (KeepUses), until hu is there.
+	was atomic.Pointer[headUses]
 }
 
 // headFiles is every path under one root tree that is not a tree, from tree_files, and
@@ -203,7 +211,7 @@ func (e *Engine) Repo(row lake.RepositoryRow) (*Repo, error) {
 		e.names.Store(row.RepoID, row.DisplayName)
 	}
 	return &Repo{e: e, Row: row, Snapshot: snap,
-		heads: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[*rustSets](rustTreeEntries), rustFull: lrucache.New[[][2]string](4), rustMu: new(sync.Mutex)}, nil
+		heads: lrucache.New[git.OID](2), unread: lrucache.New[int64](lookEntries), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[*rustSets](rustTreeEntries), rustFull: lrucache.New[[][2]string](4), rustMu: new(sync.Mutex)}, nil
 }
 
 // Ref returns the object id a ref of the last snapshot points at, peeled when peeled is
@@ -413,7 +421,7 @@ WHERE length(q.id) >= 12 ORDER BY ALL`, commits)
 // lake, against 221 ms for a Lookup per repository run side by side (2026-12-03). A
 // repository without a head is left out.
 func (e *Engine) HoldersOfPath(ctx context.Context, repos []*Repo, path string) ([]string, error) {
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil || path == "" {
 		return nil, err
 	}
@@ -501,6 +509,11 @@ func (e *Engine) IndexHeads(ctx context.Context, repos []*Repo) error {
 		if err != nil {
 			continue // a read of the head says why
 		}
+		// Most new snapshots move another branch: the head's tree is the one read before.
+		if was := r.was.Load(); was != nil && was.tree == t && was.lake.id == e.m.LakeID {
+			r.hf.Store(was.of)
+			continue
+		}
 		if _, ok := byTree[t]; !ok {
 			trees = append(trees, t)
 		}
@@ -522,22 +535,7 @@ WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL`, trees)
 			h = &headFiles{tree: t, files: map[string]Entry{}, dirs: map[string]struct{}{}}
 			idx[t] = h
 		}
-		name := path
-		if i := strings.LastIndexByte(path, '/'); i >= 0 {
-			name = path[i+1:]
-		}
-		h.files[path] = Entry{Name: name, Path: path, Kind: row[2].(string), Mode: row[3].(string), OID: row[4].(string)}
-		for d := path; ; {
-			i := strings.LastIndexByte(d, '/')
-			if i < 0 {
-				break
-			}
-			d = d[:i]
-			if _, ok := h.dirs[d]; ok {
-				break
-			}
-			h.dirs[d] = struct{}{}
-		}
+		h.add(path, row[2].(string), row[3].(string), row[4].(string))
 	}
 	for t, h := range idx {
 		for _, r := range byTree[t] {
@@ -545,6 +543,26 @@ WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL`, trees)
 		}
 	}
 	return ctx.Err()
+}
+
+// add puts the file at path, and its directories, into h.
+func (h *headFiles) add(path, kind, mode, oid string) {
+	name := path
+	if i := strings.LastIndexByte(path, '/'); i >= 0 {
+		name = path[i+1:]
+	}
+	h.files[path] = Entry{Name: name, Path: path, Kind: kind, Mode: mode, OID: oid}
+	for d := path; ; {
+		i := strings.LastIndexByte(d, '/')
+		if i < 0 {
+			break
+		}
+		d = d[:i]
+		if _, ok := h.dirs[d]; ok {
+			break
+		}
+		h.dirs[d] = struct{}{}
+	}
 }
 
 // headEntry is the entry of the file at path when commit is the default branch head and
@@ -572,131 +590,26 @@ const (
 	nUses
 )
 
-// headUses is, for one root tree, the files of each Use of each name, as indexes into
-// blobs. It never changes once built.
-type headUses struct {
-	tree  string
-	blobs []string
-	by    [nUses]map[string][]int32
-	// files are, for each of headTables, the lake files that hold the tree's rows of it
-	// (empty when no file does). A table with no entry is read whole: an engine over
-	// several lakes, or a lake without a file of it.
-	files map[string][]string
-}
-
 // headTables are the tables a question about one tree reads by the blobs of that tree, so
 // their rows are in the lake files that hold those blobs and no other file need be opened.
 var headTables = []string{lake.TableCalls, lake.TableSymbolRefs, lake.TableSymbols, lake.TableImports, lake.TableBlobContents, lake.TableComments}
-
-func newHeadUses(tree string) *headUses {
-	h := &headUses{tree: tree, files: map[string][]string{}}
-	for u := range h.by {
-		h.by[u] = map[string][]int32{}
-	}
-	return h
-}
 
 // HeadUsesCap is the most files HeadUses gives for one name. A name used in more files
 // reads the calls or refs whole, as before the index: a longer list costs DuckDB more to
 // match than the scan it saves.
 const HeadUsesCap = 2048
 
-// IndexHeadUses reads, for the head tree of each of repos that IndexHeads indexed, which
-// of its files call each name, name it and declare it, so an answer about one symbol at the
-// head reads the calls, symbol_refs and symbols of those files only. A full scan of calls for one name in
-// golang/go took 338 to 375 ms and of symbol_refs 252 to 310 ms; the same scans limited to
-// the head's files that use the name took 65 to 80 ms (2026-12-06). Building it for
-// golang/go and tokio read 175,582 call pairs and 154,287 ref pairs in about 4.5 s. The
-// symbols of one name in golang/go took 119 to 144 ms, since the table is sorted by blob
-// and not by name; read from a list of 16 to 1,024 blobs they took 31 to 83 ms.
-func (e *Engine) IndexHeadUses(ctx context.Context, repos []*Repo) error {
-	defer perf.Span(ctx, "heads.uses")()
-	byTree := map[string][]*Repo{}
-	var trees []string
-	for _, r := range repos {
-		hf := r.hf.Load()
-		if hf == nil || r.hu.Load() != nil {
-			continue
-		}
-		if _, ok := byTree[hf.tree]; !ok {
-			trees = append(trees, hf.tree)
-		}
-		byTree[hf.tree] = append(byTree[hf.tree], r)
-	}
-	if len(trees) == 0 {
-		return nil
-	}
-	// A head tree with no calls, refs or symbols still has an index: every name has no uses.
-	idx := map[string]*headUses{}
-	for _, t := range trees {
-		idx[t] = newHeadUses(t)
-	}
-	oids := map[string]int32{}
-	var blobs []string
-	for _, q := range []struct {
-		col, table string
-		use        Use
-	}{
-		{"callee", "calls", UseCalls},
-		{"name", "symbol_refs", UseRefs},
-		{"name", "symbols", UseSymbols},
-	} {
-		err := e.Each(ctx, `SELECT DISTINCT tf.tree_oid, x.`+q.col+`, x.blob_oid
-FROM (SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL) tf
-JOIN `+q.table+` x ON x.blob_oid = tf.oid WHERE x.`+q.col+` IS NOT NULL`, []any{trees}, func(row []any) error {
-			t, name, oid := row[0].(string), row[1].(string), row[2].(string)
-			i, ok := oids[oid]
-			if !ok {
-				i = int32(len(blobs))
-				oids[oid] = i
-				blobs = append(blobs, oid)
-			}
-			m := idx[t].by[q.use]
-			m[name] = append(m[name], i)
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-	}
-	for _, table := range headTables {
-		fs := e.m.Files(table)
-		if len(e.others) > 0 || len(fs) == 0 {
-			continue
-		}
-		for _, h := range idx {
-			h.files[table] = []string{}
-		}
-		// One column of the table says which of its files hold rows of the tree.
-		if err := e.Each(ctx, `SELECT DISTINCT tf.tree_oid, x.filename
-FROM (SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL) tf
-JOIN `+readParquet(e.dir, fs, true)+` x ON x.blob_oid = tf.oid ORDER BY ALL`, []any{trees}, func(row []any) error {
-			h := idx[row[0].(string)]
-			h.files[table] = append(h.files[table], row[1].(string))
-			return nil
-		}); err != nil {
-			return err
-		}
-	}
-	for t, h := range idx {
-		h.blobs = blobs
-		for _, r := range byTree[t] {
-			r.hu.Store(h)
-		}
-	}
-	return ctx.Err()
-}
+// UsesReady is whether the index of who uses which name at the head is there (IndexHeadUses). It is
+// what the index of another commit starts from too (IndexNear).
+func (r *Repo) UsesReady() bool { return r.hu.Load() != nil }
 
 // HeadUses is the files of the tree at commit that call, name or declare name (use), when
-// commit is the default branch head and IndexHeadUses has its tree. An empty list means no
+// commit is the default branch head and IndexHeadUses has its tree, or IndexNear has commit's. An empty list means no
 // file of the tree uses the name so. ok is false when the index cannot say, or the name is
 // used so in more than HeadUsesCap files.
 func (r *Repo) HeadUses(commit git.OID, use Use, name string) (oids []string, ok bool) {
-	hu, hf := r.hu.Load(), r.hf.Load()
-	if hu == nil || hf == nil || hu.tree != hf.tree {
-		return nil, false
-	}
-	if head, ok := r.heads.Get("commit"); !ok || head != commit {
+	hu, _ := r.usesAt(commit)
+	if hu == nil {
 		return nil, false
 	}
 	is := hu.by[use][name]
@@ -718,23 +631,21 @@ type HeadTable struct{ Table, From string }
 // commit, with rows of other files beside them, so a caller still joins on the blobs it
 // means. A lake of many repositories keeps each one's rows in the files its own crawls
 // wrote. What reads other blobs than the tree's (old versions of files) reads the table as
-// main.<table>. It is nil when commit is not the default branch head or IndexHeadUses has
-// not built its tree: read the tables then.
+// main.<table>. When neither IndexHeadUses nor IndexNear has the tree there is none of them: read
+// the tables then. The tables KeepTables made for the commit come first, and
+// one of them with the name of a table is read in its place.
 func (r *Repo) HeadTables(commit git.OID) []HeadTable {
-	hu, hf := r.hu.Load(), r.hf.Load()
-	if hu == nil || hf == nil || hu.tree != hf.tree {
-		return nil
+	out := slices.Clone(r.e.kept.at(r.nearKey(commit)))
+	hu, _ := r.usesAt(commit)
+	if hu == nil {
+		return out
 	}
-	if head, ok := r.heads.Get("commit"); !ok || head != commit {
-		return nil
-	}
-	var out []HeadTable
 	for _, t := range headTables {
-		files, ok := hu.files[t]
-		if !ok {
+		in, ok := hu.in[t]
+		if !ok || slices.ContainsFunc(out, func(k HeadTable) bool { return k.Table == t }) {
 			continue
 		}
-		if from, err := relationOf(t, files, false); err == nil {
+		if from, err := relationOf(t, slices.Sorted(maps.Keys(in)), false); err == nil {
 			out = append(out, HeadTable{t, from})
 		}
 	}
@@ -746,11 +657,8 @@ func (r *Repo) HeadTables(commit git.OID) []HeadTable {
 // directory or a diff reads the uses of all their symbols at once. ok is false as HeadUses says
 // it, the cap counting the files of all the names together.
 func (r *Repo) HeadUsesOf(commit git.OID, use Use, in func(path string) bool) (oids []string, ok bool) {
-	hu, hf := r.hu.Load(), r.hf.Load()
-	if hu == nil || hf == nil || hu.tree != hf.tree {
-		return nil, false
-	}
-	if head, ok := r.heads.Get("commit"); !ok || head != commit {
+	hu, hf := r.usesAt(commit)
+	if hu == nil {
 		return nil, false
 	}
 	of := map[string]struct{}{}
@@ -778,14 +686,6 @@ func (r *Repo) HeadUsesOf(commit git.OID, use Use, in func(path string) bool) (o
 	}
 	slices.Sort(oids) // the same question writes the same query
 	return oids, true
-}
-
-// KeepUses takes old's head uses index, for a repository whose rows did not change since old
-// (Engine.SameSince): the index names blobs and lake files, and both are still there.
-func (r *Repo) KeepUses(old *Repo) {
-	if old != nil && old != r && old.Row.RepoID == r.Row.RepoID && old.Snapshot == r.Snapshot {
-		r.hu.Store(old.hu.Load())
-	}
 }
 
 // KeepFrom takes old's default branch, heads, commit trees, head files and .mailmap when
@@ -1453,8 +1353,8 @@ func (r *Repo) commitTree(ctx context.Context, commit git.OID) (string, error) {
 	return t, nil
 }
 
-// cleanPath is path without leading and trailing slashes; "." and ".." are refused.
-func cleanPath(path string) (string, error) {
+// CleanPath is path without leading and trailing slashes; "." and ".." are refused.
+func CleanPath(path string) (string, error) {
 	path = strings.Trim(path, "/")
 	if path == "" {
 		return "", nil
@@ -1469,7 +1369,7 @@ func cleanPath(path string) (string, error) {
 
 // Lookup resolves path at commit, a commit of the repository, by walking its trees.
 func (r *Repo) Lookup(ctx context.Context, commit git.OID, path string) (Object, error) {
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil {
 		return Object{}, err
 	}
@@ -1520,7 +1420,7 @@ func (r *Repo) requireIfEmpty(commit git.OID, path string) func(context.Context)
 // and no commit of the first-parent chain from it ever changed it. A deleted path has
 // history, so it is not refused; a path whose rows were all cut by a window is not either.
 func (r *Repo) requireHistory(ctx context.Context, commit git.OID, path string) error {
-	cp, err := cleanPath(path)
+	cp, err := CleanPath(path)
 	if err != nil || cp == "" {
 		return nil //nolint:nilerr // an invalid path was refused where it was read; the root is always there
 	}
@@ -1676,7 +1576,7 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 	if ft != nil {
 		t = time.Now()
 	}
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil {
 		return FileInfo{}, err
 	}
@@ -2131,4 +2031,23 @@ func boolean(v any) *bool {
 		return &b
 	}
 	return nil
+}
+
+// OnlyManifest is the manifest r is read from, and whether it is the engine's only one: over
+// several lakes a table has the rows of all of them.
+func (r *Repo) OnlyManifest() (lake.Manifest, bool) { return r.e.m, len(r.e.others) == 0 }
+
+// Each is Engine.Each on the engine r reads.
+func (r *Repo) Each(ctx context.Context, q string, args []any, fn func(row []any) error) error {
+	return r.e.Each(ctx, q, args, fn)
+}
+
+// HistoryLen is how many commits the first-parent history of head has in the lake.
+func (r *Repo) HistoryLen(ctx context.Context, head git.OID) (int, error) {
+	ch, start, release, err := r.chain(ctx, head)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return len(ch.oids) - start, nil
 }

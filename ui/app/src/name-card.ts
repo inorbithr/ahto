@@ -196,6 +196,9 @@ export function cardOf(name: string, rows: (string | null)[][]): Card {
       case "not_found":
         c.found = false;
         break;
+      case "not_read": // files of the commit are still being read
+        c.found = rows.some((x) => x[0] === "definition");
+        break;
       case "definition":
         if (!c.definitions++) {
           c.name = n ?? name;
@@ -267,6 +270,9 @@ export function askFor(t: Target, file: string, module: string): { args: Record<
   return { args };
 }
 
+/** The sections the card shows: history and owners are answered only when asked for. */
+const CARD_SECTIONS = "definition,doc,caller,reference,test,history,owner";
+
 const modules = new Map<string, Promise<string>>();
 
 /** The module path go.mod declares, "" when there is none. */
@@ -303,7 +309,7 @@ export async function loadCard(repo: string, commit: string, file: string, t: Ta
   const p = sharedRead(cards, key, () =>
     // functions.ts (and the function protobuf it reads) loads with the first card, not with the entry.
     import("./functions.ts").then(({ batchTable, callFunction }) =>
-      callFunction("explain_symbol", { repository: repo, commit, args }, signal).then((r) => {
+      callFunction("explain_symbol", { repository: repo, commit, args: { ...args, section: CARD_SECTIONS } }, signal).then((r) => {
         if (r.error) throw new Error(r.error.message || r.error.code || "explain_symbol failed");
         return { ...cardOf(args.name, batchTable(r.rows).rows), byNameOnly: !args.path };
       }),

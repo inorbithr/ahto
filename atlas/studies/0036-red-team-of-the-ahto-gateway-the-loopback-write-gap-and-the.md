@@ -760,6 +760,34 @@ do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reaso
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
 
+## Red team (2026-12-29): a web page's session was one cookie, and cookies are shared by all ports (GHSA-6x2v-6cv4-5wxv)
+
+Diagram: art-424d95042e61ccb4ea0e (artifacts/diagrams/page-session-two-parts.json)
+
+**Result.** A signed-in web page kept its whole session in the cookie `ahto_session`. Cookies are not separated by
+port (RFC 6265, 8.5), so a browser also sent it to any other server on the same host name. `HttpOnly` and
+`SameSite=Strict` do not change that. The gateway took the secret from any client and did not tie it to the page it was
+made for, so whoever ran such a server could act as the signed-in person. Shortly after a sign-in they could also add a key of
+their own to that person's account, or, as an admin, invite a person of their own; both outlive the sign-out and the update. Other sites never received the cookie, and a page
+on another port could not write from inside the browser, since the gateway asks for its own origin.
+
+Until then `HttpOnly`, `SameSite=Strict` and the check of the origin were believed to be enough.
+
+Every version with sign-in up to 0.2.15 is affected. Rated Medium.
+
+**What was built (#2117, merged as `09f865146`, first released in 0.2.16).** A page's session has a secret in two parts.
+The cookie holds one and has the port in its name; the page gets the other once, keeps it in its own storage, which
+browsers do keep apart by port, and sends it as a header or as a WebSocket subprotocol. The gateway asks for both,
+however the first one arrives. A program's session is a secret of its own kind and is not taken from a page.
+
+**After the update.** It removes no key and no person, so an admin of every gateway that had sign-in on looks once through its
+people, open invites and keys, and revokes those nobody knows. The advisory has the calls, tried on the released 0.2.16.
+
+**Checked.** In automated tests on macOS. Safari, Firefox and Linux were not checked by hand.
+
+**Lesson.** A cookie belongs to a host, not to a server. On a computer where many programs listen, a session needs a part
+that the browser keeps for one origin only.
+
 ## Red team (2026-12-23): never_share after a cleanup, in debug records and on an open stream
 
 Diagram: art-2172cfb9fd24d8c6c3df (#2033); art-5b729962f39736adc1c6 (#2043)

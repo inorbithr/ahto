@@ -177,7 +177,7 @@ func TestHistoryBodies(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlParsed(t, s, w)
 	f := serveSettings(t, w, s)
-	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open"})
+	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "history"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -81,7 +81,7 @@ func (s *Server) FunctionResolve() func(ctx context.Context, repository, commit 
 		if err != nil {
 			return "", "", err
 		}
-		o, err := r.At(ctx, commit, "commit")
+		o, err := r.AnswerAt(ctx, commit)
 		if err != nil {
 			return "", "", StatusOf(err)
 		}

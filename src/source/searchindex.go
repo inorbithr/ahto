@@ -21,13 +21,14 @@ type searchIndex struct{ *query.SearchIndex }
 
 func (x searchIndex) cacheSize() int64 { return x.CacheSize() }
 
-// searchIndexKey names the search index of repo at commit in Server.codeIndexes. Its rows
-// come from the repository's own tables: snapshot is its last crawl, and stamp (see
-// query.Repo.SearchIndexStamp) the symbols and languages the parse step added since. The
-// lake-wide file hash (the old state.history) is not in it: another repository's sync changes
-// that, and an unchanged sync too, and neither changes these rows (#482).
-func searchIndexKey(repo string, commit git.OID, snapshot, stamp string) string {
-	return "searchindex\x00" + repo + "\x00" + string(commit) + "\x00" + snapshot + "\x00" + stamp
+// searchIndexKey names the search index of repo at commit in Server.codeIndexes. Its rows are
+// what the lake holds of that commit, its files and its history; stamp (see
+// query.Repo.SearchIndexStamp) says how much of it there is. The lake-wide file hash (the old
+// state.history) is not in it: another repository's sync changes that, and an unchanged sync too,
+// and neither changes these rows (#482). Nor is the snapshot: a commit on any branch makes a new
+// one, and each took the index of a head that had not moved, 1.4 to 1.7 s to build (2026-12-29).
+func searchIndexKey(repo string, commit git.OID, stamp string) string {
+	return "searchindex\x00" + repo + "\x00" + string(commit) + "\x00" + stamp
 }
 
 // searchStamp is r's query.Repo.SearchIndexStamp at commit, counted once per state.
@@ -64,7 +65,7 @@ func (s *Server) searchIndex(ctx context.Context, st *state, r *query.Repo, comm
 		return nil, err
 	}
 	var built atomic.Bool
-	v, err := s.index(ctx, st, searchIndexKey(r.Row.RepoID, commit, r.Snapshot, stamp), "searchindex\x00"+r.Row.RepoID, "the search index of "+r.Row.DisplayName, wait, func(ctx context.Context, rebuild bool) (any, error) {
+	v, err := s.index(ctx, st, searchIndexKey(r.Row.RepoID, commit, stamp), "searchindex\x00"+r.Row.RepoID, "the search index of "+r.Row.DisplayName, wait, func(ctx context.Context, rebuild bool) (any, error) {
 		built.Store(true)
 		start := time.Now()
 		x, err := r.BuildSearchIndex(ctx, commit, s.indexLimit(r.Row.RepoID, "searchindex"), s.indexReserver(r.Row.RepoID, "searchindex", rebuild))
