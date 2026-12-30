@@ -5418,7 +5418,8 @@ Decided:
 - A value of `dev` in a `package-lock.json` is kept as true or not, whatever it holds, and a file that has to be read a second time (a key
   twice) starts from nothing. A package without a name or a version in a `composer.lock` is dropped where it is read.
 - The highest memory of a process that reads one file of the densest forms we know, on a Mac, 2026-12-30: YAML 378 MB, TOML
-  438, `package-lock.json` 438, `composer.lock` 448, the other lock files at most 380.
+  442 to 546 over several runs, `package-lock.json` 438, `composer.lock` 448, the other lock files at most 380. It differs from run to
+  run, by when the memory is freed.
   16 real lock files give the same packages as before. We found no real `package-lock.json` of version 1; made ones cover it.
 - A mapping in YAML with the same key twice is refused at the first one. The YAML reader refuses such a file too.
 
@@ -5426,7 +5427,7 @@ Measured: the old and the new parser gave the same rows for every source file at
 169,843 files, and none is over a limit. Reading a `Cargo.lock` of 700 KB takes 4.75 ms instead of 3.39 ms.
 
 **Tests**: `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables`,
-`TestLongNames`, `TestReferences`, `TestMerges`, `TestManyMarks`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
+`TestLongNames`, `TestReferences`, `TestMerges`, `TestManyMarks`, `TestManyTOMLMarks`, `TestDevMarks`, `TestComposerEmptyPackages`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
 `TestPlaces` in `src/source`.
 
 **Hot path**: the parse of each file, and the reading of the manifests after a new commit.

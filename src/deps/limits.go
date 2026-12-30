@@ -15,8 +15,8 @@ import (
 
 // MaxBytes is how large the file at p may be to be read: a lock file, a project file beside one, a file of pins or of
 // the policy for updates. The largest seen in 20 large public repositories (2026-12-30) are a uv.lock of 3.5 MB, a
-// pnpm-lock.yaml of 1.7 MB, a pyproject.toml of 88 KB and a go.mod of 47 KB. At these limits no reader takes over about
-// 500 MB.
+// pnpm-lock.yaml of 1.7 MB, a pyproject.toml of 88 KB and a go.mod of 47 KB. At these limits one file of the
+// densest forms we know takes up to about 550 MB to read, most of them under 450; it differs from run to run.
 func MaxBytes(p string) int64 {
 	switch base := path.Base(p); {
 	case base == "pnpm-lock.yaml":

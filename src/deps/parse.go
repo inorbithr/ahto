@@ -719,7 +719,7 @@ func parseComposerLock(data []byte, sib Sibling) ([]Dependency, error) {
 	shipped := len(lock.Packages)
 	for i, p := range append(lock.Packages, lock.PackagesDev...) {
 		v := strings.TrimPrefix(p.Version, "v")
-		if p.Name == "" || v == "" || strings.HasPrefix(v, "dev-") { // a branch, not a release
+		if p.Name == "" || v == "" || strings.HasPrefix(v, "dev-") { // no name or version, or a branch, not a release
 			continue
 		}
 		n := strings.ToLower(p.Name)
