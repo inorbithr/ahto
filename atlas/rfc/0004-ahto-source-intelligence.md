@@ -5390,7 +5390,7 @@ Decided:
 | Tree-sitter (every language but Go) | work by the size of the file, as before; 130,000 levels | `syntax_error`, with the reason, no rows |
 | Go | 100,000 levels, of Go's own parser | `syntax_error` |
 | Lock files, project files, pins, policy, VEX | the size, asked from git before the content is read (`deps.MaxBytes`) | "not read", with both sizes |
-| TOML and YAML of a repository | the comparisons of keys, counted before the file is decoded (`deps.ReadTOML`, `deps.ReadYAML`); a key of 1,000 parts; 200,000 keys and lists held at one time; YAML 10,000 levels | the error of that file |
+| TOML and YAML of a repository | the comparisons of keys, counted before the file is decoded (`deps.ReadTOML`, `deps.ReadYAML`); a key of 1,000 parts; 200,000 keys and lists held at one time; YAML 10,000 levels and, for one file, 50,000 visits behind references | the error of that file |
 | Values in a `Cargo.toml` or an audit list | 1,000 levels | taken for one that ahto cannot read |
 | All manifests of one commit, and all its files of pins and policy | 64 MB; 1,000,000 packages | each that is left out is named, by the order of the paths |
 | Commits read for callers at one time | a few, for the manifests and for the code scan each, in every mode (`Server.place`). A kept or shared answer takes no place; the warm-up, one at a time already, and a dependency sync take none | after 30 s "try again in a moment" |
@@ -5403,14 +5403,18 @@ Decided:
   manifests of one commit, 17.9 MB in 454 files (vercel/examples).
 - The count for TOML follows what go-toml 2.4.3 goes over: the keys it holds at each new key, all of them several times when the next element
   of an array table starts, and the name of every array table so far. A test fails when the version of a reader changes, so that the count is
-  looked at again. The largest real file, a `uv.lock` of 3.5 MB (apache/airflow), takes 8 % of the steps and 1 % of what may be held.
+  looked at again. The largest real file, a `uv.lock` of 3.5 MB (apache/airflow), takes 1.5 % of the steps and 1 % of what may be held.
+- The YAML reader does its work for a node again at each reference to it, and keeps an error for each value of a wrong kind until the end. So a
+  visit behind a reference costs more in the count, and an error names the first five values. On 2026-12-30 a policy file of 1 MB with
+  520,000 wrong values took 771 MB and takes 300 MB; one with 450,000 of them and two references took 976 MB and is refused at 115 MB. The 48
+  files of these kinds in six large public repositories have no reference.
 - A mapping in YAML with the same key twice is refused at the first one. The YAML reader refuses such a file too.
 
 Measured: the old and the new parser gave the same rows for every source file at the head of linux, rust, node, go, php-src and ahto,
 169,843 files, and none is over a limit. Reading a `Cargo.lock` of 700 KB takes 4.75 ms instead of 3.39 ms.
 
-**Tests**: `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables` in
-`src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
+**Tests**: `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables`,
+`TestLongNames`, `TestReferences`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
 `TestPlaces` in `src/source`.
 
 **Hot path**: the parse of each file, and the reading of the manifests after a new commit.

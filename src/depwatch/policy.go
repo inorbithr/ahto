@@ -62,6 +62,13 @@ type Ignore struct {
 	UpdateTypes []string `yaml:"update-types"`
 }
 
+// update is one entry of Dependabot's updates. The YAML reader names its type at each value that is none, so it has a name.
+type update struct {
+	Ecosystem string    `yaml:"package-ecosystem"`
+	Cooldown  *Cooldown `yaml:"cooldown"`
+	Ignore    []Ignore  `yaml:"ignore"`
+}
+
 // ecosystems maps Dependabot's package-ecosystem names to package_versions'.
 var ecosystems = map[string]string{
 	"gomod": deps.Go, "npm": deps.NPM, "github-actions": deps.Actions, "mise": deps.Mise,
@@ -71,11 +78,7 @@ var ecosystems = map[string]string{
 func ParsePolicy(source string, data []byte) (Policy, error) {
 	var f struct {
 		Cooldown *Cooldown `yaml:"cooldown"`
-		Updates  []struct {
-			Ecosystem string    `yaml:"package-ecosystem"`
-			Cooldown  *Cooldown `yaml:"cooldown"`
-			Ignore    []Ignore  `yaml:"ignore"`
-		} `yaml:"updates"`
+		Updates  []update  `yaml:"updates"`
 	}
 	if err := deps.ReadYAML(data, &f); err != nil {
 		return Policy{}, fmt.Errorf("%s: %s", source, words.Clip(err.Error(), 400)) // it has a line for each fault

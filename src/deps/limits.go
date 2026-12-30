@@ -42,14 +42,20 @@ const (
 	// clearSteps and nameSteps are what the next element of an array table costs beside a comparison: the TOML reader goes
 	// over all it holds several times to drop the element before, and over the name of every array table it has met.
 	clearSteps, nameSteps = 8, 4
-	// nodeSteps is what a visit of a node in YAML costs: about 3.9 million of them, with what references lead to, are the
-	// most, which is where the YAML reader has its own limit.
+	// nodeSteps is what a visit of a node in YAML costs: about 3.9 million of them are the most, more than a file of 4 MB
+	// has.
 	nodeSteps = 64
+	// refSteps is what a visit costs behind a reference, the nodes inside included, so that 50,000 are the most: the reader
+	// does all its work for a node again at each visit, and keeps an error for each value it cannot take. The 48 files of
+	// these kinds in six large public repositories (2026-12-30) have no reference at all.
+	refSteps = maxKeySteps / 50_000
 	// A name costs by its length too: longBytes of it are compared in about the time of a step.
 	longBytes = 64
 	// The YAML reader goes over a text at each visit, which costs a step for each byte. It tries what begins like a number
 	// as several kinds of them, and decodes a binary text into a new one: numberSteps for each byte.
 	numberSteps = 8
+	// maxErrors is how many wrong values of a YAML file its error names.
+	maxErrors = 5
 	// maxYAMLDepth is the YAML reader's own limit. A reference to what is around it goes over it here.
 	maxYAMLDepth = 10000
 )
@@ -207,21 +213,28 @@ func ReadYAML(data []byte, v any) error {
 
 // decodeYAML is ReadYAML for one document of a file. steps goes on from one to the next.
 func decodeYAML(doc *yaml.Node, steps *int, v any) error {
-	if err := checkYAML(doc, steps, 0); err != nil {
+	if err := checkYAML(doc, steps, nodeSteps, 0); err != nil {
 		return err
 	}
-	return doc.Decode(v)
+	err := doc.Decode(v)
+	// It has an error for each value of a wrong kind, and its text joins them all: the first few say enough.
+	if all := (*yaml.LoadErrors)(nil); errors.As(err, &all) && len(all.Errors) > maxErrors {
+		return &yaml.LoadErrors{Errors: slices.Clone(all.Errors[:maxErrors])}
+	}
+	return err
 }
 
 // checkYAML is checkTOML for a document, whose reader compares the keys of one mapping with each other, each time that a
-// reference leads to it.
-func checkYAML(n *yaml.Node, steps *int, depth int) error {
-	*steps += nodeSteps
+// reference leads to it. each is what a visit costs: nodeSteps, or refSteps behind a reference.
+func checkYAML(n *yaml.Node, steps *int, each, depth int) error {
 	if n.Kind == yaml.AliasNode { // its own text is the name of the reference
 		*steps += len(n.Value)
-		n = n.Alias
+		n, each = n.Alias, refSteps
 	}
-	*steps += len(n.Value) + len(n.Tag)
+	*steps += each + len(n.Value) + len(n.Tag)
+	if each == refSteps { // the whole tag stands in the error of each visit
+		*steps += len(n.Tag) * (numberSteps - 1)
+	}
 	if n.Kind == yaml.ScalarNode && n.Value != "" && (strings.IndexByte("+-.0123456789", n.Value[0]) >= 0 || strings.HasSuffix(n.Tag, "binary")) {
 		*steps += len(n.Value) * (numberSteps - 1)
 	}
@@ -259,7 +272,7 @@ func checkYAML(n *yaml.Node, steps *int, depth int) error {
 		}
 	}
 	for _, c := range n.Content {
-		if err := checkYAML(c, steps, depth+1); err != nil {
+		if err := checkYAML(c, steps, each, depth+1); err != nil {
 			return err
 		}
 	}

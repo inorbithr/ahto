@@ -124,6 +124,42 @@ func TestKeyLimits(t *testing.T) {
 	}
 }
 
+// What a reference leads to is read again at each one, so the visits behind references have a limit. A file in which
+// many entries share a block is read.
+func TestReferences(t *testing.T) {
+	shared := func(entries int) []byte { // a block of 40 nodes for each entry
+		return []byte("x: &a [" + strings.Repeat("a, ", 39) + "]\nb: [" + strings.Repeat("*a, ", entries) + "]\n")
+	}
+	var some struct{ B [][]string }
+	if err := ReadYAML(shared(300), &some); err != nil || len(some.B) != 300 || len(some.B[299]) != 39 {
+		t.Errorf("300 entries with one block: %d read, %v", len(some.B), err)
+	}
+	if err := ReadYAML(shared(1200), &some); err != nil {
+		t.Errorf("48,000 visits: %v", err)
+	}
+	if err := ReadYAML(shared(1300), &some); !errors.Is(err, errKeys) {
+		t.Errorf("52,000 visits: %v", err)
+	}
+	// The whole tag stands in the error of each visit.
+	tags := "x: &a [!" + strings.Repeat("t", 40000) + " a]\nb: [" + strings.Repeat("*a, ", 1000) + "]\n"
+	var numbers struct{ B [][]int }
+	if err := ReadYAML([]byte(tags), &numbers); !errors.Is(err, errKeys) {
+		t.Errorf("a long tag, 1,000 times: %.200v", err)
+	}
+}
+
+// The error of a file with many wrong values names the first few.
+func TestWrongValues(t *testing.T) {
+	var numbers struct{ A []int }
+	for n, want := range map[int]int{3: 3, maxErrors: maxErrors, 1000: maxErrors} {
+		err := ReadYAML([]byte("a: ["+strings.Repeat("x, ", n)+"]\n"), &numbers)
+		var all *yaml.LoadErrors
+		if !errors.As(err, &all) || len(all.Errors) != want {
+			t.Errorf("%d wrong values: %.300v", n, err)
+		}
+	}
+}
+
 // A name costs by its length: the readers compare names of one length up to their end, and the check goes over them.
 func TestLongNames(t *testing.T) {
 	const n = 20000 // short ones of them are read

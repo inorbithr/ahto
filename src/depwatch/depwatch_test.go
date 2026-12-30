@@ -199,6 +199,14 @@ func TestPlanIncompatible(t *testing.T) {
 	}
 }
 
+// A list of wrong updates is one short error.
+func TestPolicyWrongUpdates(t *testing.T) {
+	_, err := ParsePolicy("p.yml", []byte("updates: ["+strings.Repeat("1, ", 100)+"]\n"))
+	if err == nil || len(err.Error()) > 420 || !strings.Contains(err.Error(), "into depwatch.update") {
+		t.Errorf("%v", err)
+	}
+}
+
 // fakeGo serves a module proxy and its index.
 func fakeGo(t *testing.T, infos *atomic.Int32) *httptest.Server {
 	mux := http.NewServeMux()
