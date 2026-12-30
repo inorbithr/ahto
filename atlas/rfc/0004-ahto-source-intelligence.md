@@ -5328,3 +5328,49 @@ The number of allocations of a plain search did not change (the runs of "all kin
 before and after). It allocates about 110 bytes more per uncached answer and 17 more per cached one: the two new
 message fields and the alternatives the matcher now keeps. The arguments `git grep` gets for plain words are the
 same as before.
+
+## Addition (2026-12-30): the files to parse are listed in one range first
+
+Diagram: art-5539ad06e3bdc60f4fa1 (artifacts/diagrams/parse-candidates-in-one-range-first.json)
+
+Asked (owner): find where a gateway loses time. On a working gateway (four processors, 11 repositories) a sync with 2 to 4 new source files
+waited 18 s, the median of 59 in 4.6 hours, before the parse of under a second.
+
+Found: `candidates` in `src/parse/run.go` reads the lake in the ranges of `query.BucketCount`, which goes by the rows of the whole lake. With
+14 million `tree_files` rows it is 16 ranges, also for a run over one repository, and each range reads the tables again. A wait for the
+lake's write lock is not in the 18 s: the lock is held before `parse.Run` starts.
+
+Decided:
+- A run over some of the repositories lists their blobs in one range first. When that fails, what came is dropped and the ranges
+  of the lake follow, as before. That holds for any error, not only for a lack of memory: one range may have to spill where the ranges do not,
+  so a spill folder that cannot be written would fail a run that worked before. A real fault comes back from the ranges. A cancel ends the run.
+- A run over every repository, and one that names none, uses the ranges at once: there the try is a sure loss.
+- Not a count of the repository's own rows: it needs one more figure of bytes per row, which would be wrong for some lake. The limit is the test.
+- The try is in `src/parse`. The other caller of `BlobRanges`, `src/function/derive`, has no filter on repositories. `Engine.EachBlobRange`
+  had no caller left and is gone.
+- `parse: the parts of the run` is one debug line per run with the time of each part.
+
+Measured (2026-12-30, the built code on a copy of the seven tables of a working lake: 14.3 million `tree_files` rows, 12 repositories; macOS,
+GOMAXPROCS=4, load 12 to 18, one process per run). Peak is the resident memory of the process.
+
+| Repository | Stage memory | 16 ranges | One range first | Peak, 16 ranges | Peak, one range first |
+|---|---|---|---|---|---|
+| 69,347 commits, 3 rounds | 732 MB | 12.4 to 12.9 s | 1.1 to 1.2 s | 414 to 428 MB | 668 to 703 MB |
+| 355 commits, 3 rounds | 732 MB | 7.8 to 8.1 s | 0.60 to 0.76 s | 373 to 409 MB | 371 to 387 MB |
+| 69,347 commits, 3 rounds | 256 MB | 22.9 to 23.6 s | 2.3 to 2.5 s | 322 to 342 MB | 434 to 579 MB |
+| 69,347 commits, once | 128 MB | 23.9 s | 4.6 s | 336 MB | 368 MB |
+| the same, no room to spill, once | 256 MB | 23.2 s | 24.6 s, the try failed after 0.84 s | 343 MB | 453 MB |
+| the same, no room to spill, once | 128 MB | 24.7 s | 24.3 s, the try failed after 0.06 s | 331 MB | 363 MB |
+
+The rows and their order were the same in every pair. One range takes more memory, about 270 MB for the largest repository at
+732 MB: the engine stays within its `memory_limit`, which 16 ranges did not fill. In these runs it failed only when it could not spill
+either (`lake.limits.spill_max` of 1 MB); a spill let it pass at 128 MB. The runs with 16 ranges use the listing of main 08655558a, unchanged.
+
+Not known: the rest of the 18 s. The next log of a working gateway at debug level says it.
+
+**Tests** in `src/parse/candidates_test.go`: `TestCandidatesOneRangeFirst` (300,000 files: the same candidates in the same order from one range,
+from the ranges and after a try that ran out of memory; the whole lake is not tried first; the stage engine answers after the failure, the
+engine of the queries during it) and `TestOneRangeFirstFailure` (nothing of a failed try stays; the ranges follow any error but a cancel, and
+their own error ends the run).
+
+**Hot path**: the parse after each sync with new commits.
