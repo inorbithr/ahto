@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -728,5 +730,248 @@ func TestLackOfMemory(t *testing.T) {
 	// The same words in a query of the caller's own are not the engine's lack.
 	if err := StatusOf(&query.QueryError{Kind: "conversion", Message: "Could not convert string 'out of memory' to INT32"}); lacksMemory(err) {
 		t.Errorf("a wrong query is %v", err)
+	}
+}
+
+// A search of every repository names the one it could not read, answers with the others, and keeps nothing: once the
+// repository can be read again, the same question finds it.
+func TestSearchNamesARepositoryItCouldNotRead(t *testing.T) {
+	t.Parallel()
+	f := serveParsed(t, searchFixture(t))
+	other := gittest.Init(t)
+	gittest.Commit(t, other, "über.go", "package other // ü\n", "other: first")
+	gittest.Git(t, other, "tag", "v1")
+	crawlParsed(t, f.s, other)
+	ctx := t.Context()
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	// git grep answers for a word outside ASCII, from the repository's own folder.
+	search := func() *sourcev1.SearchGroup {
+		t.Helper()
+		r, err := f.srv.Search(ctx, &sourcev1.SearchRequest{Text: "ü", Kinds: []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_CODE}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.GetGroups()[0]
+	}
+	var lost *query.Repo
+	for _, r := range st.repos {
+		if strings.Contains(r.Row.DisplayName, filepath.Base(other)) {
+			lost = r
+		}
+	}
+	if lost == nil {
+		t.Fatal("the second repository is not there")
+	}
+	dir, err := st.engine.MirrorDir(lost.Row.RepoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	g := search()
+	if !g.GetPartial() || len(g.GetPartialRepos()) != 1 || g.GetPartialRepos()[0] != st.nameOf(lost.Row) || g.GetTotal() == 0 {
+		t.Errorf("without its folder: partial %v %q, %d hits", g.GetPartial(), g.GetPartialRepos(), g.GetTotal())
+	}
+	n := g.GetTotal()
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	if g := search(); g.GetPartial() || g.GetTotal() <= n {
+		t.Errorf("with its folder again: partial %v, %d hits, %d before", g.GetPartial(), g.GetTotal(), n)
+	}
+}
+
+// Without its index a search reads the lake as every other heavy query does: in a turn.
+func TestSearchWithoutAnIndexTakesATurn(t *testing.T) {
+	t.Parallel()
+	f := serveParsed(t, searchFixture(t))
+	f.srv.warming.Store(false)
+	for _, kind := range []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_SYMBOL, sourcev1.SearchKind_SEARCH_KIND_PERSON} {
+		r := func() *query.Repo {
+			st, release, err := f.srv.acquire(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			for _, r := range st.repos {
+				return r
+			}
+			return nil
+		}()
+		if err := f.srv.turns.sem.Acquire(t.Context(), f.srv.turns.n); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			var err error
+			if kind == sourcev1.SearchKind_SEARCH_KIND_SYMBOL {
+				_, _, err = searchOf(t.Context(), f.srv, nil, nil, func() ([]query.SymbolHit, int64, error) { return nil, 0, nil })
+			} else {
+				var head git.OID
+				if head, err = r.Head(t.Context(), "commit"); err == nil {
+					_, _, err = f.srv.searchPeople(t.Context(), r, nil, head, []string{"a"}, 5)
+				}
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Errorf("%v: it did not wait for a turn (%v)", kind, err)
+			done <- err
+		case <-time.After(150 * time.Millisecond):
+		}
+		f.srv.turns.sem.Release(f.srv.turns.n)
+		if err := <-done; err != nil {
+			t.Errorf("%v: %v", kind, err)
+		}
+	}
+}
+
+// While a repository cannot be read, nobody is given another one as the only one that defines a name, and nothing is
+// kept: once all can be read the question finds it.
+func TestHoldersOfNameWithAnUnreadRepository(t *testing.T) {
+	t.Parallel()
+	f := serveParsed(t, searchFixture(t))
+	f.srv.warming.Store(false) // no index: the names are read from the lake
+	ctx := t.Context()
+	have := map[string]bool{}
+	ids := func() (added string) {
+		t.Helper()
+		st, release, err := f.srv.acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		for id := range st.repos {
+			if !have[id] {
+				have[id], added = true, id
+			}
+		}
+		return added
+	}
+	ids()
+	add := func(file, text string) string {
+		t.Helper()
+		w := gittest.Init(t)
+		gittest.Commit(t, w, file, text, "first")
+		gittest.Git(t, w, "tag", "v1")
+		crawlParsed(t, f.s, w)
+		if err := f.srv.refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return ids()
+	}
+	inA := add("a.go", "package a\n\nfunc OnlyInA() {}\n\nfunc InBoth() {}\n")
+	old, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := old.repos[inA] // its engine closes with the state, so nothing of it can be read then
+	release()
+	inB := add("b.go", "package b\n\nfunc InBoth() {}\n")
+	for i := 0; ; i++ {
+		if err := gone.Each(ctx, "SELECT count(*) FROM symbols", nil, func([]any) error { return nil }); err != nil {
+			break
+		}
+		if i == 500 {
+			t.Fatal("the old state can still be read")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	short := &state{lakeID: st.lakeID, snaps: st.snaps, engine: st.engine, catalog: st.catalog, live: st.live, repos: maps.Clone(st.repos)}
+	short.repos[inA] = gone
+	ask := func(st *state, name string) ([]string, error) { return f.srv.holdersOfName(ctx, st, name, "", false) }
+
+	found, err := ask(short, "OnlyInA")
+	if _, told := oneHolder(short, "", found, err, "OnlyInA is in"); !isStillReading(told) {
+		t.Errorf("a name only the unread repository defines: %v, %v", found, told)
+	}
+	name := short.repos[inB].Row.DisplayName
+	if ids, err := ask(short, "InBoth"); !isStillReading(err) || !strings.Contains(err.Error(), "only "+name+" defines") {
+		t.Errorf("a name another repository defines too: %v, %v, want to be told of %s", ids, err, name)
+	}
+	if ids, err := ask(st, "OnlyInA"); err != nil || !slices.Equal(ids, []string{inA}) {
+		t.Errorf("when all can be read: %v, %v, want %s", ids, err, inA)
+	}
+	want := []string{inA, inB}
+	slices.Sort(want)
+	if ids, err := ask(st, "InBoth"); err != nil || !slices.Equal(ids, want) {
+		t.Errorf("when all can be read: %v, %v, want %v", ids, err, want)
+	}
+	// Then it is kept, and a name that is nowhere is an answer, not an error.
+	if ids, err := ask(short, "InBoth"); err != nil || !slices.Equal(ids, want) {
+		t.Errorf("the kept answer: %v, %v, want %v", ids, err, want)
+	}
+	if ids, err := ask(st, "Nowhere"); err != nil || len(ids) != 0 {
+		t.Errorf("a name that is nowhere: %v, %v", ids, err)
+	}
+}
+
+// A repository whose one crawled tip is a tag on a tree has no commit, for good: a search of all is whole without it, and
+// a name or a path is found in the others.
+func TestSearchBesideARepositoryWithoutACommit(t *testing.T) {
+	t.Parallel()
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.go", "package a\n\nfunc OnlyHere() {}\n", "first")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	f.srv.warming.Store(false)
+	other := gittest.Init(t)
+	gittest.Commit(t, other, "b.go", "package b\n", "first")
+	gittest.Git(t, other, "tag", "tree", "HEAD^{tree}")
+	l := laketest.OpenWrite(t, f.s)
+	in, err := crawl.ResolveInputs(f.s, []string{other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{Selection: crawl.Selection{Tags: []string{"tree"}, Baseline: "none"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	bare := 0
+	for _, r := range st.repos {
+		if _, err := r.Head(ctx, "commit"); errors.Is(err, query.ErrInvalid) {
+			bare++
+		}
+	}
+	if len(st.repos) != 2 || bare != 1 {
+		t.Fatalf("%d repositories, %d with a tree as their only tip", len(st.repos), bare)
+	}
+	r, err := f.srv.Search(ctx, &sourcev1.SearchRequest{Text: "OnlyHere", Kinds: []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_SYMBOL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := r.GetGroups()[0]; g.GetPartial() || g.GetTotal() != 1 {
+		t.Errorf("a search of all: partial %v %q, %d hits", g.GetPartial(), g.GetPartialRepos(), g.GetTotal())
+	}
+	if ids, err := f.srv.holdersOfName(ctx, st, "OnlyHere", "", false); err != nil || len(ids) != 1 {
+		t.Errorf("the holders of a name: %v, %v", ids, err)
+	}
+	if ids, err := f.srv.holdersOfPath(ctx, st, "a.go"); err != nil || len(ids) != 1 {
+		t.Errorf("the holders of a path: %v, %v", ids, err)
 	}
 }

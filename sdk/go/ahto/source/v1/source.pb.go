@@ -7587,11 +7587,11 @@ type SearchGroup struct {
 	// There are more hits than total counts: the search stopped at its limit or, when
 	// partial is set, ran out of time.
 	More bool `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
-	// The search of code ran out of time in at least one repository, so total and the hits
-	// cover only what it read in time, and 0 hits does not mean the text is not there.
-	// Ask again with a longer timeout, or use RunQuery over blob_contents.
+	// The search of code ran out of time in at least one repository, or a repository could not
+	// be read, so total and the hits cover only what was read, and 0 hits does not mean the text
+	// is not there. Ask again, with a longer timeout, or use RunQuery over blob_contents.
 	Partial bool `protobuf:"varint,5,opt,name=partial,proto3" json:"partial,omitempty"`
-	// The repositories whose search ran out of time: each by its display name, or by its id
+	// The repositories whose search ran out of time or failed: each by its display name, or by its id
 	// when another repository is shown by the same name.
 	PartialRepos []string `protobuf:"bytes,6,rep,name=partial_repos,json=partialRepos,proto3" json:"partial_repos,omitempty"`
 	// The first hits, best first. A name is ranked by how the text matches it: the whole

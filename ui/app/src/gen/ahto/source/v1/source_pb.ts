@@ -4415,16 +4415,16 @@ export type SearchGroup = Message<"ahto.source.v1.SearchGroup"> & {
   more: boolean;
 
   /**
-   * The search of code ran out of time in at least one repository, so total and the hits
-   * cover only what it read in time, and 0 hits does not mean the text is not there.
-   * Ask again with a longer timeout, or use RunQuery over blob_contents.
+   * The search of code ran out of time in at least one repository, or a repository could not
+   * be read, so total and the hits cover only what was read, and 0 hits does not mean the text
+   * is not there. Ask again, with a longer timeout, or use RunQuery over blob_contents.
    *
    * @generated from field: bool partial = 5;
    */
   partial: boolean;
 
   /**
-   * The repositories whose search ran out of time: each by its display name, or by its id
+   * The repositories whose search ran out of time or failed: each by its display name, or by its id
    * when another repository is shown by the same name.
    *
    * @generated from field: repeated string partial_repos = 6;
