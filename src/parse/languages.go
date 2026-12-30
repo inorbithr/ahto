@@ -1,9 +1,14 @@
 package parse
 
 import (
+	"context"
 	"path"
 	"slices"
 	"strings"
+
+	"golang.org/x/sync/semaphore"
+
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // extensions maps a file extension to the go-enry name of its language, as
@@ -87,20 +92,29 @@ func ParserOf(lang string) string {
 	return treeSitterParser(lang)
 }
 
-// largeSource is the size from which sources are parsed one at a time (largeTurn). Of 152,000 real files 179 are larger, with
-// 7 % of the time that all take (2026-12-30).
-const largeSource = 512 << 10
+// freeSource is the size up to which a source is parsed at any time. The larger ones that are parsed at the same time, for a
+// run and for a caller (Load) alike, are together at most sourcesAtOnce, and one over it goes alone: a tree may take hundreds
+// of times its source while it is made, and every worker of a run holds one.
+const freeSource = 64 << 10
 
-// largeTurn is held while a source over largeSource is parsed, for a run and for a caller (Load) alike: a tree may take
-// hundreds of times its source while it is made, and the workers of a run would hold one each.
-var largeTurn = make(chan struct{}, 1)
+var (
+	sourcesAtOnce = sourcesFor(lake.HostMemory())
+	sourceTurns   = semaphore.NewWeighted(sourcesAtOnce)
+)
+
+// sourcesFor is sourcesAtOnce with so much memory: 2 MiB with 4 GiB or less, or when it is not known. From 8 GiB on it is no
+// less than the source that a run holds anyway (lake.parse.max_bytes), so nothing waits there.
+func sourcesFor(memory uint64) int64 {
+	return max(2<<20, int64(min(memory, 1<<50)>>11)) //nolint:gosec // at most 1<<39
+}
 
 // Parse parses src as lang. Go goes through go/parser, the other languages through their
 // tree-sitter grammar. A language this build does not parse gives nil.
 func Parse(lang string, src []byte, o Options) *Result {
-	if len(src) > largeSource {
-		largeTurn <- struct{}{}
-		defer func() { <-largeTurn }()
+	if len(src) > freeSource {
+		n := min(int64(len(src)), sourcesAtOnce)
+		_ = sourceTurns.Acquire(context.Background(), n) // it fails only with its context
+		defer sourceTurns.Release(n)
 	}
 	if lang == Language {
 		return Go(src, o)

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/testwait"
 )
@@ -181,28 +183,52 @@ func TestParseMaxNodes(t *testing.T) {
 	}
 }
 
-// A large source waits for its turn, a small one does not. Not parallel: it holds the turn.
-func TestParseLargeOneAtATime(t *testing.T) {
-	src := []byte("var a = 1;" + strings.Repeat(" ", largeSource))
-	largeTurn <- struct{}{}
-	done := make(chan *Result, 1)
-	go func() { done <- Parse("JavaScript", src, Options{Tables: true}) }()
-	if r := Parse("JavaScript", src[:largeSource], Options{Tables: true}); r.Status != lake.ParseOK {
-		t.Errorf("a source of %d bytes: %s", largeSource, r.Status)
+// Large sources wait until those in work leave room for them, small ones do not. Not parallel: it holds the turns.
+func TestParseSourcesAtOnce(t *testing.T) {
+	for memory, want := range map[uint64]int64{0: 2 << 20, 2 << 30: 2 << 20, 4 << 30: 2 << 20, 8 << 30: 4 << 20, 64 << 30: 32 << 20} {
+		if got := sourcesFor(memory); got != want {
+			t.Errorf("with %d bytes of memory: %d, want %d", memory, got, want)
+		}
 	}
+	most, turns := sourcesAtOnce, sourceTurns
+	t.Cleanup(func() { sourcesAtOnce, sourceTurns = most, turns })
+	const together = 1 << 20
+	sourcesAtOnce, sourceTurns = together, semaphore.NewWeighted(together)
+	src := []byte("var a = 1;" + strings.Repeat(" ", 2*together))
+	parse := func(n int) chan *Result {
+		done := make(chan *Result, 1)
+		go func() { done <- Parse("JavaScript", src[:n], Options{Tables: true}) }()
+		return done
+	}
+	ok := func(what string, done chan *Result) {
+		t.Helper()
+		select {
+		case r := <-done:
+			if r.Status != lake.ParseOK || len(r.Symbols) != 1 {
+				t.Errorf("%s: %s, %d symbols", what, r.Status, len(r.Symbols))
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s: it waits", what)
+		}
+	}
+	if !sourceTurns.TryAcquire(together / 2) {
+		t.Fatal("a source is in work")
+	}
+	ok("a small source", parse(freeSource))
+	ok("the other half", parse(together/2))
+	large := parse(len(src))
 	select {
-	case r := <-done:
-		t.Error("a large source was parsed while another one had the turn")
-		done <- r
+	case r := <-large:
+		t.Error("a source over the limit was parsed beside another one")
+		large <- r
 	case <-time.After(200 * time.Millisecond):
 	}
-	<-largeTurn
-	if r := <-done; r.Status != lake.ParseOK || len(r.Symbols) != 1 {
-		t.Errorf("after its turn came: %s, %d symbols", r.Status, len(r.Symbols))
+	sourceTurns.Release(together / 2)
+	ok("after its turn came", large)
+	if !sourceTurns.TryAcquire(together) {
+		t.Fatal("a turn was not given back")
 	}
-	if len(largeTurn) != 0 {
-		t.Error("the turn was not given back")
-	}
+	sourceTurns.Release(together)
 }
 
 func stopAnywhere(t *testing.T, old func(int) uint64, src []byte) {
