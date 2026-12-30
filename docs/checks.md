@@ -146,7 +146,8 @@ Limits:
 
 It reads one pull request of ahto's repository as data through GitHub's API, keeps it in memory, and prints a card: the full
 head commit, the commit of `main` the rules come from, one level and, for each sign, its rule, path and line. Nothing of the
-change is run, built, checked out or written to disk.
+change is run, built, checked out or written to disk. Run it signed in to GitHub: without a login it
+cannot see whether runs of the change wait for approval, and the card is never `clear`.
 
 ```sh
 git fetch origin main      # the checkout must hold main's commit as GitHub names it now

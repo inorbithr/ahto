@@ -107,10 +107,43 @@ A commit that is not the head, and eight callers at once, definition and callers
 
 In all these questions the rows were the same before and after. 451 definitions and callers were looked up in git, and each stands on its line.
 
+# Measured again before 0.2.20 (30 December 2026)
+
+The released 0.2.19 against the code of 0.2.20 (a build before the tag, with every change of the release in it) and
+`git grep -n -w`, on an Apple M4 Pro with 14 cores and 48 GB, macOS 27.0.1, git 2.56.1. Other work was running: the load was
+9 to 11. Both gateways ran at the same time, warm, on copies of the same lakes; the two were asked in turn and `git grep` after
+them, for the same names. "Usual answer" is `explain_symbol` without `section`. Each cell is the middle and the ninth of
+ten, in ms; the last column is the share of the pairs in which 0.2.20 was faster.
+
+| Question | Repository | Pairs | 0.2.19 | 0.2.20 | git grep | 0.2.20 faster in |
+|---|---|---|---|---|---|---|
+| one name, definition, callers and code | ahto | 40 | 37 / 57 | 31 / 43 | 56 / 66 | 95 % |
+| one name, definition, callers and code | golang/go | 40 | 44 / 53 | 38 / 46 | 172 / 195 | 98 % |
+| one name, usual answer | ahto | 40 | 45 / 63 | 38 / 58 | 58 / 68 | 90 % |
+| one name, usual answer | golang/go | 40 | 154 / 202 | 82 / 107 | 166 / 176 | 98 % |
+| eight names, definition, callers and code | ahto | 15 | 96 / 113 | 71 / 84 | 82 / 120 | 100 % |
+| eight names, definition, callers and code | golang/go | 15 | 122 / 159 | 95 / 130 | 396 / 873 | 100 % |
+| eight names, usual answer | ahto | 15 | 116 / 130 | 84 / 114 | 80 / 100 | 100 % |
+| eight names, usual answer | golang/go | 15 | 618 / 775 | 242 / 302 | 396 / 855 | 100 % |
+
+The sections that are asked for by name, one name, 40 pairs each, the same day and machine, load 10 to 12. They follow moved
+files since 0.2.20, and on golang/go that makes them slower:
+
+| Section | Repository | 0.2.19 | 0.2.20 | git grep | 0.2.20 faster in |
+|---|---|---|---|---|---|
+| history | golang/go | 155 / 198 | 199 / 253 | 177 / 219 | 2 % |
+| owner | golang/go | 118 / 156 | 160 / 198 | 165 / 170 | 2 % |
+| all | golang/go | 179 / 229 | 223 / 271 | 167 / 196 | 2 % |
+| history | ahto | 46 / 59 | 47 / 58 | 57 / 83 | 38 % |
+| owner | ahto | 35 / 39 | 36 / 43 | 53 / 57 | 25 % |
+| all | ahto | 60 / 74 | 61 / 75 | 52 / 56 | 38 % |
+
 # What is left
+
+As of 29 December 2026, by the measurements above of that day; the ones before 0.2.20 stand in the section before this one.
 
 - On a repository of the size of ahto, git grep is level for one name and faster for eight at once: the engine has 4 threads, eight git greps use eight cores.
 - The first question at an older commit: 346 ms on ahto, 439 on golang/go.
-- The bar of 50 ms for definition, callers and code is not reached: 71 and 87 ms.
+- The bar of 50 ms for definition, callers and code is not reached: 71 and 87 ms. On 30 December, with less load, one name takes 31 and 38 ms, and 0.2.19 took 37 and 44.
 - Cause 7 is not repaired, and a commit on a branch that is not selected still makes a snapshot. Its refs have readers (the list of branches, a branch asked by name, the trees of tags), so they must still be written.
 - Not measured: the repaired version in a container on a large lake.
