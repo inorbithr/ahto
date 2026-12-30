@@ -1,4 +1,4 @@
-// Package monitor runs HTTP and TCP checks that are kept as data in the saved settings
+// Package monitor runs HTTP, TCP and gRPC health checks that are kept as data in the saved settings
 // (monitors.items), on the gateway's one tick loop, and keeps each result as an 8-byte
 // sample in a fixed-size ring file per monitor (atlas/rfc/0057, atlas/prd/0016). The
 // service (MonitorService) lists, adds and removes monitors and reads their runs.
@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -30,9 +31,7 @@ import (
 const (
 	KindHTTP = "http"
 	KindTCP  = "tcp"
-	// kindGRPC is a kind a later ahto runs. This one keeps such a saved monitor and does
-	// not check it, so a step back to this version still starts (atlas/rfc/0057).
-	kindGRPC = "grpc"
+	KindGRPC = "grpc"
 )
 
 // The bounds of a monitor and of the loop (atlas/rfc/0057 section 2).
@@ -113,7 +112,7 @@ func (s Settings) Validate() error {
 	ids, names := map[string]bool{}, map[string]bool{}
 	for i := range s.Items {
 		it := s.Items[i]
-		if err := it.load(s.AllowPrivate); err != nil {
+		if err := it.normalize(s.AllowPrivate); err != nil {
 			errs = append(errs, fmt.Errorf("monitors.items[%d]: %s", i, status.Convert(err).Message()))
 			continue
 		}
@@ -151,39 +150,9 @@ func (it *Item) judgesAs(o *Item) bool {
 // maxRing is the most of it: at the shortest interval.
 const maxRing = uint32(Retention/time.Second) / MinInterval
 
-// later reports whether it is of a kind only a later ahto runs.
-func (it *Item) later() bool { return it.Kind == kindGRPC }
-
-// load is normalize for a monitor the settings hold: one of a later kind is paused, and
-// its target, which this ahto cannot read, is not checked.
-func (it *Item) load(allowPrivate bool) error {
-	if !it.later() {
-		return it.normalize(allowPrivate)
-	}
-	it.Paused = true
-	return it.fields(allowPrivate)
-}
-
 // normalize fills the defaults of it and checks every field. An error never repeats the
 // target: a URL may hold a secret.
 func (it *Item) normalize(allowPrivate bool) error {
-	if err := it.fields(allowPrivate); err != nil {
-		return err
-	}
-	host, _, err := it.endpoint()
-	if err != nil {
-		return err
-	}
-	if !it.Private || !allowPrivate {
-		if why := specialHost(host); why != "" {
-			return invalid("the target is a %s address: set private on the monitor and monitors.allow_private in the settings to reach it", why)
-		}
-	}
-	return nil
-}
-
-// fields is the part of normalize that does not read the target.
-func (it *Item) fields(allowPrivate bool) error {
 	it.Name = strings.TrimSpace(it.Name)
 	if n := len([]rune(it.Name)); n < 1 || n > MaxNameLen || strings.ContainsFunc(it.Name, func(r rune) bool { return r < ' ' || r == 0x7f }) {
 		return invalid("name is 1 to %d characters, no control characters", MaxNameLen)
@@ -219,6 +188,15 @@ func (it *Item) fields(allowPrivate bool) error {
 	}
 	if it.Private && !allowPrivate {
 		return status.Error(codes.FailedPrecondition, "monitor: private is set but monitors.allow_private is off")
+	}
+	host, _, err := it.endpoint()
+	if err != nil {
+		return err
+	}
+	if !it.Private || !allowPrivate {
+		if why := specialHost(host); why != "" {
+			return invalid("the target is a %s address: set private on the monitor and monitors.allow_private in the settings to reach it", why)
+		}
 	}
 	return nil
 }
@@ -261,9 +239,39 @@ func (it *Item) endpoint() (host, port string, err error) {
 			return "", "", invalid("a tcp target is host:port")
 		}
 		return h, p, nil
+	case KindGRPC:
+		_, h, p, _, ok := it.grpcTarget()
+		if !ok {
+			return "", "", invalid("a grpc target is grpc://host:port or, with TLS, grpcs://host:port, and /name behind it asks for one service: 1 to 200 letters, digits and . _ -")
+		}
+		if it.ExpectStatus != 0 {
+			return "", "", invalid("expect_status is for an http target")
+		}
+		return h, p, nil
 	}
-	return "", "", invalid("kind is %q or %q", KindHTTP, KindTCP)
+	return "", "", invalid("kind is %q, %q or %q", KindHTTP, KindTCP, KindGRPC)
 }
+
+// grpcTarget is the parts of a grpc target. A percent sign is refused with the rest of what a
+// URL may hold: nothing in it is read twice.
+func (it *Item) grpcTarget() (tls bool, host, port, service string, ok bool) {
+	rest, plain := strings.CutPrefix(it.Target, "grpc://")
+	if !plain {
+		if rest, tls = strings.CutPrefix(it.Target, "grpcs://"); !tls {
+			return false, "", "", "", false
+		}
+	}
+	hostport, service, named := strings.Cut(rest, "/")
+	host, port, err := net.SplitHostPort(hostport)
+	n, perr := strconv.Atoi(port)
+	if err != nil || perr != nil || n < 1 || n > 65535 || host == "" || strings.ContainsAny(hostport, "@%?# \\") || strings.ContainsFunc(hostport, unicode.IsControl) || named && !servicePattern.MatchString(service) {
+		return false, "", "", "", false
+	}
+	return tls, host, port, service, true
+}
+
+// servicePattern is a gRPC service name as a target may hold it.
+var servicePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}$`)
 
 // dest is where a check connects: the lower-cased host and the port, so every URL of one
 // server (path, case, explicit default port) is one destination. The key of the limit on
@@ -273,7 +281,11 @@ func (it *Item) dest() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return net.JoinHostPort(strings.TrimSuffix(strings.ToLower(h), "."), p), nil
+	n, err := strconv.Atoi(p) // ":0443" is ":443"
+	if err != nil {
+		return "", err
+	}
+	return net.JoinHostPort(strings.TrimSuffix(strings.ToLower(h), "."), strconv.Itoa(n)), nil
 }
 
 // specialHost says why a literal address, or localhost, is not a public one; "" for a

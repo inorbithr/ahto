@@ -1,6 +1,6 @@
 # Monitors
 
-A monitor checks an HTTP URL or a TCP `host:port` on a timer and says up or down. The gateway runs the
+A monitor checks an HTTP URL, a TCP `host:port` or a gRPC server on a timer and says up or down. The gateway runs the
 checks and keeps at least the last 14 days of results; people and agents read them through the API, MCP and
 `ahto monitor`. Design: [RFC 0057](../atlas/rfc/0057-monitors-checks-as-data-run-on-the-gateway-kept-as-a-rolling-series.md).
 
@@ -16,6 +16,23 @@ checks and keeps at least the last 14 days of results; people and agents read th
 A monitor needs an interval of 30 seconds or more, and a gateway holds at most 64 by default
 (`monitors.max`). A loopback, private or link-local address is refused unless the monitor sets `private`
 and the setting `monitors.allow_private` is on. A public gateway refuses every write.
+
+## What a monitor checks
+
+| Kind | Target | It passes when |
+|---|---|---|
+| HTTP | `https://example.com/healthz` | the answer to a GET is 2xx, or the expected status |
+| TCP | `example.com:5432` | the connection is made |
+| gRPC | `grpc://example.com:50051`, with TLS `grpcs://example.com:443` | the server answers `SERVING` to the standard health call, `grpc.health.v1.Health/Check` |
+
+For gRPC the port is always written. A service name behind it asks for that service alone:
+`grpcs://example.com:443/shop.v1.Cart`. A check makes one new connection, follows no proxy and checks the
+certificate against the system's roots. A server without a health service, or one that wants a sign-in for it, fails
+with the class `STATUS`. There is no expected status for this kind.
+
+```sh
+ahto monitor add cart grpcs://example.com:443/shop.v1.Cart --interval 60
+```
 
 ## Change and pause
 
@@ -79,8 +96,7 @@ is cut with `RESOURCE_EXHAUSTED` and the reason `watcher_too_slow`, and reconnec
 Each open watch counts against `protocol.limits.streams` like any long-lived stream. With no watcher the
 scheduler pays nothing for the feature.
 
-## A monitor from a newer ahto
+## Before you go back to an older ahto
 
-After a step back to an older ahto the settings can hold a monitor of the kind `grpc`, which this version
-cannot check yet. It is kept and shown as paused, and it is checked again after the update. Versions up to
-0.2.18 do not start with such a monitor: remove it before you go back to one of them.
+ahto 0.2.19 keeps a gRPC monitor, shows it as paused and checks it again after the update. Versions up to 0.2.18
+do not start with one: remove the gRPC monitors before you go back to one of them.

@@ -3,8 +3,8 @@ syntax = "proto3";
 // The monitor service: checks kept as data, run by the gateway, with up and down history
 // (atlas/rfc/0057-monitors-checks-as-data-run-on-the-gateway-kept-as-a-rolling-series.md).
 //
-// A monitor is a small record: what to check (an HTTP URL or a TCP host and port) and how
-// often. The gateway checks on a timer with at most 8 checks in flight, keeps each result
+// A monitor is a small record: what to check (an HTTP URL, a TCP host and port or a gRPC
+// server) and how often. The gateway checks on a timer with at most 8 checks in flight, keeps each result
 // as an 8-byte sample in a fixed-size file per monitor (14 days), and says up or down. A
 // monitor is down after fail_after misses in a row and up again after one pass. A run keeps
 // the time, pass or fail, latency, the HTTP status class and an error class; never a body,
@@ -145,6 +145,9 @@ enum MonitorKind {
   MONITOR_KIND_HTTP = 1;
   // A connect to host:port, closed at once.
   MONITOR_KIND_TCP = 2;
+  // The standard gRPC health call, grpc.health.v1.Health/Check. It passes when the answer
+  // is SERVING.
+  MONITOR_KIND_GRPC = 3;
 }
 
 // What a monitor says about its target now.
@@ -165,7 +168,7 @@ enum ErrorClass {
   ERROR_CLASS_REFUSED = 2;
   ERROR_CLASS_TIMEOUT = 3;
   ERROR_CLASS_TLS = 4;
-  // The HTTP status was not the expected one.
+  // The HTTP status was not the expected one, or the gRPC server did not say SERVING.
   ERROR_CLASS_STATUS = 5;
   // Slower than max_ms.
   ERROR_CLASS_SLOW = 6;
@@ -180,9 +183,10 @@ message Monitor {
   string id = 1;
   // At most 64 characters, unique.
   string name = 2;
-  // HTTP or TCP.
+  // HTTP, TCP or gRPC.
   MonitorKind kind = 3;
-  // http: a URL with no user, query or fragment; tcp: host:port. Empty for a caller who
+  // http: a URL with no user, query or fragment; tcp: host:port; grpc: grpc://host:port, or
+  // grpcs:// with TLS, and /name behind it to ask for one service. Empty for a caller who
   // may not read settings on a public gateway.
   string target = 4;
   // 30 to 86400.

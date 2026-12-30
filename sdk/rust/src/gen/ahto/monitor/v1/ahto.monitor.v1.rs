@@ -9,10 +9,11 @@ pub struct Monitor {
     /// At most 64 characters, unique.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
-    /// HTTP or TCP.
+    /// HTTP, TCP or gRPC.
     #[prost(enumeration="MonitorKind", tag="3")]
     pub kind: i32,
-    /// http: a URL with no user, query or fragment; tcp: host:port. Empty for a caller who
+    /// http: a URL with no user, query or fragment; tcp: host:port; grpc: grpc://host:port, or
+    /// grpcs:// with TLS, and /name behind it to ask for one service. Empty for a caller who
     /// may not read settings on a public gateway.
     #[prost(string, tag="4")]
     pub target: ::prost::alloc::string::String,
@@ -328,6 +329,9 @@ pub enum MonitorKind {
     Http = 1,
     /// A connect to host:port, closed at once.
     Tcp = 2,
+    /// The standard gRPC health call, grpc.health.v1.Health/Check. It passes when the answer
+    /// is SERVING.
+    Grpc = 3,
 }
 impl MonitorKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -339,6 +343,7 @@ impl MonitorKind {
             Self::Unspecified => "MONITOR_KIND_UNSPECIFIED",
             Self::Http => "MONITOR_KIND_HTTP",
             Self::Tcp => "MONITOR_KIND_TCP",
+            Self::Grpc => "MONITOR_KIND_GRPC",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -347,6 +352,7 @@ impl MonitorKind {
             "MONITOR_KIND_UNSPECIFIED" => Some(Self::Unspecified),
             "MONITOR_KIND_HTTP" => Some(Self::Http),
             "MONITOR_KIND_TCP" => Some(Self::Tcp),
+            "MONITOR_KIND_GRPC" => Some(Self::Grpc),
             _ => None,
         }
     }
@@ -398,7 +404,7 @@ pub enum ErrorClass {
     Refused = 2,
     Timeout = 3,
     Tls = 4,
-    /// The HTTP status was not the expected one.
+    /// The HTTP status was not the expected one, or the gRPC server did not say SERVING.
     Status = 5,
     /// Slower than max_ms.
     Slow = 6,

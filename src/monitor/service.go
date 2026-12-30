@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
-	"github.com/rs/zerolog/log"
 	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -89,11 +89,8 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 	}
 	for _, it := range o.Settings.Items {
-		if err := it.load(o.Settings.AllowPrivate); err != nil {
+		if err := it.normalize(o.Settings.AllowPrivate); err != nil {
 			return nil, err
-		}
-		if it.later() {
-			log.Warn().Str("monitor", it.ID).Str("kind", it.Kind).Msg("monitor: this ahto cannot check this kind yet: the monitor is kept, paused")
 		}
 		if err := s.run.Add(it); err != nil {
 			s.run.Close()
@@ -142,7 +139,8 @@ func toMap(it Item) (map[string]any, error) {
 	return m, yaml.Load(b, &m)
 }
 
-var kindToProto = map[string]monitorv1.MonitorKind{KindHTTP: monitorv1.MonitorKind_MONITOR_KIND_HTTP, KindTCP: monitorv1.MonitorKind_MONITOR_KIND_TCP}
+var kindToProto = map[string]monitorv1.MonitorKind{KindHTTP: monitorv1.MonitorKind_MONITOR_KIND_HTTP, KindTCP: monitorv1.MonitorKind_MONITOR_KIND_TCP,
+	KindGRPC: monitorv1.MonitorKind_MONITOR_KIND_GRPC}
 
 func (s *Service) isSaved(id string) bool {
 	s.smu.RLock()
@@ -230,6 +228,12 @@ func (s *Service) spec(ctx context.Context, p *monitorv1.Monitor) (Item, error) 
 		it.Kind = KindHTTP
 	case monitorv1.MonitorKind_MONITOR_KIND_TCP:
 		it.Kind = KindTCP
+	case monitorv1.MonitorKind_MONITOR_KIND_GRPC:
+		it.Kind = KindGRPC
+	}
+	// Not a rule of normalize: a TCP monitor saved before with such a host still loads.
+	if strings.ContainsFunc(it.Target, unicode.IsControl) {
+		return it, invalid("the target holds a control character")
 	}
 	return it, it.normalize(s.opts.Settings.AllowPrivate)
 }
@@ -307,9 +311,6 @@ func (s *Service) UpdateMonitor(ctx context.Context, req *monitorv1.UpdateMonito
 	old := m.item
 	if !s.isSaved(old.ID) {
 		return nil, status.Error(codes.FailedPrecondition, "monitor: a config file defines this monitor: change it there")
-	}
-	if old.later() {
-		return nil, status.Errorf(codes.FailedPrecondition, "monitor: this ahto cannot check the kind %q yet", old.Kind)
 	}
 	want, set := s.view(m, true), req.GetMonitor().ProtoReflect()
 	for _, p := range paths {
@@ -411,9 +412,6 @@ func (s *Service) RunOnce(ctx context.Context, req *monitorv1.RunOnceRequest) (*
 	m, err := s.one(req.GetId())
 	if err != nil {
 		return nil, err
-	}
-	if m.item.later() {
-		return nil, status.Errorf(codes.FailedPrecondition, "monitor: this ahto cannot check the kind %q yet", m.item.Kind)
 	}
 	tk, err := s.take(&m.item)
 	if err != nil {

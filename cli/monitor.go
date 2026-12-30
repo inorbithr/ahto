@@ -43,7 +43,7 @@ func MonitorCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:        "monitor",
 		Usage:       "list, add, change and remove the checks the gateway runs, and read their history",
-		Description: "A monitor checks an HTTP URL or a TCP host:port on a timer and says up or down. It is down after fail_after misses in a row and up again after one pass. The gateway runs the checks, so a running `ahto serve` is needed, at --listen or protocol.listen.",
+		Description: "A monitor checks an HTTP URL, a TCP host:port or a gRPC server on a timer and says up or down. It is down after fail_after misses in a row and up again after one pass. The gateway runs the checks, so a running `ahto serve` is needed, at --listen or protocol.listen.",
 		Category:    "Gateway",
 		Flags:       []ucli.Flag{gatewayFlag("host:port of the running gateway")},
 		Commands:    []*ucli.Command{monitorList(), monitorAdd(), monitorChange(), monitorPause("pause", "stop checking a monitor and keep its history", true), monitorPause("resume", "check a paused monitor again", false), monitorRemove(), monitorRun(), monitorRuns(), monitorSeries(), monitorSummary()},
@@ -182,7 +182,7 @@ func monitorPause(name, usage string, on bool) *ucli.Command {
 func monitorAdd() *ucli.Command {
 	return &ucli.Command{
 		Name: "add", Usage: "add a monitor", ArgsUsage: "<name> <url or host:port>",
-		Description: "A target that starts with http:// or https:// is an HTTP check, anything else a TCP check. The interval is at least 30 seconds. A loopback, private or link-local address needs --private and the setting monitors.allow_private.",
+		Description: "A target that starts with http:// or https:// is an HTTP check, one with grpc:// or grpcs:// (with TLS) asks a gRPC server for its health (/name behind the port asks for one service), anything else is a TCP check. The interval is at least 30 seconds. A loopback, private or link-local address needs --private and the setting monitors.allow_private.",
 		Flags:       append(monitorFlags(60), outputFlag()),
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			if cmd.Args().Len() != 2 {
@@ -190,8 +190,11 @@ func monitorAdd() *ucli.Command {
 			}
 			target := cmd.Args().Get(1)
 			kind := monitorv1.MonitorKind_MONITOR_KIND_TCP
-			if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+			switch scheme, _, _ := strings.Cut(target, "://"); scheme {
+			case "http", "https":
 				kind = monitorv1.MonitorKind_MONITOR_KIND_HTTP
+			case "grpc", "grpcs":
+				kind = monitorv1.MonitorKind_MONITOR_KIND_GRPC
 			}
 			m, err := monitorFields(cmd)
 			if err != nil {

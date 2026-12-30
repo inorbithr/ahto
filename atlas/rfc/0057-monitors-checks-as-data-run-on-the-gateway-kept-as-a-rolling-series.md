@@ -215,4 +215,42 @@ Diagram: art-7cffc952eeb7d20cd405 (artifacts/diagrams/changing-and-pausing-a-mon
 
 **Hot path.** The scan and the record of a check, against main 9b064413, best of three: 64 idle monitors 30 and 32 ns, 64 due 88 and 106 µs, one record 0.90 and 0.93 µs. No allocation in any of them.
 
-**Next, in the owner's order.** The gRPC kind; the last failed answer of a monitor, short and masked, and its times in parts; an expected line in the answer.
+**Next, in the owner's order.** The gRPC kind (next section); the last failed answer of a monitor, short and masked, and its times in parts; an expected line in the answer.
+
+## 29 December 2026: a gRPC health check
+
+Diagram: art-e5884f871949d92366df (artifacts/diagrams/a-grpc-health-check-as-a-monitor.json)
+
+**Asked.** The owner wants monitors to test more than HTTP and named gRPC. The scope is the smallest form: an address, a service name if wanted, TLS or not, and only the standard health call, `grpc.health.v1.Health/Check`. Up means the answer is `SERVING`. No other method, no metadata, no body, and no command as a check.
+
+**Found.**
+- `Kind` is `http` or `tcp` (`src/monitor/item.go`). `google.golang.org/grpc` with its health messages is already a direct module, and `src/light/health.go` already makes this call for the query service. No new dependency.
+- The settings refuse a field they do not know (`src/config/source.go`), and `Settings.Validate` refuses a kind it does not know. Tried with the program of 0.2.17: with one monitor of kind `grpc`, or with one unknown field in a monitor, `ahto serve` ends at its start. Somebody who adds a gRPC monitor and then goes back one release would have no gateway.
+
+**Decided.**
+1. **The address says everything, as for HTTP.** `grpc://host:port` is without TLS, `grpcs://host:port` with it, and `/name` behind it is the service asked for (`grpcs://api.example.com:443/shop.v1.Cart`). With no name the whole server is asked. So there is no new field in the settings, in `Monitor` or in the CLI; the only new value is `MONITOR_KIND_GRPC = 3`, kind `grpc`. `ahto monitor add` takes the kind from the scheme, as it does for `http://` and `https://`. A form with three inputs puts the address together itself.
+2. **What an address may hold.** A host and a port, both required (gRPC has no port of its own); a service name of 1 to 200 letters, digits, `.`, `_` and `-`, and no second `/`. No user, no query, no fragment, no percent-encoding: a secret there would be kept and shown. `expect_status` is refused for this kind, since it would be ignored without a word.
+3. **The same address rules.** The connection is made by the two dialers the other kinds use, so a special-purpose address is refused when it connects, after the name was resolved, and `private` with `monitors.allow_private` is the only way to one. The gRPC library gets no say in where it connects: the call's own dialer dials the host and the port of `Item.endpoint` and ignores the address the library hands it, so its name resolver, a `unix:` address and a proxy from the environment lead nowhere, also in later versions of it. `Item.endpoint` gives host and port, so the limit on out-of-schedule checks (one in 5 seconds for a destination, 10 in all) holds with no change.
+4. **One call on one fresh connection.** The dialer gives one connection for a check and refuses a second. The library would dial again by itself after a failure, and turning its retries off does not stop the first silent one (read in grpc 1.86.0), so a server could cause more connections than the limit counts. Never kept open, as for HTTP. The time limit covers resolving, connecting, TLS and the answer. An answer is at most 4 KB and its headers 16 KB. TLS is checked against the system's roots and the host's name; there is no switch to leave that out.
+5. **Why it failed.** The classes stay as they are, and no text of the server is kept or shown.
+
+   | What happened | Class |
+   | --- | --- |
+   | An answer other than `SERVING`; the service is not known there; no health service; the server wants a sign-in | `STATUS` |
+   | The address may not be reached | `BLOCKED_ADDRESS` |
+   | No such name, refused, a TLS fault, no answer in time | `DNS`, `REFUSED`, `TLS`, `TIMEOUT` |
+   | `SERVING`, but slower than `max_ms` | `SLOW` |
+   | Anything else, such as a server that does not speak gRPC | `OTHER` |
+
+   The library turns a failed connection into one status and drops the cause. So the dialer and the TLS step of the call note their own first error, and `classify` reads that one. `status_class` stays 0: it is a digit of an HTTP status.
+6. **A step back must not stop ahto, so this ships in two releases.** First, on its own, ahto learns the name of the kind: a saved monitor of kind `grpc` is kept, listed as paused, not checked, and can be removed (its own section, `Item.load`). A misspelt kind still stops the start. One release later comes the kind itself. Going back further than one release needs the gRPC monitors removed first, and the release notes and `docs/monitors.md` say so.
+
+**Left out.** Other methods, metadata, client certificates, a private certificate authority, the streaming `Watch` call, and naming the answer that came (that belongs to the wish for the whole status in a run).
+
+**Hot path.** The scan and the record do not change. The new cost is in the worker that makes the call: against a server on the same Mac 0.24 ms, 121 KB and 828 allocations a check, mostly the library setting up a client. An HTTP check takes 0.10 ms and a TCP check 0.05 ms, both as on main.
+
+**Read by the red team** on 29 December, before any code. Their two points are in 3 and 4: one connection for a check, and a dialer that knows its address itself. `STATUS` for "wants a sign-in" and "no health service" stays, it says less than the first digit of an HTTP status does. The service name may stand in the address; an error never repeats it, as with a URL.
+
+**Built** the same day, after 0.2.19 had shipped the first step. `probeGRPC` and `Item.grpcTarget` in `src/monitor`; the special case for a later kind is gone. TLS is the library's own, with the reason of a failure noted. Two rules more came with it: a name ends the address, so a lone `/` is refused, and a server that says itself that the time is up is `OTHER`, not `TIMEOUT`. Tests: `TestGRPCHealth` has a case for each row of the table and for answers and headers that are too large; `TestGRPCMakesOneConnection`, `TestGRPCUsesNoProxy`, `TestGRPCTargets`, `TestGRPCLeavesNothingOpen` (a thousand checks), `TestASavedGRPCMonitorRuns`.
+
+The review found three things, all repaired before the merge. The library stops connecting after 20 seconds of its own, so a monitor with a longer limit ended early as `OTHER`; the library gets the monitor's limit and five seconds more now, more so that the two do not race for the reason. A host with a control character is refused for gRPC, and for TCP when a monitor is added or changed (one saved before still loads). The limit of one check in five seconds counts the port as a number: `:0443` is `:443`.

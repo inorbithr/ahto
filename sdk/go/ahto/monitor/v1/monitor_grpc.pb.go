@@ -7,8 +7,8 @@
 // The monitor service: checks kept as data, run by the gateway, with up and down history
 // (atlas/rfc/0057-monitors-checks-as-data-run-on-the-gateway-kept-as-a-rolling-series.md).
 //
-// A monitor is a small record: what to check (an HTTP URL or a TCP host and port) and how
-// often. The gateway checks on a timer with at most 8 checks in flight, keeps each result
+// A monitor is a small record: what to check (an HTTP URL, a TCP host and port or a gRPC
+// server) and how often. The gateway checks on a timer with at most 8 checks in flight, keeps each result
 // as an 8-byte sample in a fixed-size file per monitor (14 days), and says up or down. A
 // monitor is down after fail_after misses in a row and up again after one pass. A run keeps
 // the time, pass or fail, latency, the HTTP status class and an error class; never a body,
