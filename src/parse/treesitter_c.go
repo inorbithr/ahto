@@ -91,8 +91,11 @@ static void *ahto_realloc(void *p, size_t n) {
 	return ahto_got(realloc(p, n), n);
 }
 
-static bool ahto_job_over(const ahto_job *j) {
-	return j->checks == 0 || ahto_held > j->most || (j->stop != NULL && __atomic_load_n(j->stop, __ATOMIC_RELAXED) != 0);
+// ahto_job_over keeps its answer: a parser that is told to stop gives memory back, and the last look has to
+// know that it was stopped, or half a file would pass for a whole one.
+static bool ahto_job_over(ahto_job *j) {
+	if (ahto_held > j->most || (j->stop != NULL && __atomic_load_n(j->stop, __ATOMIC_RELAXED) != 0)) j->checks = 0;
+	return j->checks == 0;
 }
 
 // ahto_ts_read hands out the source in pieces, and each one is a check: a scanner that reads

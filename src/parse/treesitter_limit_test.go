@@ -102,21 +102,32 @@ func TestParseStoppedAnywhere(t *testing.T) {
 	stopAnywhere(t, old, []byte(items))
 	// One comment over many pieces, with characters of three bytes that go over their ends.
 	stopAnywhere(t, old, []byte("// "+strings.Repeat("\u20ac", 4000)+"\n"+items))
-	// And at any size that the parser holds.
+	// And at any size that the parser holds: a file is given up or read whole, never cut where the limit was reached.
 	held := parseHeld
 	t.Cleanup(func() { parseHeld = held })
-	for most := int64(1); ; most += most/8 + 1 {
-		parseHeld = func(int) int64 { return most }
-		r := Parse("Rust", []byte(items), Options{Tables: true})
-		parseHeld = held
-		if next := Parse("Rust", []byte("fn a() {}\n"), Options{Tables: true}); next.Status != lake.ParseOK || len(next.Symbols) != 1 {
-			t.Fatalf("after a stop at %d bytes: status %s, %d symbols", most, next.Status, len(next.Symbols))
-		}
-		if r.Status == lake.ParseOK {
-			if most < 64<<10 {
-				t.Fatalf("the parse held only %d bytes", most)
+	for _, c := range []struct{ lang, src string }{{"Rust", items}, {"TypeScript", "let x = " + strings.Repeat("a<", 8000)}} {
+		whole := Parse(c.lang, []byte(c.src), Options{Nodes: true, Tables: true})
+		stops := 0
+		for most := int64(64 << 10); ; most += most/30 + 1 {
+			parseHeld = func(int) int64 { return most }
+			r := Parse(c.lang, []byte(c.src), Options{Nodes: true, Tables: true})
+			parseHeld = held
+			if next := Parse("Rust", []byte("fn a() {}\n"), Options{Tables: true}); next.Status != lake.ParseOK || len(next.Symbols) != 1 {
+				t.Fatalf("after a stop at %d bytes: status %s, %d symbols", most, next.Status, len(next.Symbols))
 			}
-			break
+			if strings.Contains(r.Error, "limit") {
+				stops++
+				continue
+			}
+			if len(r.Nodes) != len(whole.Nodes) || r.Error != whole.Error {
+				t.Fatalf("%s, a limit of %d bytes: %d nodes (%s), and %d without it", c.lang, most, len(r.Nodes), r.Error, len(whole.Nodes))
+			}
+			if most > 64<<20 {
+				break
+			}
+		}
+		if stops < 20 {
+			t.Errorf("%s: only %d stops", c.lang, stops)
 		}
 	}
 }
@@ -124,7 +135,7 @@ func TestParseStoppedAnywhere(t *testing.T) {
 // A source whose tokens the parser can read in several ways, or has to keep until the end, is given up at the limit for
 // its memory. The next file is read as ever.
 func TestParseHeld(t *testing.T) {
-	const size = 512 << 10 // each form would hold far more than its limit, as the size of a block differs between systems
+	const size = 512 << 10 // each form would hold more than three times its limit
 	for _, c := range []struct{ lang, before, unit, after, honest string }{
 		{"C++", "", "a<", "", "int f() { return 1; }\n"}, {"C++", "int x = ", "(a)(", "", "int f() { return 1; }\n"},
 		{"TypeScript", "let x = ", "a<", "", "function f(): number { return 1; }\n"},
