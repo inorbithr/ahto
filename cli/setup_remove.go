@@ -110,7 +110,7 @@ func (s *agentSetup) recordEntry(agent string) error {
 
 func (s *agentSetup) entryKey(agent, scope string) string {
 	if scope == "local" {
-		return agent + ":" + s.folder()
+		return agent + ":" + s.localRoot()
 	}
 	return agent
 }
@@ -164,7 +164,7 @@ func (s *agentSetup) remove(only []string) error {
 	}
 	if len(only) == 0 || slices.Contains(only, "claude") {
 		for _, k := range slices.Sorted(maps.Keys(rec.Entries)) {
-			if dir, ok := strings.CutPrefix(k, "claude:"); ok && dir != s.folder() {
+			if dir, ok := strings.CutPrefix(k, "claude:"); ok && dir != s.localRoot() {
 				s.say("claude: ahto setup also wrote an ahto server for the folder %s only; run ahto setup --remove there", dir)
 			}
 		}

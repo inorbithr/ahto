@@ -72,6 +72,8 @@ ahto inspect --ast HEAD:main.go   # the syntax tree of a source file
 ```
 
 `history` follows first parents, like `git log --first-parent --no-renames -- <path>`.
+The `history` and `owner` sections of the `explain_symbol` tool also go on at the path a file had before a commit moved
+it without an edit; a file that was edited in the same commit starts there.
 `files` and `history` pick the only repository in the lake, or take `--repo`.
 
 Every command prints a table by default; `-o json`, `-o jsonl` and `-o csv` give machine

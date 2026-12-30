@@ -523,6 +523,13 @@ status, one inside the answer and a restart; all three fail without the change.
 
 ## 29 December 2026: setup without skills, and a removal that takes back what setup wrote
 
+**2026-12-29, after 0.2.19: a dry run signs in nowhere.** `ahto setup --dry-run` runs no headers helper that an entry has, and it does not start Claude Code:
+`claude mcp get` connects to the server. It reads the entry from Claude Code's own files (the folder's, the project's `.mcp.json`, the person's) and says that the helper was not tried. A
+file it cannot read is an error. Of several `.mcp.json` the nearest that names ahto counts. One that the person has not approved yet counts here, and not for Claude Code. An entry for
+one folder is looked up under the root of its repository, where Claude Code keeps it, for a linked worktree the main repository's (`git.MainRoot`; the bare folder when that is bare), by its real path. Before, a run from a folder below the root or through a link did
+not see somebody else's headers helper there and replaced it. Tests: `TestSetupDryRunSignsInNowhere`, `TestSetupDryRunSaysAFileItCannotRead`,
+`TestSetupDryRunPassesAProjectFileWithoutAhto`, `TestSetupLocalEntryFromEveryWayIn`, `TestMainRoot`.
+
 Diagram: art-f78571f5faa4a089dd3f (artifacts/diagrams/ahto-setup-takes-back-what-it-wrote.json)
 
 **Asked.** An app that connects the agents through `ahto setup` and brings its own skills needs two things: a run that

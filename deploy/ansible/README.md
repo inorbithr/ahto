@@ -22,7 +22,7 @@ inventory.example.ini         placeholder host; keep your real inventory out of 
 
 ```sh
 cd deploy/ansible
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install --no-deps -r requirements.yml   # needs git
 cp inventory.example.ini inventory.ini      # your host; git ignores this file
 ansible-playbook -i inventory.ini playbooks/ahto.yml -e ahto_domain=demo.example.org
 ```
@@ -268,7 +268,9 @@ Edit the unit, the Caddyfile or the config in `roles/ahto/templates/` (or a vari
 Make `roles/<name>/` with `defaults`, `tasks`, `handlers`, `meta` and a playbook in `playbooks/`.
 `mise run deploy:ansible` lints everything under `playbooks`, `roles` and `tests` (yamllint and
 ansible-lint, production profile), so there is nothing to register. Pin any new collection in
-`requirements.yml` to the latest release that day.
+`requirements.yml` to the commit of its latest release that day. It comes from its own repository, so
+that no deploy waits for galaxy.ansible.com. `--no-deps` keeps `ansible-galaxy` from asking there: when
+a collection needs another one, add that one too.
 
 ## Checks
 

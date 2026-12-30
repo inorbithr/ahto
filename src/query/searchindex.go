@@ -69,6 +69,9 @@ type sizer struct {
 	reserve  func(int64) bool
 }
 
+// fits is whether n more bytes stay within the limit.
+func (s *sizer) fits(n int64) bool { return s.limit <= 0 || s.n+n <= s.limit }
+
 func (s *sizer) add(n int) error {
 	s.n += int64(n)
 	if s.limit > 0 && s.n > s.limit {
@@ -106,6 +109,14 @@ func (r *Repo) SearchIndexStamp(ctx context.Context, head git.OID) (string, erro
 	return fmt.Sprintf("%v.%v.%d", res.Rows[0][0], res.Rows[0][1], n), nil
 }
 
+const (
+	// symbolBytes is what the index counts for a symbol beside its texts.
+	symbolBytes = 176
+	// symbolsAtOnce is about how many symbols one query of a build reads: DuckDB holds its whole
+	// result and a join over them, 2.8 GB for the 6 million of torvalds/linux.
+	symbolsAtOnce = 500_000
+)
+
 // BuildSearchIndex reads the files, symbols and first-parent commits of head. When the rows
 // hold more than limit bytes (0 is no limit), or when reserve (nil is none) refuses the bytes
 // held so far, it returns an index with TooBig set.
@@ -114,7 +125,7 @@ func (r *Repo) BuildSearchIndex(ctx context.Context, head git.OID, limit int64, 
 	x := &SearchIndex{}
 	err := r.buildFiles(ctx, x, head, sz)
 	if err == nil {
-		err = r.buildSymbols(ctx, x, head, sz)
+		err = r.buildSymbols(ctx, x, head, sz, symbolsAtOnce)
 	}
 	if err == nil {
 		err = r.buildHistory(ctx, x, head, sz)
@@ -145,7 +156,7 @@ FROM (SELECT path, oid, mode, kind FROM ` + from + `) f WHERE kind IN ('file', '
 	})
 }
 
-func (r *Repo) buildSymbols(ctx context.Context, x *SearchIndex, head git.OID, sz *sizer) error {
+func (r *Repo) buildSymbols(ctx context.Context, x *SearchIndex, head git.OID, sz *sizer, atOnce int64) error {
 	from, args, err := r.filesOf(ctx, head)
 	if err != nil {
 		return err
@@ -154,10 +165,28 @@ func (r *Repo) buildSymbols(ctx context.Context, x *SearchIndex, head git.OID, s
 	if err != nil {
 		return err
 	}
-	q := `SELECT s.name, s.kind, s.container, f.path, s.start_line, s.signature, ` + exp + `, ` + DeclLineSQL("s") + `, f.oid
-FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid WHERE f.path IS NOT NULL`
+	joined := `(SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid WHERE f.path IS NOT NULL`
+	res, err := r.e.SQL(ctx, "SELECT count(*) FROM "+joined, args...)
+	if err != nil {
+		return err
+	}
+	n := res.Rows[0][0].(int64)
+	if !sz.fits(n * symbolBytes) {
+		return errSearchIndexBig // seen from the count, before the symbols go through memory
+	}
+	buckets := 1
+	for buckets < MaxBlobBuckets && n > int64(buckets)*atOnce {
+		buckets *= 2
+	}
+	// The end of a doc comment is read only for a symbol without name_line (an older parse).
+	q := func(b BlobRange) string {
+		return `WITH m AS (SELECT s.name, s.kind, s.container, f.path, s.start_line, s.name_line, s.signature, ` + exp + ` AS exported, s.blob_oid, s.idx
+  FROM ` + joined + ` AND ` + b.SQL("s.blob_oid") + `)
+SELECT name, kind, container, path, start_line, signature, exported, ` + DeclLineFromSQL("m", "dc.l") + `, m.blob_oid
+FROM m LEFT JOIN (` + DocEndSQL("SELECT blob_oid, idx FROM m WHERE name_line IS NULL") + `) dc ON dc.blob_oid = m.blob_oid AND dc.symbol_idx = m.idx`
+	}
 	blobs := map[string]string{}
-	return r.e.Each(ctx, q, args, func(row []any) error {
+	add := func(row []any) error {
 		s := idxSymbol{name: row[0].(string), kind: row[1].(string), container: text(row[2]), path: row[3].(string), signature: text(row[5]), exported: 2}
 		blob := row[8].(string)
 		if b, ok := blobs[blob]; ok {
@@ -181,8 +210,14 @@ FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oi
 			s.lowFull = lowerSQL(*s.container+".") + s.lowName
 		}
 		x.symbols = append(x.symbols, s)
-		return sz.add(len(s.name)*2 + len(s.lowFull) + len(s.kind) + len(s.path) + len(deref(s.container)) + len(deref(s.signature)) + 176)
-	})
+		return sz.add(len(s.name)*2 + len(s.lowFull) + len(s.kind) + len(s.path) + len(deref(s.container)) + len(deref(s.signature)) + symbolBytes)
+	}
+	for _, b := range BlobBuckets(buckets) {
+		if err := r.e.Each(ctx, q(b), args, add); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // noreplyAddr is whether email is a forge noreply address (GitHub or GitLab), the one

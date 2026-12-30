@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/inorbithr/ahto/skills"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -455,7 +458,11 @@ func (s *agentSetup) register(agent string) (bool, error) {
 		return s.refresh(agent)
 	}
 	if s.dry {
-		s.say("%s: would add the MCP server ahto at %s with %s", agent, s.endpoint(), s.authName())
+		from := ""
+		if agent == "claude" {
+			from = " (its files name none; a dry run does not start Claude Code)"
+		}
+		s.say("%s: would add the MCP server ahto at %s with %s%s", agent, s.endpoint(), s.authName(), from)
 		return false, nil
 	}
 	tok := s.writeToken()
@@ -526,7 +533,7 @@ func (s *agentSetup) addArgs(agent, tok, scope string) []string {
 // be read back; with identity off, the current write token). It is replaced in its own scope.
 func (s *agentSetup) refresh(agent string) (bool, error) {
 	keep := func(why string) (bool, error) {
-		s.say("%s: already has an MCP server named ahto; left it as it is%s", agent, why)
+		s.say("%s: already has an MCP server named ahto; left it as it is%s", agent, printable(why))
 		return false, nil
 	}
 	if agent != "claude" {
@@ -541,15 +548,24 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 	}
 	stale := s.staleTools(e.url)
 	if e.url != s.url && e.url != s.endpoint() && !stale {
-		return keep(" (it points at " + e.url + ", not " + s.url + ")")
+		return keep(" (it points at " + cmp.Or(e.written, e.url) + ", not " + s.url + ")")
 	}
 	refused := ""
 	if h := s.keptHelper(e.scope); s.identity && h != "" {
 		// One handshake with the helper as it stands. Only the gateway's refusal counts, and
 		// only a helper ahto wrote is replaced for it: someone else's helper is kept, with the
 		// line to run, and a helper that did not run is kept and reported.
+		// A dry run makes none: it changes nothing and signs in nowhere.
 		kind, why := s.checkHelper(h)
-		refusal, failure := s.probeHelper(h, e.url)
+		untried, refusal, failure := "", "", ""
+		if s.dry {
+			untried = "; not tried in a dry run, and a run replaces one of ahto's that the gateway refuses"
+			if kind == helperOther {
+				untried = "; not tried in a dry run"
+			}
+		} else {
+			refusal, failure = s.probeHelper(h, e.url)
+		}
 		switch {
 		case failure != "" && s.agent != nil && (kind != helperOther || ahtoShaped(h)):
 			// A helper ahto wrote that does not run (a node key the network revoked, a container
@@ -562,14 +578,14 @@ func (s *agentSetup) refresh(agent string) (bool, error) {
 			return keep(" (it has a headers helper, kept: " + why + "; the gateway refuses it: " + refusal +
 				"; to replace it, run claude mcp remove ahto --scope " + e.scope + " and then ahto setup again)")
 		case kind == helperOther || (kind == helperOtherRole && refusal == ""):
-			return keep(" (it has a headers helper, kept: " + why + ")")
+			return keep(" (it has a headers helper, kept: " + why + untried + ")")
 		case refusal != "":
 			if s.agent == nil {
 				return keep(" (its headers helper was refused: " + refusal + "; --agent-role owner signs in with the node's key, which an agent never gets, so run setup again with an agent role)")
 			}
 			refused = "was refused: " + refusal
 		case kind == helperCurrent && !stale:
-			return keep(" (it already has a headers helper)")
+			return keep(" (it already has a headers helper" + untried + ")")
 		}
 	}
 	tok := ""
@@ -846,6 +862,9 @@ func (s *agentSetup) roleArgs() []string {
 // keptHelper is the headersHelper of Claude Code's ahto server in scope, read from its
 // config file (claude mcp get does not show it). "" for none or a file that cannot be read.
 func (s *agentSetup) keptHelper(scope string) string {
+	if scope == "project" { // a file the project shares: setup neither runs nor replaces its helper
+		return ""
+	}
 	e, _ := s.entry("claude", scope)
 	h, _ := e["headersHelper"].(string)
 	return h
@@ -854,7 +873,11 @@ func (s *agentSetup) keptHelper(scope string) string {
 // folder is the folder a local-scope entry belongs to.
 func (s *agentSetup) folder() string {
 	if s.cwd == "" {
+		// os.Getwd answers the shell's PWD, links and all; Claude Code keeps its entries under the real path.
 		s.cwd, _ = os.Getwd()
+		if p, err := filepath.EvalSymlinks(s.cwd); err == nil {
+			s.cwd = p
+		}
 	}
 	return s.cwd
 }
@@ -881,6 +904,8 @@ func (s *agentSetup) entry(agent, scope string) (map[string]any, error) {
 			if path, key = s.jsonAgent(agent); path == "" {
 				return nil, nil
 			}
+		} else if scope == "project" {
+			return s.projectEntry()
 		}
 		b, err := readIfAny(path)
 		if err != nil || !bytes.Contains(b, []byte(`"ahto"`)) { // a file without it need not be plain JSON
@@ -891,7 +916,7 @@ func (s *agentSetup) entry(agent, scope string) (map[string]any, error) {
 		}
 		if scope == "local" {
 			p, _ := m["projects"].(map[string]any)
-			m, _ = p[s.folder()].(map[string]any)
+			m, _ = p[s.localRoot()].(map[string]any)
 		}
 	}
 	servers, _ := m[key].(map[string]any)
@@ -1081,8 +1106,68 @@ func redirected(scheme string) error {
 // project), its URL and its fixed headers. A headersHelper is not shown.
 type claudeEntry struct {
 	scope, url string
+	written    string // the url as the file has it, when that was read: what is shown, since url may hold a value of the environment
 	headers    map[string]string
 }
+
+// envInURL is what Claude Code fills in from the environment: ${NAME} and ${NAME:-default}, not a bare $NAME.
+var envInURL = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}`)
+
+// claudeFromFiles fills claudeEntry from Claude Code's own files, in the order Claude Code takes them. A dry run
+// asks no `claude mcp get`: that connects to the server, with the entry's headers.
+func (s *agentSetup) claudeFromFiles() (bool, error) {
+	for _, scope := range []string{"local", "project", "user"} {
+		m, err := s.entry("claude", scope)
+		if err != nil {
+			return false, fmt.Errorf("a dry run does not start Claude Code, and its file cannot be read: %w", err)
+		}
+		if m == nil {
+			continue
+		}
+		e := claudeEntry{scope: scope, headers: map[string]string{}}
+		e.written, _ = m["url"].(string)
+		e.url = envInURL.ReplaceAllStringFunc(e.written, func(v string) string {
+			name, def, _ := strings.Cut(v[2:len(v)-1], ":-")
+			return cmp.Or(os.Getenv(name), def)
+		})
+		h, _ := m["headers"].(map[string]any)
+		for k, v := range h {
+			e.headers[k], _ = v.(string)
+		}
+		s.claudeEntry = e
+		return true, nil
+	}
+	s.claudeEntry = claudeEntry{}
+	return false, nil
+}
+
+// projectEntry is the ahto server of the nearest .mcp.json that names one, from the folder upwards, as Claude Code takes
+// it. Claude Code leaves it out until the person has approved it; the files do not say that in one place, so this does not look.
+func (s *agentSetup) projectEntry() (map[string]any, error) {
+	for dir := s.folder(); ; dir = filepath.Dir(dir) {
+		path := filepath.Join(dir, ".mcp.json")
+		b, err := readIfAny(path)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Contains(b, []byte(`"ahto"`)) {
+			m, err := parseJSON(path, b)
+			if err != nil {
+				return nil, err
+			}
+			servers, _ := m["mcpServers"].(map[string]any)
+			if e, _ := servers["ahto"].(map[string]any); e != nil {
+				return e, nil
+			}
+		}
+		if dir == filepath.Dir(dir) {
+			return nil, nil
+		}
+	}
+}
+
+// localRoot is the folder Claude Code keeps an entry of the local scope under.
+func (s *agentSetup) localRoot() string { return git.MainRoot(s.folder()) }
 
 func parseClaudeGet(out string) claudeEntry {
 	e := claudeEntry{headers: map[string]string{}}
@@ -1116,6 +1201,9 @@ func parseClaudeGet(out string) claudeEntry {
 func (s *agentSetup) has(agent string) (bool, error) {
 	switch agent {
 	case "claude":
+		if s.dry {
+			return s.claudeFromFiles()
+		}
 		out, err := s.capture("claude", "mcp", "get", "ahto")
 		s.claudeEntry = parseClaudeGet(out)
 		return err == nil, nil
@@ -1345,7 +1433,7 @@ func (s *agentSetup) registerProxy(agent string, has bool) (bool, error) {
 			return false, err
 		}
 		keep := func(why string) (bool, error) {
-			s.say("%s: already has an MCP server named ahto; left it as it is%s", agent, why)
+			s.say("%s: already has an MCP server named ahto; left it as it is%s", agent, printable(why))
 			return false, nil
 		}
 		switch {

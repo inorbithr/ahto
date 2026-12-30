@@ -1213,7 +1213,7 @@ QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER
 	p.sql("v", `SELECT vs.pos, vs.path, vs.kind, vs.container, vs.signature, vs.body_hash, vs.start_line, `+query.DeclLineFromSQL("vs", "dc.l")+` AS line, vs.end_line
 FROM v_s vs LEFT JOIN v_dc dc ON dc.blob_oid = vs.blob_oid AND dc.symbol_idx = vs.idx`)
 	p.sql("k", `SELECT DISTINCT path, kind, container FROM v`)
-	p.sql("w", `SELECT h.commit_oid, h.pos, h.path, h.author_name, h.author_email, h.author_ts, h.subject, k.kind, k.container,
+	p.sql("w", `SELECT h.commit_oid, h.pos, h.path, h.at_path, h.author_name, h.author_email, h.author_ts, h.subject, k.kind, k.container,
   v.signature, v.body_hash, v.start_line, v.line, v.end_line, v.pos IS NOT NULL AS present
 FROM h JOIN k ON k.path = h.path
 LEFT JOIN v ON v.pos = h.pos AND v.path = h.path AND v.kind = k.kind AND v.container IS NOT DISTINCT FROM k.container`)
@@ -1395,7 +1395,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	if hist {
 		// h is the history of the definitions' own files, their paths written into the
 		// query as constants, so the scan of the changes reads only their row groups.
-		h, err := r.ChangesOfPathsQuery(ctx, c, d.paths)
+		h, err := r.ChangesOfFilesQuery(ctx, c, d.paths)
 		if err != nil {
 			return "", nil, err
 		}
@@ -1445,7 +1445,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     UNION ALL SELECT path, line, "user", 0, false FROM refs GROUP BY path, line, "user", start_byte)
   WHERE ` + isTest("path") + ` GROUP BY path, test`,
 		"history": `
-  SELECT 7, 'history', path, line, ` + query.HideEmailsSQL("author_name") + `,
+  SELECT 7, 'history', at_path, line, ` + query.HideEmailsSQL("author_name") + `,
     change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
     row_number() OVER (ORDER BY pos, path, kind, container, commit_oid) FROM x LEFT JOIN bd USING (commit_oid) WHERE ` + isChange,
 		"owner": `

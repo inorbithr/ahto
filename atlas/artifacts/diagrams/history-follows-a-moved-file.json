@@ -1,0 +1,98 @@
+{
+  "artifact": "art-062294aa7c0c9fc36fcb",
+  "edges": [
+    {
+      "from": "ask",
+      "label": "first",
+      "state": "new",
+      "style": "call",
+      "to": "span"
+    },
+    {
+      "from": "span",
+      "label": "reads",
+      "state": "new",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "span",
+      "label": "paths",
+      "state": "new",
+      "style": "flow",
+      "to": "hist"
+    },
+    {
+      "from": "hist",
+      "label": "reads",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "hist",
+      "label": "then",
+      "style": "flow",
+      "to": "ans"
+    }
+  ],
+  "height": 336,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "history or owner asked",
+      "h": 60,
+      "id": "ask",
+      "kind": "agent",
+      "name": "explain_symbol",
+      "w": 190,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "added here, deleted there, same content",
+      "h": 60,
+      "id": "span",
+      "kind": "app",
+      "name": "Follow moves",
+      "state": "new",
+      "w": 280,
+      "x": 290,
+      "y": 120
+    },
+    {
+      "detail": "at each path, for its time",
+      "h": 60,
+      "id": "hist",
+      "kind": "app",
+      "name": "File history",
+      "state": "changed",
+      "w": 210,
+      "x": 650,
+      "y": 120
+    },
+    {
+      "detail": "path, content id, commit",
+      "h": 60,
+      "id": "lake",
+      "kind": "db",
+      "name": "Changes in the lake",
+      "w": 210,
+      "x": 460,
+      "y": 260
+    },
+    {
+      "detail": "the path of that time in each row",
+      "h": 60,
+      "id": "ans",
+      "kind": "file",
+      "name": "Answer",
+      "state": "changed",
+      "w": 240,
+      "x": 940,
+      "y": 120
+    }
+  ],
+  "text": "explain_symbol (history or owner asked)\nFollow moves (added here, deleted there, same content) (new)\nFile history (at each path, for its time) (changed)\nChanges in the lake (path, content id, commit)\nAnswer (the path of that time in each row) (changed)\nexplain_symbol → Follow moves: first (new)\nFollow moves → Changes in the lake: reads (new)\nFollow moves → File history: paths (new)\nFile history → Changes in the lake: reads\nFile history → Answer: then",
+  "title": "The history of a function goes on where its file was moved",
+  "width": 1196
+}

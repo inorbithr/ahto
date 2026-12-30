@@ -36,5 +36,5 @@ inv=$(mktemp)
 trap 'rm -f "$inv"' EXIT
 printf '[ahto]\n%s ansible_user=%s\n' "$host" "$user" >"$inv"
 
-ansible-galaxy collection install -r requirements.yml >/dev/null
+ansible-galaxy collection install --no-deps -r requirements.yml >/dev/null
 exec ansible-playbook -i "$inv" playbooks/ahto.yml ${DOMAIN:+-e "ahto_domain=$DOMAIN"} "$@"
