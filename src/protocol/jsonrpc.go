@@ -203,7 +203,7 @@ func collectedSchema(item map[string]any) map[string]any {
 		"properties": map[string]any{
 			"items":     map[string]any{"type": "array", "items": item},
 			"truncated": map[string]any{"type": "boolean"},
-			"reason":    map[string]any{"type": "string", "enum": []any{"max_items", "timeout"}},
+			"reason":    map[string]any{"type": "string", "enum": []any{"max_items", "max_bytes", "timeout"}},
 		},
 	}
 }

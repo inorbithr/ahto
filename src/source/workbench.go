@@ -353,7 +353,15 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 		if err != nil {
 			return nil, err
 		}
+		done, err := s.place(ctx, s.pasts, false)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 		b, err := s.runner.Blame(ctx, dir, commit, o.Path)
+		if errors.Is(err, git.ErrBlameTooLarge) {
+			return nil, status.Errorf(codes.ResourceExhausted, "the blame of %s at %s is larger than an answer", o.Path, commit)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()

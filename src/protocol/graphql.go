@@ -265,7 +265,7 @@ func (b *gqlBuilder) collected(md protoreflect.MessageDescriptor) *graphql.Objec
 		Fields: graphql.Fields{
 			"items":     &graphql.Field{Type: graphql.NewList(b.object(md))},
 			"truncated": &graphql.Field{Type: graphql.Boolean, Description: "The stream had more."},
-			"reason":    &graphql.Field{Type: graphql.String, Description: `Why it was cut: "max_items" or "timeout".`},
+			"reason":    &graphql.Field{Type: graphql.String, Description: `Why it was cut: "max_items", "max_bytes" or "timeout".`},
 		},
 	})
 	b.out[key] = o

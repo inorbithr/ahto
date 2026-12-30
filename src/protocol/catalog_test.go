@@ -225,6 +225,15 @@ func TestStreamLimits(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(text(t, res)), &got) != nil || len(got.Items) != 2 || !got.Truncated {
 		t.Errorf("mcp: %+v, %v", res, err)
 	}
+	// The bytes of the items have a limit too. The test is not parallel: it lowers it.
+	before := maxCollected
+	maxCollected = 1
+	t.Cleanup(func() { maxCollected = before })
+	answer.Result = Collected{}
+	_, body = rpc(t, url, `{"jsonrpc":"2.0","id":2,"method":"base.Watch","params":{"count":5,"interval_ms":1}}`)
+	if err := json.Unmarshal([]byte(body), &answer); err != nil || len(answer.Result.Items) != 1 || !answer.Result.Truncated || answer.Result.Reason != "max_bytes" {
+		t.Errorf("over the bytes: %s, %v", body, err)
+	}
 }
 
 func TestSurfaces(t *testing.T) {

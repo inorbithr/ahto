@@ -44,10 +44,14 @@ func (g *Gateway) toolHint(rpc *transcode.Rpc, req proto.Message, err error) err
 	return status.Errorf(codes.NotFound, "%s is a tool, not a function: call it directly; function_list names the functions", name)
 }
 
+// maxCollected is the bytes after which a collected answer ends: it is held whole, and each of its items may have
+// MaxBodyBytes. A variable for the test.
+var maxCollected = 32 << 20
+
 // Collected is the answer of Call for a server stream.
 type Collected struct {
 	Items []json.RawMessage `json:"items"`
-	// Truncated says the stream had more: Reason is "max_items" or "timeout".
+	// Truncated says the stream had more: Reason is "max_items", "max_bytes" (maxCollected) or "timeout".
 	Truncated bool   `json:"truncated"`
 	Reason    string `json:"reason,omitempty"`
 }
@@ -96,10 +100,14 @@ func (g *Gateway) Call(ctx context.Context, surface string, rpc *transcode.Rpc, 
 	}
 	defer stream.Close()
 
-	res := Collected{Items: []json.RawMessage{}}
+	res, size := Collected{Items: []json.RawMessage{}}, 0
 	for {
 		if len(res.Items) == limits.MaxItems {
 			res.Truncated, res.Reason = true, "max_items"
+			break
+		}
+		if size >= maxCollected {
+			res.Truncated, res.Reason = true, "max_bytes"
 			break
 		}
 		out, err := stream.Recv()
@@ -122,6 +130,7 @@ func (g *Gateway) Call(ctx context.Context, surface string, rpc *transcode.Rpc, 
 			return nil, err
 		}
 		res.Items = append(res.Items, raw)
+		size += len(raw)
 	}
 	return json.Marshal(res)
 }

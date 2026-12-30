@@ -506,6 +506,14 @@ func TestStreamBlob(t *testing.T) {
 	if _, err := s.Blob(t.Context(), id("HEAD:large"), 0); err != nil || string(larger) != strings.Repeat("y", 2<<20) {
 		t.Errorf("the next read changed the bytes of the one before: %v", err)
 	}
+	for rev, want := range map[string]string{"HEAD:larger": "yyy", "HEAD:small": "123"} {
+		if b, err := s.Head(t.Context(), id(rev), 3); err != nil || string(b) != want {
+			t.Errorf("the start of %s: %q, %v", rev, b, err)
+		}
+	}
+	if b, err := s.Head(t.Context(), id("HEAD:small"), 9); err != nil || string(b) != "12345" {
+		t.Errorf("the start of a shorter one: %q, %v", b, err)
+	}
 	if _, err := s.Blob(t.Context(), id("HEAD^{tree}"), 0); !errors.Is(err, ErrNotBlob) {
 		t.Errorf("a tree: %v", err)
 	}

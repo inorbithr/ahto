@@ -117,6 +117,27 @@ func (s *Stream) Blob(ctx context.Context, id OID, most int64) ([]byte, error) {
 	return data, nil
 }
 
+// Head is the first bytes of a blob of any size, at most most. The rest is read past and never held.
+func (s *Stream) Head(ctx context.Context, id OID, most int64) ([]byte, error) {
+	var head []byte
+	err := s.round(ctx, "contents", []OID{id}, func(int) error {
+		info, err := s.header(id)
+		if err != nil {
+			return err
+		}
+		head = make([]byte, min(info.Size, most))
+		_, err = io.ReadFull(s.out, head)
+		if err == nil {
+			_, err = io.CopyN(io.Discard, s.out, info.Size-int64(len(head))+1) // and the newline after it
+		}
+		if err != nil {
+			return s.fail(fmt.Errorf("git: cat-file: reading %s: %w", id, err))
+		}
+		return nil
+	})
+	return head, err
+}
+
 // Each reads the objects ids names, in order, flushing every 1,000 commands. For each it
 // asks for the info first; when want says so it reads the contents too. fn gets the info
 // and the contents, or nil contents when want said no. The contents are only valid during

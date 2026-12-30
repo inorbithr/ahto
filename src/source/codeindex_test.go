@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -211,5 +213,84 @@ func TestCodeIndexTooBigStopsAtLimit(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the build did not end at its limit: it waits for a git nobody reads")
+	}
+}
+
+// TestCodeIndexLargeFile: of a file over an eighth of the limit of the index only the start is read. A binary one leaves the index as it is,
+// a text makes the search go on without it. Not parallel: it counts what the process allocates.
+func TestCodeIndexLargeFile(t *testing.T) {
+	r, _, _ := codeIndexFixture(t)
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.go", "package a\n", "a small file")
+	const size, limit = 32 << 20, 128 << 20
+	gittest.Commit(t, w, "large.bin", "\x00"+strings.Repeat("a", size), "a large binary file")
+	build := func() (*codeIndex, uint64) {
+		t.Helper()
+		dir, head := gittest.Bare(t, w), git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		x, err := buildCodeIndex(t.Context(), r, dir, head, limit, nil)
+		runtime.ReadMemStats(&after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x, after.TotalAlloc - before.TotalAlloc
+	}
+	x, took := build()
+	if _, ok := x.textOf("a.go"); !ok || x.tooBig {
+		t.Errorf("beside a large binary file: too big %v, a.go in the index %v", x.tooBig, ok)
+	}
+	if _, ok := x.textOf("large.bin"); ok {
+		t.Error("the binary file is in the index")
+	}
+	if took > size/2 {
+		t.Errorf("a file of %d bytes took %d", size, took)
+	}
+	gittest.Commit(t, w, "large.txt", strings.Repeat("a line\n", size/7), "a large text")
+	if x, took := build(); !x.tooBig || took > size/2 {
+		t.Errorf("with a large text: too big %v, %d bytes taken", x.tooBig, took)
+	}
+}
+
+// TestHitCountsOnce: the ranges of a hit in a line full of the word take one pass. 2 MB took a minute and more when each
+// match counted from the start of the line.
+func TestHitCountsOnce(t *testing.T) {
+	start := time.Now()
+	h := newCodeMatcher([]string{"ab"}).hit(git.GrepLine{Path: "a.txt", Line: 1, Text: "ü" + strings.Repeat("ab ", 700_000)})
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("one hit took %v", took)
+	}
+	if r := h.GetRanges(); len(r) != 133 || r[0].GetStart() != 1 || r[132].GetStart() != 397 || r[132].GetEnd() != 399 {
+		t.Errorf("%d ranges: %v", len(h.GetRanges()), h.GetRanges())
+	}
+}
+
+// TestGrepLongLine: of a very long line a hit keeps the part with the first word, the same from the index as from git grep.
+func TestGrepLongLine(t *testing.T) {
+	r, _, _ := codeIndexFixture(t)
+	w := gittest.Init(t)
+	fill := strings.Repeat("ü ", 100_000)
+	gittest.Commit(t, w, "long.txt", "start\n"+fill+"the NEEDLE is here, one needle\n"+strings.Repeat("needle ", 100_000)+"\nneedle "+fill, "long lines")
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	dir := gittest.Bare(t, w)
+	x, err := buildCodeIndex(t.Context(), r, dir, head, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, words := range [][]string{{"needle"}, {"one", "needle"}, {"zz\nneedle"}} {
+		got, _, ok := x.grep(t.Context(), words, "long.txt", 10)
+		want, _, err := r.Grep(t.Context(), dir, head, words, "long.txt", 10)
+		if !ok || err != nil || len(want) == 0 || !slices.Equal(got, want) {
+			t.Fatalf("%q: %d lines from the index, %d from git grep, %v", words, len(got), len(want), err)
+		}
+		for _, l := range got {
+			if len(l.Text) > 8<<10 || !utf8.ValidString(l.Text) || !strings.Contains(strings.ToLower(l.Text), "needle") {
+				t.Errorf("%q, line %d: %d bytes kept", words, l.Line, len(l.Text))
+			}
+			h := newCodeMatcher(words).hit(l)
+			if !h.GetCut() || len(h.GetRanges()) == 0 {
+				t.Errorf("%q, line %d: cut %v, %d ranges", words, l.Line, h.GetCut(), len(h.GetRanges()))
+			}
+		}
 	}
 }

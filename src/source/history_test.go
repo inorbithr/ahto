@@ -1,17 +1,21 @@
 package source
 
 import (
+	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git/gittest"
 )
@@ -206,5 +210,47 @@ func TestHistoryBuiltins(t *testing.T) {
 				t.Errorf("hot_files window on c.go = %v", rows)
 			}
 		})
+	}
+}
+
+// TestHistoryReadsAreBounded: introduced_by counts the matches of a pattern without a list of them, it and GetBlame wait for a
+// place, and a .mailmap that is too large maps nothing. Not parallel: it counts what the process allocates.
+func TestHistoryReadsAreBounded(t *testing.T) {
+	w := gittest.Init(t)
+	const size = 4 << 20
+	gittest.Commit(t, w, "a.txt", "a\n", "a")
+	gittest.Commit(t, w, ".mailmap", "Ann <ann@example.com> <"+gittest.Git(t, w, "log", "-1", "--format=%ae")+">\n"+strings.Repeat("# a line\n", 5<<20/9), "names")
+	gittest.Commit(t, w, "large.txt", strings.Repeat("abcdefg\n", size/8), "a large text")
+	gittest.Git(t, w, "tag", "v1")
+	f := serve(t, w)
+	var authors sourcev1.ListAuthorsResponse
+	f.rest(t, "/v1/source/authors", url.Values{}, &authors)
+	if len(authors.GetAuthors()) != 1 || authors.GetAuthors()[0].GetName() == "Ann" {
+		t.Errorf("with a .mailmap of 5 MB: %v", authors.GetAuthors())
+	}
+	if !duckdb.ArrowBuilt {
+		return // a built-in runs over Arrow
+	}
+	args := map[string]string{"text": "[a-z]", "match": "regex", "path": "large.txt"}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	rows, err := runTool(t, f, "introduced_by", args)
+	runtime.ReadMemStats(&after)
+	if err != nil || len(rows) != 1 || rows[0]["after"] != strconv.Itoa(size/8*7) {
+		t.Errorf("a pattern that matches each letter: %v, %v", rows, err)
+	}
+	if took := after.TotalAlloc - before.TotalAlloc; took > 16*size {
+		t.Errorf("a file of %d bytes took %d", size, took)
+	}
+	f.srv.placeWait = 10 * time.Millisecond
+	for range cap(f.srv.pasts) {
+		f.srv.pasts <- struct{}{}
+	}
+	args["text"] = "[a-f]" // the first answer is kept
+	if _, err := runTool(t, f, "introduced_by", args); err == nil || !strings.Contains(err.Error(), "try again") {
+		t.Errorf("introduced_by without a place: %v", err)
+	}
+	if _, err := f.srv.blame(t.Context(), &sourcev1.GetBlameRequest{Path: "large.txt"}); !errors.Is(err, errReadBusy) {
+		t.Errorf("blame without a place: %v", err)
 	}
 }

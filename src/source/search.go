@@ -538,12 +538,18 @@ func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
 	var ranges [][2]int
 	first := -1 // byte offset of the first match
 	for _, w := range m.Words {
+		at, points := 0, 0 // the code points before byte at: counted on from match to match, never from the start again
+		upTo := func(i int) int {
+			points += utf8.RuneCountInString(text[at:i])
+			at = i
+			return points
+		}
 		for p := 0; p < len(text); {
 			if e := query.FoldAt(text, p, w); e >= 0 {
 				if first < 0 || p < first {
 					first = p
 				}
-				ranges = append(ranges, [2]int{utf8.RuneCountInString(text[:p]), utf8.RuneCountInString(text[:e])})
+				ranges = append(ranges, [2]int{upTo(p), upTo(e)})
 				p = e
 				continue
 			}

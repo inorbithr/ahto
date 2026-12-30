@@ -277,7 +277,10 @@ func (r *Repo) IntroducedByQuery(ctx context.Context, head git.OID, path, text s
 		if re.Match(nil) {
 			return Named{}, invalid("introduced_by regex matches the empty string; every commit would count")
 		}
-		countIn = func(data []byte) int64 { return int64(len(re.FindAllIndex(data, -1))) }
+		countIn = func(data []byte) (n int64) { // without a list of the matches, which takes many times the file
+			re.ReplaceAllFunc(data, func([]byte) []byte { n++; return nil })
+			return n
+		}
 	}
 	path, err := CleanPath(path)
 	if err != nil {
