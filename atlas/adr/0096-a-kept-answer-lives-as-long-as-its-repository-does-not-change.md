@@ -114,3 +114,14 @@ Who may read is decided before a kept answer is looked up, as before. `TestKeptA
 an admin, a member with and without the grant, a member whose share was taken away and a caller without a
 session, and after the repository was removed. `TestPageAnswersOutliveManifestsAndRestarts` follows the page's
 calls through another repository's commit, a restart and public mode.
+
+## Update 2026-12-30: the first lake
+
+Since the update of 28 December a new state of the lake takes the caches of the state before it. A gateway that
+starts without a lake has a state too, which says only why there is none, and that state has no caches. So the
+first state with a lake was left without them, and the first call that keeps its answer ended the program: on a
+new machine, right after the first repository was added. 0.2.18 and 0.2.19 have the fault. A trial of 0.2.20 with
+an empty lake and one repository showed it, in 3 of 8 starts.
+
+A state now takes the caches only from one that had a lake. `TestNoLake` asks for a history right after the first
+crawl, which it did not before.
