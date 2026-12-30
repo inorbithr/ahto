@@ -1,0 +1,168 @@
+{
+  "artifact": "art-655b7e08ba3ae0c0da13",
+  "edges": [
+    {
+      "from": "start",
+      "to": "heads"
+    },
+    {
+      "from": "start",
+      "to": "pages"
+    },
+    {
+      "from": "heads",
+      "to": "files"
+    },
+    {
+      "from": "files",
+      "to": "uses"
+    },
+    {
+      "from": "uses",
+      "to": "fixes"
+    },
+    {
+      "from": "pages",
+      "to": "ready"
+    },
+    {
+      "from": "ready",
+      "label": "yes",
+      "to": "security"
+    },
+    {
+      "from": "ready",
+      "label": "no",
+      "to": "wait"
+    },
+    {
+      "from": "fixes",
+      "to": "wait"
+    },
+    {
+      "from": "wait",
+      "label": "index built or given up",
+      "to": "security"
+    },
+    {
+      "from": "wait",
+      "label": "the 15 s are over",
+      "to": "security"
+    },
+    {
+      "from": "wait",
+      "label": "a newer state came",
+      "to": "stop"
+    },
+    {
+      "from": "security",
+      "to": "search"
+    },
+    {
+      "from": "fixes",
+      "to": "authors"
+    }
+  ],
+  "height": 792,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "h": 46,
+      "id": "start",
+      "name": "A new state of the lake",
+      "w": 189,
+      "x": 133.5,
+      "y": 16
+    },
+    {
+      "h": 46,
+      "id": "heads",
+      "name": "Read the heads of the repositories",
+      "w": 200,
+      "x": 16,
+      "y": 118
+    },
+    {
+      "h": 46,
+      "id": "pages",
+      "name": "Warm the stats and the first pages",
+      "w": 200,
+      "x": 240,
+      "y": 118
+    },
+    {
+      "h": 46,
+      "id": "files",
+      "name": "Index the files of each head",
+      "w": 200,
+      "x": 16,
+      "y": 220
+    },
+    {
+      "h": 46,
+      "id": "uses",
+      "name": "Index who uses which name",
+      "w": 200,
+      "x": 128,
+      "y": 322
+    },
+    {
+      "h": 46,
+      "id": "fixes",
+      "name": "Keep the fix commits of each head",
+      "w": 200,
+      "x": 128,
+      "y": 424
+    },
+    {
+      "h": 46,
+      "id": "ready",
+      "name": "Is the uses index there from the state before, or are the heads of the start ready for more than 15 s?",
+      "w": 200,
+      "x": 240,
+      "y": 220
+    },
+    {
+      "h": 46,
+      "id": "security",
+      "name": "Security work of each repository",
+      "w": 200,
+      "x": 16,
+      "y": 628
+    },
+    {
+      "h": 46,
+      "id": "wait",
+      "name": "Wait, without holding the state",
+      "w": 200,
+      "x": 16,
+      "y": 526
+    },
+    {
+      "h": 46,
+      "id": "stop",
+      "name": "Stop: the newer state does it",
+      "w": 200,
+      "x": 240,
+      "y": 628
+    },
+    {
+      "h": 46,
+      "id": "search",
+      "name": "Code and search indexes",
+      "w": 189,
+      "x": 133.5,
+      "y": 730
+    },
+    {
+      "h": 46,
+      "id": "authors",
+      "name": "Tables of the head, then the authors",
+      "w": 200,
+      "x": 240,
+      "y": 526
+    }
+  ],
+  "text": "A new state of the lake\nRead the heads of the repositories\nWarm the stats and the first pages\nIndex the files of each head\nIndex who uses which name\nKeep the fix commits of each head\nIs the uses index there from the state before, or are the heads of the start ready for more than 15 s?\nSecurity work of each repository\nWait, without holding the state\nStop: the newer state does it\nCode and search indexes\nTables of the head, then the authors\nA new state of the lake → Read the heads of the repositories\nA new state of the lake → Warm the stats and the first pages\nRead the heads of the repositories → Index the files of each head\nIndex the files of each head → Index who uses which name\nIndex who uses which name → Keep the fix commits of each head\nWarm the stats and the first pages → Is the uses index there from the state before, or are the heads of the start ready for more than 15 s?\nIs the uses index there from the state before, or are the heads of the start ready for more than 15 s? → Security work of each repository: yes\nIs the uses index there from the state before, or are the heads of the start ready for more than 15 s? → Wait, without holding the state: no\nKeep the fix commits of each head → Wait, without holding the state\nWait, without holding the state → Security work of each repository: index built or given up\nWait, without holding the state → Security work of each repository: the 15 s are over\nWait, without holding the state → Stop: the newer state does it: a newer state came\nSecurity work of each repository → Code and search indexes\nKeep the fix commits of each head → Tables of the head, then the authors",
+  "width": 456
+}

@@ -832,3 +832,57 @@ type of the first name for all of them, which only the mixed ones show: 20 of 40
 
 **Not better than git grep**: eight names with all sections on a repository of ahto's size. git grep answers less there, only the lines
 with the name, but it is faster.
+## Amendment, 2026-12-30: the security work waits for the uses index
+
+Diagram: art-655b7e08ba3ae0c0da13 (artifacts/diagrams/uses-index-before-the-security-work.json)
+
+Asked: why the first questions after a start are slow. A first `relevant_tests`, `explain_symbol` or `impact` about ahto took 0.7 to 1.4 s,
+with outliers of 2.3 and 5.4 s, and the same question first asked when all was warm 0.1 to 0.3 s. Nearly all of it was one query, which reads whole
+tables while the uses index is not there.
+
+Found: the index is built in 0.7 to 0.9 s, but it and the security work want the one heavy slot, and the security work of the first
+repository mostly had it first. In 25 of 27 starts the index waited 2.0 to 3.5 s. A gateway with 11 repositories had it 12 s after
+its start: 3.1 s of waiting, 5.9 s of building.
+
+Decided:
+- `Server.warm` does the stats and the pages as before, then waits until the uses index and the fix commits of the heads are there or given
+  up (`state.symbols`), then does the security work. The fix commits add 0.3 s to the wait; the security section of `explain_symbol` reads them.
+- A state that took the index over from the one before does not wait. So a commit into a running gateway changes nothing.
+- The wait does not hold the state. A newer manifest ends it, and the newer state does the work.
+- The wait has one end for the whole server: 15 s after the heads of the start are ready (`usesFirst`, `Server.warmedAt`). A state that waits
+  then goes on with the security work, and no later state waits. The gateway with 11 repositories had its index 12 s after its start, about 9
+  without the queue, so 15 s are enough for it. They count from the ready heads because the index cannot begin before: a cold disk
+  or a large lake would use the time up. A server without a lake at its start counts from then, so its first lake mostly does not wait.
+- The code and search indexes come after the security work in `warm`, so they are later by the same time.
+- `symbols` closes on every way out: at the end of the build, when it fails, and when `warmHeads` ends before the build starts.
+- Considered, found in review: a wait without an end. With manifests that come faster than the index is built, no state has an index to take over,
+  so each waits and gives way to the next: 0 of 5 states did their security work, 5 of 5 without the wait. And the heads of a new state are read
+  only when the calls on the state before are over, so one long call held the security work for as long as it went on. Letting only the first
+  state of a start wait was considered too: a sync right after the start publishes a second state, which would lose the gain.
+- Not done: the code scan and the code index each read the files of the head from git. One read for both would hold more at once.
+
+Measured on a Mac (GOMAXPROCS=4, `query_memory` 1500 MB, load 9 to 19, file cache warm), a lake of ahto and golang/go, the versions in turns.
+A question asked 1.2 s after `/readyz` answered 200, each on its own start, three starts:
+
+| | before | after |
+|---|---|---|
+| relevant_tests, ahto | 774, 838, 1,641 ms | 122, 123, 126 ms |
+| explain_symbol, ahto | 694, 710, 807 ms | 73, 75, 76 ms |
+| impact, ahto | 700, 828, 831 ms | 84, 90, 118 ms |
+| explain_symbol, golang/go | 173, 181, 189 ms | 51, 52, 52 ms |
+| explain_symbol, golang/go, security section | 161, 169, 180 ms | 47, 52, 53 ms |
+
+The security work of both repositories was over 6 to 7 s after the start before, 7 to 8 s now: it waited 1.0 s. After one commit into a running gateway, four
+commits each, it took 198 to 231 ms before and 192 to 232 ms now.
+
+With the 15 s in, on a busier machine: the index waited for the slot in 0 of 15 starts, before in 10 of 15, by 2.0 to 3.3 s. Three starts each,
+before and after: explain_symbol of ahto 755, 808 and 1,002 ms, 95, 114 and 119 ms; impact 657, 678 and 1,573 ms, 104, 115 and 184 ms.
+relevant_tests was uneven: 166 to 3,392 ms before, 135 to 1,499 ms after, eight starts each. In a ninth of each the script stopped the gateway before it
+had asked. Two starts after the change took over a second; why was not looked into.
+
+A question in the first second is as slow as before. On a lake with many repositories the security work starts later by the time their index takes.
+
+**Tests** in `src/source/warmstart_test.go`: `TestSecurityWaitsForTheHeadUses` (the order; a state with the index carried over does not
+wait), `TestSecurityRunsWithoutTheHeadUses` (an index that fails, one that is never started), `TestSecurityWaitGivesWayToANewManifest`,
+`TestSecurityWaitEndsForManifestsFasterThanTheIndex`, `TestSecurityWaitEndsBesideALongCall`, `TestSecurityWaitEndsWhileTheIndexIsBuilt` and
+`TestSymbolsAreOverBeforeTheAuthors`.
