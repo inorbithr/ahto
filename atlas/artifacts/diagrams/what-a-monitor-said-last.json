@@ -1,0 +1,173 @@
+{
+  "artifact": "art-682d4f87813daedb80a0",
+  "edges": [
+    {
+      "from": "admin",
+      "label": "asks",
+      "state": "new",
+      "style": "call",
+      "to": "svc"
+    },
+    {
+      "from": "svc",
+      "label": "reads",
+      "state": "new",
+      "style": "data",
+      "to": "last"
+    },
+    {
+      "from": "probe",
+      "label": "one check",
+      "style": "call",
+      "to": "site"
+    },
+    {
+      "from": "probe",
+      "label": "where to",
+      "state": "new",
+      "style": "call",
+      "to": "guard"
+    },
+    {
+      "from": "probe",
+      "label": "when it failed",
+      "state": "new",
+      "style": "data",
+      "to": "mask"
+    },
+    {
+      "from": "mask",
+      "label": "keeps",
+      "state": "new",
+      "style": "data",
+      "to": "last"
+    },
+    {
+      "from": "probe",
+      "label": "result",
+      "style": "data",
+      "to": "ring"
+    },
+    {
+      "from": "saved",
+      "label": "is loaded",
+      "state": "new",
+      "style": "data",
+      "to": "old"
+    }
+  ],
+  "height": 460,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "admin, or the write token",
+      "h": 64,
+      "id": "admin",
+      "kind": "app",
+      "name": "Term, CLI",
+      "w": 190,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "one monitor, no list, no MCP",
+      "h": 64,
+      "id": "svc",
+      "kind": "gateway",
+      "name": "GetLastFailure",
+      "state": "new",
+      "w": 210,
+      "x": 280,
+      "y": 120
+    },
+    {
+      "detail": "in memory, 512 bytes",
+      "h": 64,
+      "id": "last",
+      "kind": "db",
+      "name": "Last failed answer",
+      "state": "new",
+      "w": 200,
+      "x": 570,
+      "y": 120
+    },
+    {
+      "detail": "known secrets out first",
+      "h": 64,
+      "id": "mask",
+      "kind": "key",
+      "name": "Mask, then cut",
+      "state": "new",
+      "w": 200,
+      "x": 570,
+      "y": 250
+    },
+    {
+      "detail": "ours or our network: no text",
+      "h": 64,
+      "id": "guard",
+      "kind": "key",
+      "name": "Address of the call",
+      "state": "new",
+      "w": 210,
+      "x": 860,
+      "y": 250
+    },
+    {
+      "detail": "times in parts",
+      "h": 64,
+      "id": "probe",
+      "kind": "app",
+      "name": "Prober",
+      "state": "changed",
+      "w": 210,
+      "x": 570,
+      "y": 380
+    },
+    {
+      "detail": "answers",
+      "h": 64,
+      "id": "site",
+      "kind": "cloud",
+      "name": "Watched service",
+      "w": 170,
+      "x": 860,
+      "y": 380
+    },
+    {
+      "detail": "8 bytes a check, as before",
+      "h": 64,
+      "id": "ring",
+      "kind": "db",
+      "name": "History file",
+      "w": 200,
+      "x": 280,
+      "y": 380
+    },
+    {
+      "detail": "may carry a format number",
+      "h": 64,
+      "id": "saved",
+      "kind": "file",
+      "name": "Saved monitor",
+      "state": "changed",
+      "w": 190,
+      "x": 20,
+      "y": 250
+    },
+    {
+      "detail": "keeps a later format, paused",
+      "h": 64,
+      "id": "old",
+      "kind": "gateway",
+      "name": "This release",
+      "state": "new",
+      "w": 210,
+      "x": 20,
+      "y": 380
+    }
+  ],
+  "text": "Term, CLI (admin, or the write token)\nGetLastFailure (one monitor, no list, no MCP) (new)\nLast failed answer (in memory, 512 bytes) (new)\nMask, then cut (known secrets out first) (new)\nAddress of the call (ours or our network: no text) (new)\nProber (times in parts) (changed)\nWatched service (answers)\nHistory file (8 bytes a check, as before)\nSaved monitor (may carry a format number) (changed)\nThis release (keeps a later format, paused) (new)\nTerm, CLI → GetLastFailure: asks (new)\nGetLastFailure → Last failed answer: reads (new)\nProber → Watched service: one check\nProber → Address of the call: where to (new)\nProber → Mask, then cut: when it failed (new)\nMask, then cut → Last failed answer: keeps (new)\nProber → History file: result\nSaved monitor → This release: is loaded (new)",
+  "title": "What a monitor said last",
+  "width": 1086
+}

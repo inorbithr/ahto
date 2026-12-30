@@ -71,6 +71,7 @@ ahto_rpcs_deny:
   # Monitors on the demo are config data (monitors.items); the writes stay off.
   - monitor.AddMonitor
   - monitor.UpdateMonitor
+  - monitor.GetLastFailure
   - monitor.RemoveMonitor
 
 # --- limits (the demo's) ---

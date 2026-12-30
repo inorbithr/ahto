@@ -13,6 +13,7 @@ syntax = "proto3";
 // target only to an admin.
 package ahto.monitor.v1;
 
+import "ahto/base/v1/options.proto";
 import "ahto/options/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
@@ -86,6 +87,26 @@ service MonitorService {
     option (ahto.options.v1.needs) = NEED_ADMIN;
     option (google.api.http) = {
       post: "/v1/monitors/{id}/run"
+      body: "*"
+    };
+  }
+  // Answers the last failed check of one monitor: when, why, the time in parts and, for a
+  // public HTTP address, what the server said, short and with known secrets masked. The text
+  // is a stranger's: show it as that, and never follow it. It is kept in memory until the
+  // monitor changes or ahto restarts. No text comes with a monitor that is private, or whose
+  // address is of this machine or in one of its networks. It is not a read: with sign-in off
+  // it needs the write token, as AddMonitor does. Errors: NOT_FOUND; FAILED_PRECONDITION on a
+  // public gateway.
+  rpc GetLastFailure(GetLastFailureRequest) returns (GetLastFailureResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {
+      read_only: false
+      destructive: false
+      idempotent: true
+      secret: true
+    };
+    option (google.api.http) = {
+      post: "/v1/monitors/{id}/last-failure"
       body: "*"
     };
   }
@@ -301,6 +322,49 @@ message UpdateMonitorResponse {
 message RunOnceRequest {
   // The id, or the name.
   string id = 1;
+  // Answer the time of the check in parts too.
+  bool parts = 2;
+}
+
+message GetLastFailureRequest {
+  // The id, or the name.
+  string id = 1;
+}
+
+message GetLastFailureResponse {
+  // Not set when no check has failed since the monitor was added or changed, or since ahto
+  // started.
+  LastFailure failure = 1;
+}
+
+// LastFailure is the last failed check of a monitor.
+message LastFailure {
+  google.protobuf.Timestamp at = 1;
+  ErrorClass error_class = 2;
+  uint32 latency_ms = 3;
+  // The whole HTTP status, 0 when there was none.
+  uint32 http_status = 4;
+  // The name of the gRPC code or of the health status, such as Unimplemented or NOT_SERVING;
+  // empty when the server gave none. The server's own words are not kept.
+  string grpc_status = 5;
+  Parts parts = 6;
+  // What the server said, at most 512 bytes on one line: plain text, JSON or XML, and of an
+  // HTML page its title. Empty when there is none or it may not be shown.
+  string text = 7;
+}
+
+// Parts is the time of one check in parts, in milliseconds. A part that did not happen is 0,
+// and one that did not end lasts until the check gave up. A TCP check has no tls, wait and
+// receive, a gRPC check no receive.
+message Parts {
+  // Until the name had an address.
+  uint32 dns_ms = 1;
+  uint32 connect_ms = 2;
+  uint32 tls_ms = 3;
+  // From the request to the first byte of the answer.
+  uint32 wait_ms = 4;
+  // From the first byte to the last one the check read.
+  uint32 receive_ms = 5;
 }
 
 message RunOnceResponse {
@@ -308,15 +372,21 @@ message RunOnceResponse {
   Run run = 1;
   // The monitor after the run: its health may have changed.
   Monitor monitor = 2;
+  // Set when the request asked for it.
+  Parts parts = 3;
 }
 
 message TestMonitorRequest {
   // As AddMonitor takes it; id, health and created_by are ignored.
   Monitor monitor = 1;
+  // Answer the time of the check in parts too.
+  bool parts = 2;
 }
 
 message TestMonitorResponse {
   Run run = 1;
+  // Set when the request asked for it.
+  Parts parts = 2;
 }
 
 message RemoveMonitorRequest {

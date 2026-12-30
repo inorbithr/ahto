@@ -10,10 +10,12 @@ package monitor
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,6 +71,45 @@ type Item struct {
 	Tags         map[string]string `yaml:"tags,omitempty"`
 	// CreatedBy is the person who added it, kept as the gateway named them.
 	CreatedBy string `yaml:"created_by,omitempty"`
+	// Format is written only when a monitor uses something newer than the first format, so that an
+	// ahto that does not know it keeps the monitor instead of refusing to start (load).
+	Format int `yaml:"format,omitempty"`
+	// Unknown is the keys this ahto does not know: a mistake, unless Format is a later one.
+	Unknown map[string]any `yaml:",inline"`
+}
+
+// knownFormat is the newest format of a saved monitor this ahto checks.
+const knownFormat = 1
+
+// later reports whether it was saved by an ahto that knows more.
+func (it *Item) later() bool { return it.Format > knownFormat }
+
+// load is normalize for a monitor the settings hold. One of a later format is kept, paused, and
+// only what this ahto itself uses of it is checked: the name here, the id by its caller.
+func (it *Item) load(allowPrivate bool) error {
+	if it.later() {
+		it.Paused = true
+		if it.IntervalSecs < MinInterval || it.IntervalSecs > MaxInterval {
+			it.IntervalSecs = MaxInterval
+		}
+		return it.named()
+	}
+	if it.Format < 0 {
+		return invalid("format %d is not a format", it.Format)
+	}
+	if len(it.Unknown) > 0 {
+		return invalid("a monitor has no field %q", slices.Min(slices.Collect(maps.Keys(it.Unknown))))
+	}
+	return it.normalize(allowPrivate)
+}
+
+// named trims and checks the name.
+func (it *Item) named() error {
+	it.Name = strings.TrimSpace(it.Name)
+	if n := len([]rune(it.Name)); n < 1 || n > MaxNameLen || strings.ContainsFunc(it.Name, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+		return invalid("name is 1 to %d characters, no control characters", MaxNameLen)
+	}
+	return nil
 }
 
 // Settings is the monitors section of the settings.
@@ -112,7 +153,7 @@ func (s Settings) Validate() error {
 	ids, names := map[string]bool{}, map[string]bool{}
 	for i := range s.Items {
 		it := s.Items[i]
-		if err := it.normalize(s.AllowPrivate); err != nil {
+		if err := it.load(s.AllowPrivate); err != nil {
 			errs = append(errs, fmt.Errorf("monitors.items[%d]: %s", i, status.Convert(err).Message()))
 			continue
 		}
@@ -153,9 +194,8 @@ const maxRing = uint32(Retention/time.Second) / MinInterval
 // normalize fills the defaults of it and checks every field. An error never repeats the
 // target: a URL may hold a secret.
 func (it *Item) normalize(allowPrivate bool) error {
-	it.Name = strings.TrimSpace(it.Name)
-	if n := len([]rune(it.Name)); n < 1 || n > MaxNameLen || strings.ContainsFunc(it.Name, func(r rune) bool { return r < ' ' || r == 0x7f }) {
-		return invalid("name is 1 to %d characters, no control characters", MaxNameLen)
+	if err := it.named(); err != nil {
+		return err
 	}
 	if it.IntervalSecs < MinInterval || it.IntervalSecs > MaxInterval {
 		return invalid("interval_secs %d is not %d to %d", it.IntervalSecs, MinInterval, MaxInterval)

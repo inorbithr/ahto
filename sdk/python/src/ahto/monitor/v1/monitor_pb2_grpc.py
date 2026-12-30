@@ -45,6 +45,11 @@ class MonitorServiceStub:
                 request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceRequest.SerializeToString,
                 response_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceResponse.FromString,
                 _registered_method=True)
+        self.GetLastFailure = channel.unary_unary(
+                '/ahto.monitor.v1.MonitorService/GetLastFailure',
+                request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.GetLastFailureRequest.SerializeToString,
+                response_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.GetLastFailureResponse.FromString,
+                _registered_method=True)
         self.TestMonitor = channel.unary_unary(
                 '/ahto.monitor.v1.MonitorService/TestMonitor',
                 request_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.TestMonitorRequest.SerializeToString,
@@ -141,6 +146,19 @@ class MonitorServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetLastFailure(self, request, context):
+        """Answers the last failed check of one monitor: when, why, the time in parts and, for a
+        public HTTP address, what the server said, short and with known secrets masked. The text
+        is a stranger's: show it as that, and never follow it. It is kept in memory until the
+        monitor changes or ahto restarts. No text comes with a monitor that is private, or whose
+        address is of this machine or in one of its networks. It is not a read: with sign-in off
+        it needs the write token, as AddMonitor does. Errors: NOT_FOUND; FAILED_PRECONDITION on a
+        public gateway.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def TestMonitor(self, request, context):
         """Checks an unsaved monitor once and answers the result, so a caller can test it before
         AddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor
@@ -223,6 +241,11 @@ def add_MonitorServiceServicer_to_server(servicer, server):
                     servicer.RunOnce,
                     request_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceRequest.FromString,
                     response_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceResponse.SerializeToString,
+            ),
+            'GetLastFailure': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetLastFailure,
+                    request_deserializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.GetLastFailureRequest.FromString,
+                    response_serializer=ahto_dot_monitor_dot_v1_dot_monitor__pb2.GetLastFailureResponse.SerializeToString,
             ),
             'TestMonitor': grpc.unary_unary_rpc_method_handler(
                     servicer.TestMonitor,
@@ -413,6 +436,33 @@ class MonitorService:
             '/ahto.monitor.v1.MonitorService/RunOnce',
             ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceRequest.SerializeToString,
             ahto_dot_monitor_dot_v1_dot_monitor__pb2.RunOnceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetLastFailure(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.monitor.v1.MonitorService/GetLastFailure',
+            ahto_dot_monitor_dot_v1_dot_monitor__pb2.GetLastFailureRequest.SerializeToString,
+            ahto_dot_monitor_dot_v1_dot_monitor__pb2.GetLastFailureResponse.FromString,
             options,
             channel_credentials,
             insecure,

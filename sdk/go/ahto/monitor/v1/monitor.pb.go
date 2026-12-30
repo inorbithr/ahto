@@ -19,6 +19,7 @@
 package monitorv1
 
 import (
+	_ "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	_ "github.com/inorbithr/ahto/sdk/go/ahto/options/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -1124,7 +1125,9 @@ func (x *UpdateMonitorResponse) GetMonitor() *Monitor {
 type RunOnceRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The id, or the name.
-	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Answer the time of the check in parts too.
+	Parts         bool `protobuf:"varint,2,opt,name=parts,proto3" json:"parts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1166,19 +1169,299 @@ func (x *RunOnceRequest) GetId() string {
 	return ""
 }
 
+func (x *RunOnceRequest) GetParts() bool {
+	if x != nil {
+		return x.Parts
+	}
+	return false
+}
+
+type GetLastFailureRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The id, or the name.
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetLastFailureRequest) Reset() {
+	*x = GetLastFailureRequest{}
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetLastFailureRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetLastFailureRequest) ProtoMessage() {}
+
+func (x *GetLastFailureRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetLastFailureRequest.ProtoReflect.Descriptor instead.
+func (*GetLastFailureRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *GetLastFailureRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type GetLastFailureResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Not set when no check has failed since the monitor was added or changed, or since ahto
+	// started.
+	Failure       *LastFailure `protobuf:"bytes,1,opt,name=failure,proto3" json:"failure,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetLastFailureResponse) Reset() {
+	*x = GetLastFailureResponse{}
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetLastFailureResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetLastFailureResponse) ProtoMessage() {}
+
+func (x *GetLastFailureResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetLastFailureResponse.ProtoReflect.Descriptor instead.
+func (*GetLastFailureResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *GetLastFailureResponse) GetFailure() *LastFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return nil
+}
+
+// LastFailure is the last failed check of a monitor.
+type LastFailure struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	At         *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
+	ErrorClass ErrorClass             `protobuf:"varint,2,opt,name=error_class,json=errorClass,proto3,enum=ahto.monitor.v1.ErrorClass" json:"error_class,omitempty"`
+	LatencyMs  uint32                 `protobuf:"varint,3,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
+	// The whole HTTP status, 0 when there was none.
+	HttpStatus uint32 `protobuf:"varint,4,opt,name=http_status,json=httpStatus,proto3" json:"http_status,omitempty"`
+	// The name of the gRPC code or of the health status, such as Unimplemented or NOT_SERVING;
+	// empty when the server gave none. The server's own words are not kept.
+	GrpcStatus string `protobuf:"bytes,5,opt,name=grpc_status,json=grpcStatus,proto3" json:"grpc_status,omitempty"`
+	Parts      *Parts `protobuf:"bytes,6,opt,name=parts,proto3" json:"parts,omitempty"`
+	// What the server said, at most 512 bytes on one line: plain text, JSON or XML, and of an
+	// HTML page its title. Empty when there is none or it may not be shown.
+	Text          string `protobuf:"bytes,7,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LastFailure) Reset() {
+	*x = LastFailure{}
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LastFailure) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LastFailure) ProtoMessage() {}
+
+func (x *LastFailure) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LastFailure.ProtoReflect.Descriptor instead.
+func (*LastFailure) Descriptor() ([]byte, []int) {
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *LastFailure) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *LastFailure) GetErrorClass() ErrorClass {
+	if x != nil {
+		return x.ErrorClass
+	}
+	return ErrorClass_ERROR_CLASS_UNSPECIFIED
+}
+
+func (x *LastFailure) GetLatencyMs() uint32 {
+	if x != nil {
+		return x.LatencyMs
+	}
+	return 0
+}
+
+func (x *LastFailure) GetHttpStatus() uint32 {
+	if x != nil {
+		return x.HttpStatus
+	}
+	return 0
+}
+
+func (x *LastFailure) GetGrpcStatus() string {
+	if x != nil {
+		return x.GrpcStatus
+	}
+	return ""
+}
+
+func (x *LastFailure) GetParts() *Parts {
+	if x != nil {
+		return x.Parts
+	}
+	return nil
+}
+
+func (x *LastFailure) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// Parts is the time of one check in parts, in milliseconds. A part that did not happen is 0,
+// and one that did not end lasts until the check gave up. A TCP check has no tls, wait and
+// receive, a gRPC check no receive.
+type Parts struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Until the name had an address.
+	DnsMs     uint32 `protobuf:"varint,1,opt,name=dns_ms,json=dnsMs,proto3" json:"dns_ms,omitempty"`
+	ConnectMs uint32 `protobuf:"varint,2,opt,name=connect_ms,json=connectMs,proto3" json:"connect_ms,omitempty"`
+	TlsMs     uint32 `protobuf:"varint,3,opt,name=tls_ms,json=tlsMs,proto3" json:"tls_ms,omitempty"`
+	// From the request to the first byte of the answer.
+	WaitMs uint32 `protobuf:"varint,4,opt,name=wait_ms,json=waitMs,proto3" json:"wait_ms,omitempty"`
+	// From the first byte to the last one the check read.
+	ReceiveMs     uint32 `protobuf:"varint,5,opt,name=receive_ms,json=receiveMs,proto3" json:"receive_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Parts) Reset() {
+	*x = Parts{}
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Parts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Parts) ProtoMessage() {}
+
+func (x *Parts) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Parts.ProtoReflect.Descriptor instead.
+func (*Parts) Descriptor() ([]byte, []int) {
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *Parts) GetDnsMs() uint32 {
+	if x != nil {
+		return x.DnsMs
+	}
+	return 0
+}
+
+func (x *Parts) GetConnectMs() uint32 {
+	if x != nil {
+		return x.ConnectMs
+	}
+	return 0
+}
+
+func (x *Parts) GetTlsMs() uint32 {
+	if x != nil {
+		return x.TlsMs
+	}
+	return 0
+}
+
+func (x *Parts) GetWaitMs() uint32 {
+	if x != nil {
+		return x.WaitMs
+	}
+	return 0
+}
+
+func (x *Parts) GetReceiveMs() uint32 {
+	if x != nil {
+		return x.ReceiveMs
+	}
+	return 0
+}
+
 type RunOnceResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The result, as ListRuns shows it.
 	Run *Run `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
 	// The monitor after the run: its health may have changed.
-	Monitor       *Monitor `protobuf:"bytes,2,opt,name=monitor,proto3" json:"monitor,omitempty"`
+	Monitor *Monitor `protobuf:"bytes,2,opt,name=monitor,proto3" json:"monitor,omitempty"`
+	// Set when the request asked for it.
+	Parts         *Parts `protobuf:"bytes,3,opt,name=parts,proto3" json:"parts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunOnceResponse) Reset() {
 	*x = RunOnceResponse{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[13]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1190,7 +1473,7 @@ func (x *RunOnceResponse) String() string {
 func (*RunOnceResponse) ProtoMessage() {}
 
 func (x *RunOnceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[13]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1203,7 +1486,7 @@ func (x *RunOnceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunOnceResponse.ProtoReflect.Descriptor instead.
 func (*RunOnceResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{13}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RunOnceResponse) GetRun() *Run {
@@ -1220,17 +1503,26 @@ func (x *RunOnceResponse) GetMonitor() *Monitor {
 	return nil
 }
 
+func (x *RunOnceResponse) GetParts() *Parts {
+	if x != nil {
+		return x.Parts
+	}
+	return nil
+}
+
 type TestMonitorRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// As AddMonitor takes it; id, health and created_by are ignored.
-	Monitor       *Monitor `protobuf:"bytes,1,opt,name=monitor,proto3" json:"monitor,omitempty"`
+	Monitor *Monitor `protobuf:"bytes,1,opt,name=monitor,proto3" json:"monitor,omitempty"`
+	// Answer the time of the check in parts too.
+	Parts         bool `protobuf:"varint,2,opt,name=parts,proto3" json:"parts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TestMonitorRequest) Reset() {
 	*x = TestMonitorRequest{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[14]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1242,7 +1534,7 @@ func (x *TestMonitorRequest) String() string {
 func (*TestMonitorRequest) ProtoMessage() {}
 
 func (x *TestMonitorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[14]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1255,7 +1547,7 @@ func (x *TestMonitorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestMonitorRequest.ProtoReflect.Descriptor instead.
 func (*TestMonitorRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{14}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TestMonitorRequest) GetMonitor() *Monitor {
@@ -1265,16 +1557,25 @@ func (x *TestMonitorRequest) GetMonitor() *Monitor {
 	return nil
 }
 
+func (x *TestMonitorRequest) GetParts() bool {
+	if x != nil {
+		return x.Parts
+	}
+	return false
+}
+
 type TestMonitorResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Run           *Run                   `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Run   *Run                   `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	// Set when the request asked for it.
+	Parts         *Parts `protobuf:"bytes,2,opt,name=parts,proto3" json:"parts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TestMonitorResponse) Reset() {
 	*x = TestMonitorResponse{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[15]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1286,7 +1587,7 @@ func (x *TestMonitorResponse) String() string {
 func (*TestMonitorResponse) ProtoMessage() {}
 
 func (x *TestMonitorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[15]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1299,12 +1600,19 @@ func (x *TestMonitorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestMonitorResponse.ProtoReflect.Descriptor instead.
 func (*TestMonitorResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{15}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TestMonitorResponse) GetRun() *Run {
 	if x != nil {
 		return x.Run
+	}
+	return nil
+}
+
+func (x *TestMonitorResponse) GetParts() *Parts {
+	if x != nil {
+		return x.Parts
 	}
 	return nil
 }
@@ -1319,7 +1627,7 @@ type RemoveMonitorRequest struct {
 
 func (x *RemoveMonitorRequest) Reset() {
 	*x = RemoveMonitorRequest{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[16]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1331,7 +1639,7 @@ func (x *RemoveMonitorRequest) String() string {
 func (*RemoveMonitorRequest) ProtoMessage() {}
 
 func (x *RemoveMonitorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[16]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1344,7 +1652,7 @@ func (x *RemoveMonitorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveMonitorRequest.ProtoReflect.Descriptor instead.
 func (*RemoveMonitorRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{16}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RemoveMonitorRequest) GetId() string {
@@ -1362,7 +1670,7 @@ type RemoveMonitorResponse struct {
 
 func (x *RemoveMonitorResponse) Reset() {
 	*x = RemoveMonitorResponse{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[17]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1374,7 +1682,7 @@ func (x *RemoveMonitorResponse) String() string {
 func (*RemoveMonitorResponse) ProtoMessage() {}
 
 func (x *RemoveMonitorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[17]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1387,7 +1695,7 @@ func (x *RemoveMonitorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveMonitorResponse.ProtoReflect.Descriptor instead.
 func (*RemoveMonitorResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{17}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{21}
 }
 
 type WatchMonitorsRequest struct {
@@ -1400,7 +1708,7 @@ type WatchMonitorsRequest struct {
 
 func (x *WatchMonitorsRequest) Reset() {
 	*x = WatchMonitorsRequest{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[18]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1412,7 +1720,7 @@ func (x *WatchMonitorsRequest) String() string {
 func (*WatchMonitorsRequest) ProtoMessage() {}
 
 func (x *WatchMonitorsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[18]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1425,7 +1733,7 @@ func (x *WatchMonitorsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchMonitorsRequest.ProtoReflect.Descriptor instead.
 func (*WatchMonitorsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{18}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *WatchMonitorsRequest) GetId() string {
@@ -1447,7 +1755,7 @@ type MonitorState struct {
 
 func (x *MonitorState) Reset() {
 	*x = MonitorState{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[19]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1459,7 +1767,7 @@ func (x *MonitorState) String() string {
 func (*MonitorState) ProtoMessage() {}
 
 func (x *MonitorState) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[19]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1472,7 +1780,7 @@ func (x *MonitorState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MonitorState.ProtoReflect.Descriptor instead.
 func (*MonitorState) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{19}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *MonitorState) GetMonitor() *Monitor {
@@ -1499,7 +1807,7 @@ type MonitorSnapshot struct {
 
 func (x *MonitorSnapshot) Reset() {
 	*x = MonitorSnapshot{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[20]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1511,7 +1819,7 @@ func (x *MonitorSnapshot) String() string {
 func (*MonitorSnapshot) ProtoMessage() {}
 
 func (x *MonitorSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[20]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1524,7 +1832,7 @@ func (x *MonitorSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MonitorSnapshot.ProtoReflect.Descriptor instead.
 func (*MonitorSnapshot) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{20}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *MonitorSnapshot) GetMonitors() []*MonitorState {
@@ -1547,7 +1855,7 @@ type MonitorRun struct {
 
 func (x *MonitorRun) Reset() {
 	*x = MonitorRun{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[21]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1559,7 +1867,7 @@ func (x *MonitorRun) String() string {
 func (*MonitorRun) ProtoMessage() {}
 
 func (x *MonitorRun) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[21]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1572,7 +1880,7 @@ func (x *MonitorRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MonitorRun.ProtoReflect.Descriptor instead.
 func (*MonitorRun) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{21}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *MonitorRun) GetMonitor() *Monitor {
@@ -1613,7 +1921,7 @@ type WatchMonitorsResponse struct {
 
 func (x *WatchMonitorsResponse) Reset() {
 	*x = WatchMonitorsResponse{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[22]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1625,7 +1933,7 @@ func (x *WatchMonitorsResponse) String() string {
 func (*WatchMonitorsResponse) ProtoMessage() {}
 
 func (x *WatchMonitorsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[22]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1638,7 +1946,7 @@ func (x *WatchMonitorsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchMonitorsResponse.ProtoReflect.Descriptor instead.
 func (*WatchMonitorsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{22}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *WatchMonitorsResponse) GetEvent() isWatchMonitorsResponse_Event {
@@ -1746,7 +2054,7 @@ type ListRunsRequest struct {
 
 func (x *ListRunsRequest) Reset() {
 	*x = ListRunsRequest{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[23]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1758,7 +2066,7 @@ func (x *ListRunsRequest) String() string {
 func (*ListRunsRequest) ProtoMessage() {}
 
 func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[23]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1771,7 +2079,7 @@ func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsRequest.ProtoReflect.Descriptor instead.
 func (*ListRunsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{23}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ListRunsRequest) GetId() string {
@@ -1806,7 +2114,7 @@ type ListRunsResponse struct {
 
 func (x *ListRunsResponse) Reset() {
 	*x = ListRunsResponse{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[24]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1818,7 +2126,7 @@ func (x *ListRunsResponse) String() string {
 func (*ListRunsResponse) ProtoMessage() {}
 
 func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[24]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1831,7 +2139,7 @@ func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsResponse.ProtoReflect.Descriptor instead.
 func (*ListRunsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{24}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ListRunsResponse) GetRuns() []*Run {
@@ -1869,7 +2177,7 @@ type GetSeriesRequest struct {
 
 func (x *GetSeriesRequest) Reset() {
 	*x = GetSeriesRequest{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[25]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1881,7 +2189,7 @@ func (x *GetSeriesRequest) String() string {
 func (*GetSeriesRequest) ProtoMessage() {}
 
 func (x *GetSeriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[25]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1894,7 +2202,7 @@ func (x *GetSeriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSeriesRequest.ProtoReflect.Descriptor instead.
 func (*GetSeriesRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{25}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *GetSeriesRequest) GetId() string {
@@ -1929,7 +2237,7 @@ type GetSeriesResponse struct {
 
 func (x *GetSeriesResponse) Reset() {
 	*x = GetSeriesResponse{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[26]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1941,7 +2249,7 @@ func (x *GetSeriesResponse) String() string {
 func (*GetSeriesResponse) ProtoMessage() {}
 
 func (x *GetSeriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[26]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1954,7 +2262,7 @@ func (x *GetSeriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSeriesResponse.ProtoReflect.Descriptor instead.
 func (*GetSeriesResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{26}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *GetSeriesResponse) GetBuckets() []*Bucket {
@@ -1981,7 +2289,7 @@ type GetSummaryRequest struct {
 
 func (x *GetSummaryRequest) Reset() {
 	*x = GetSummaryRequest{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[27]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1993,7 +2301,7 @@ func (x *GetSummaryRequest) String() string {
 func (*GetSummaryRequest) ProtoMessage() {}
 
 func (x *GetSummaryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[27]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2006,7 +2314,7 @@ func (x *GetSummaryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSummaryRequest.ProtoReflect.Descriptor instead.
 func (*GetSummaryRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{27}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *GetSummaryRequest) GetId() string {
@@ -2029,7 +2337,7 @@ type GetSummaryResponse struct {
 
 func (x *GetSummaryResponse) Reset() {
 	*x = GetSummaryResponse{}
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[28]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2041,7 +2349,7 @@ func (x *GetSummaryResponse) String() string {
 func (*GetSummaryResponse) ProtoMessage() {}
 
 func (x *GetSummaryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[28]
+	mi := &file_ahto_monitor_v1_monitor_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2054,7 +2362,7 @@ func (x *GetSummaryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSummaryResponse.ProtoReflect.Descriptor instead.
 func (*GetSummaryResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{28}
+	return file_ahto_monitor_v1_monitor_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GetSummaryResponse) GetMonitor() *Monitor {
@@ -2082,7 +2390,7 @@ var File_ahto_monitor_v1_monitor_proto protoreflect.FileDescriptor
 
 const file_ahto_monitor_v1_monitor_proto_rawDesc = "" +
 	"\n" +
-	"\x1dahto/monitor/v1/monitor.proto\x12\x0fahto.monitor.v1\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9f\x05\n" +
+	"\x1dahto/monitor/v1/monitor.proto\x12\x0fahto.monitor.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1dahto/options/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9f\x05\n" +
 	"\aMonitor\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x120\n" +
@@ -2156,16 +2464,44 @@ const file_ahto_monitor_v1_monitor_proto_rawDesc = "" +
 	"\vupdate_mask\x18\x03 \x01(\v2\x1a.google.protobuf.FieldMaskB\x03\xe0A\x02R\n" +
 	"updateMask\"K\n" +
 	"\x15UpdateMonitorResponse\x122\n" +
-	"\amonitor\x18\x01 \x01(\v2\x18.ahto.monitor.v1.MonitorR\amonitor\" \n" +
+	"\amonitor\x18\x01 \x01(\v2\x18.ahto.monitor.v1.MonitorR\amonitor\"6\n" +
 	"\x0eRunOnceRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"m\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05parts\x18\x02 \x01(\bR\x05parts\"'\n" +
+	"\x15GetLastFailureRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"P\n" +
+	"\x16GetLastFailureResponse\x126\n" +
+	"\afailure\x18\x01 \x01(\v2\x1c.ahto.monitor.v1.LastFailureR\afailure\"\x9a\x02\n" +
+	"\vLastFailure\x12*\n" +
+	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12<\n" +
+	"\verror_class\x18\x02 \x01(\x0e2\x1b.ahto.monitor.v1.ErrorClassR\n" +
+	"errorClass\x12\x1d\n" +
+	"\n" +
+	"latency_ms\x18\x03 \x01(\rR\tlatencyMs\x12\x1f\n" +
+	"\vhttp_status\x18\x04 \x01(\rR\n" +
+	"httpStatus\x12\x1f\n" +
+	"\vgrpc_status\x18\x05 \x01(\tR\n" +
+	"grpcStatus\x12,\n" +
+	"\x05parts\x18\x06 \x01(\v2\x16.ahto.monitor.v1.PartsR\x05parts\x12\x12\n" +
+	"\x04text\x18\a \x01(\tR\x04text\"\x8c\x01\n" +
+	"\x05Parts\x12\x15\n" +
+	"\x06dns_ms\x18\x01 \x01(\rR\x05dnsMs\x12\x1d\n" +
+	"\n" +
+	"connect_ms\x18\x02 \x01(\rR\tconnectMs\x12\x15\n" +
+	"\x06tls_ms\x18\x03 \x01(\rR\x05tlsMs\x12\x17\n" +
+	"\await_ms\x18\x04 \x01(\rR\x06waitMs\x12\x1d\n" +
+	"\n" +
+	"receive_ms\x18\x05 \x01(\rR\treceiveMs\"\x9b\x01\n" +
 	"\x0fRunOnceResponse\x12&\n" +
 	"\x03run\x18\x01 \x01(\v2\x14.ahto.monitor.v1.RunR\x03run\x122\n" +
-	"\amonitor\x18\x02 \x01(\v2\x18.ahto.monitor.v1.MonitorR\amonitor\"H\n" +
+	"\amonitor\x18\x02 \x01(\v2\x18.ahto.monitor.v1.MonitorR\amonitor\x12,\n" +
+	"\x05parts\x18\x03 \x01(\v2\x16.ahto.monitor.v1.PartsR\x05parts\"^\n" +
 	"\x12TestMonitorRequest\x122\n" +
-	"\amonitor\x18\x01 \x01(\v2\x18.ahto.monitor.v1.MonitorR\amonitor\"=\n" +
+	"\amonitor\x18\x01 \x01(\v2\x18.ahto.monitor.v1.MonitorR\amonitor\x12\x14\n" +
+	"\x05parts\x18\x02 \x01(\bR\x05parts\"k\n" +
 	"\x13TestMonitorResponse\x12&\n" +
-	"\x03run\x18\x01 \x01(\v2\x14.ahto.monitor.v1.RunR\x03run\"&\n" +
+	"\x03run\x18\x01 \x01(\v2\x14.ahto.monitor.v1.RunR\x03run\x12,\n" +
+	"\x05parts\x18\x02 \x01(\v2\x16.ahto.monitor.v1.PartsR\x05parts\"&\n" +
 	"\x14RemoveMonitorRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x17\n" +
 	"\x15RemoveMonitorResponse\"&\n" +
@@ -2239,8 +2575,7 @@ const file_ahto_monitor_v1_monitor_proto_rawDesc = "" +
 	"\tRunSource\x12\x1a\n" +
 	"\x16RUN_SOURCE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14RUN_SOURCE_SCHEDULED\x10\x01\x12\x17\n" +
-	"\x13RUN_SOURCE_RUN_ONCE\x10\x022\xe6\n" +
-	"\n" +
+	"\x13RUN_SOURCE_RUN_ONCE\x10\x022\x85\f\n" +
 	"\x0eMonitorService\x12x\n" +
 	"\fListMonitors\x12$.ahto.monitor.v1.ListMonitorsRequest\x1a%.ahto.monitor.v1.ListMonitorsResponse\"\x1b\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x0e\x12\f/v1/monitors\x90\x02\x01\x12w\n" +
 	"\n" +
@@ -2249,7 +2584,8 @@ const file_ahto_monitor_v1_monitor_proto_rawDesc = "" +
 	"AddMonitor\x12\".ahto.monitor.v1.AddMonitorRequest\x1a#.ahto.monitor.v1.AddMonitorResponse\"\x1b\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x11:\x01*\"\f/v1/monitors\x12\x80\x01\n" +
 	"\rUpdateMonitor\x12%.ahto.monitor.v1.UpdateMonitorRequest\x1a&.ahto.monitor.v1.UpdateMonitorResponse\" \xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x16:\x01*2\x11/v1/monitors/{id}\x12}\n" +
 	"\rRemoveMonitor\x12%.ahto.monitor.v1.RemoveMonitorRequest\x1a&.ahto.monitor.v1.RemoveMonitorResponse\"\x1d\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x13*\x11/v1/monitors/{id}\x12r\n" +
-	"\aRunOnce\x12\x1f.ahto.monitor.v1.RunOnceRequest\x1a .ahto.monitor.v1.RunOnceResponse\"$\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/monitors/{id}/run\x12z\n" +
+	"\aRunOnce\x12\x1f.ahto.monitor.v1.RunOnceRequest\x1a .ahto.monitor.v1.RunOnceResponse\"$\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/monitors/{id}/run\x12\x9c\x01\n" +
+	"\x0eGetLastFailure\x12&.ahto.monitor.v1.GetLastFailureRequest\x1a'.ahto.monitor.v1.GetLastFailureResponse\"9\xc2\xf3\x18\b\b\x00\x10\x00\x18\x01 \x01\xc8\xf3\x18\a\x82\xd3\xe4\x93\x02#:\x01*\"\x1e/v1/monitors/{id}/last-failure\x12z\n" +
 	"\vTestMonitor\x12#.ahto.monitor.v1.TestMonitorRequest\x1a$.ahto.monitor.v1.TestMonitorResponse\" \xc8\xf3\x18\a\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/monitors:test\x12\x84\x01\n" +
 	"\rWatchMonitors\x12%.ahto.monitor.v1.WatchMonitorsRequest\x1a&.ahto.monitor.v1.WatchMonitorsResponse\"\"\xc8\xf3\x18\x03\xd0\xf3\x18\x01\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/monitors:watch0\x01\x12v\n" +
 	"\bListRuns\x12 .ahto.monitor.v1.ListRunsRequest\x1a!.ahto.monitor.v1.ListRunsResponse\"%\xc8\xf3\x18\x03\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/monitors/{id}/runs\x90\x02\x01\x12{\n" +
@@ -2270,109 +2606,121 @@ func file_ahto_monitor_v1_monitor_proto_rawDescGZIP() []byte {
 }
 
 var file_ahto_monitor_v1_monitor_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_ahto_monitor_v1_monitor_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_ahto_monitor_v1_monitor_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_ahto_monitor_v1_monitor_proto_goTypes = []any{
-	(MonitorKind)(0),              // 0: ahto.monitor.v1.MonitorKind
-	(Health)(0),                   // 1: ahto.monitor.v1.Health
-	(ErrorClass)(0),               // 2: ahto.monitor.v1.ErrorClass
-	(RunSource)(0),                // 3: ahto.monitor.v1.RunSource
-	(*Monitor)(nil),               // 4: ahto.monitor.v1.Monitor
-	(*Run)(nil),                   // 5: ahto.monitor.v1.Run
-	(*Bucket)(nil),                // 6: ahto.monitor.v1.Bucket
-	(*Window)(nil),                // 7: ahto.monitor.v1.Window
-	(*ListMonitorsRequest)(nil),   // 8: ahto.monitor.v1.ListMonitorsRequest
-	(*ListMonitorsResponse)(nil),  // 9: ahto.monitor.v1.ListMonitorsResponse
-	(*GetMonitorRequest)(nil),     // 10: ahto.monitor.v1.GetMonitorRequest
-	(*GetMonitorResponse)(nil),    // 11: ahto.monitor.v1.GetMonitorResponse
-	(*AddMonitorRequest)(nil),     // 12: ahto.monitor.v1.AddMonitorRequest
-	(*AddMonitorResponse)(nil),    // 13: ahto.monitor.v1.AddMonitorResponse
-	(*UpdateMonitorRequest)(nil),  // 14: ahto.monitor.v1.UpdateMonitorRequest
-	(*UpdateMonitorResponse)(nil), // 15: ahto.monitor.v1.UpdateMonitorResponse
-	(*RunOnceRequest)(nil),        // 16: ahto.monitor.v1.RunOnceRequest
-	(*RunOnceResponse)(nil),       // 17: ahto.monitor.v1.RunOnceResponse
-	(*TestMonitorRequest)(nil),    // 18: ahto.monitor.v1.TestMonitorRequest
-	(*TestMonitorResponse)(nil),   // 19: ahto.monitor.v1.TestMonitorResponse
-	(*RemoveMonitorRequest)(nil),  // 20: ahto.monitor.v1.RemoveMonitorRequest
-	(*RemoveMonitorResponse)(nil), // 21: ahto.monitor.v1.RemoveMonitorResponse
-	(*WatchMonitorsRequest)(nil),  // 22: ahto.monitor.v1.WatchMonitorsRequest
-	(*MonitorState)(nil),          // 23: ahto.monitor.v1.MonitorState
-	(*MonitorSnapshot)(nil),       // 24: ahto.monitor.v1.MonitorSnapshot
-	(*MonitorRun)(nil),            // 25: ahto.monitor.v1.MonitorRun
-	(*WatchMonitorsResponse)(nil), // 26: ahto.monitor.v1.WatchMonitorsResponse
-	(*ListRunsRequest)(nil),       // 27: ahto.monitor.v1.ListRunsRequest
-	(*ListRunsResponse)(nil),      // 28: ahto.monitor.v1.ListRunsResponse
-	(*GetSeriesRequest)(nil),      // 29: ahto.monitor.v1.GetSeriesRequest
-	(*GetSeriesResponse)(nil),     // 30: ahto.monitor.v1.GetSeriesResponse
-	(*GetSummaryRequest)(nil),     // 31: ahto.monitor.v1.GetSummaryRequest
-	(*GetSummaryResponse)(nil),    // 32: ahto.monitor.v1.GetSummaryResponse
-	nil,                           // 33: ahto.monitor.v1.Monitor.TagsEntry
-	nil,                           // 34: ahto.monitor.v1.Bucket.FailuresEntry
-	(*timestamppb.Timestamp)(nil), // 35: google.protobuf.Timestamp
-	(*fieldmaskpb.FieldMask)(nil), // 36: google.protobuf.FieldMask
+	(MonitorKind)(0),               // 0: ahto.monitor.v1.MonitorKind
+	(Health)(0),                    // 1: ahto.monitor.v1.Health
+	(ErrorClass)(0),                // 2: ahto.monitor.v1.ErrorClass
+	(RunSource)(0),                 // 3: ahto.monitor.v1.RunSource
+	(*Monitor)(nil),                // 4: ahto.monitor.v1.Monitor
+	(*Run)(nil),                    // 5: ahto.monitor.v1.Run
+	(*Bucket)(nil),                 // 6: ahto.monitor.v1.Bucket
+	(*Window)(nil),                 // 7: ahto.monitor.v1.Window
+	(*ListMonitorsRequest)(nil),    // 8: ahto.monitor.v1.ListMonitorsRequest
+	(*ListMonitorsResponse)(nil),   // 9: ahto.monitor.v1.ListMonitorsResponse
+	(*GetMonitorRequest)(nil),      // 10: ahto.monitor.v1.GetMonitorRequest
+	(*GetMonitorResponse)(nil),     // 11: ahto.monitor.v1.GetMonitorResponse
+	(*AddMonitorRequest)(nil),      // 12: ahto.monitor.v1.AddMonitorRequest
+	(*AddMonitorResponse)(nil),     // 13: ahto.monitor.v1.AddMonitorResponse
+	(*UpdateMonitorRequest)(nil),   // 14: ahto.monitor.v1.UpdateMonitorRequest
+	(*UpdateMonitorResponse)(nil),  // 15: ahto.monitor.v1.UpdateMonitorResponse
+	(*RunOnceRequest)(nil),         // 16: ahto.monitor.v1.RunOnceRequest
+	(*GetLastFailureRequest)(nil),  // 17: ahto.monitor.v1.GetLastFailureRequest
+	(*GetLastFailureResponse)(nil), // 18: ahto.monitor.v1.GetLastFailureResponse
+	(*LastFailure)(nil),            // 19: ahto.monitor.v1.LastFailure
+	(*Parts)(nil),                  // 20: ahto.monitor.v1.Parts
+	(*RunOnceResponse)(nil),        // 21: ahto.monitor.v1.RunOnceResponse
+	(*TestMonitorRequest)(nil),     // 22: ahto.monitor.v1.TestMonitorRequest
+	(*TestMonitorResponse)(nil),    // 23: ahto.monitor.v1.TestMonitorResponse
+	(*RemoveMonitorRequest)(nil),   // 24: ahto.monitor.v1.RemoveMonitorRequest
+	(*RemoveMonitorResponse)(nil),  // 25: ahto.monitor.v1.RemoveMonitorResponse
+	(*WatchMonitorsRequest)(nil),   // 26: ahto.monitor.v1.WatchMonitorsRequest
+	(*MonitorState)(nil),           // 27: ahto.monitor.v1.MonitorState
+	(*MonitorSnapshot)(nil),        // 28: ahto.monitor.v1.MonitorSnapshot
+	(*MonitorRun)(nil),             // 29: ahto.monitor.v1.MonitorRun
+	(*WatchMonitorsResponse)(nil),  // 30: ahto.monitor.v1.WatchMonitorsResponse
+	(*ListRunsRequest)(nil),        // 31: ahto.monitor.v1.ListRunsRequest
+	(*ListRunsResponse)(nil),       // 32: ahto.monitor.v1.ListRunsResponse
+	(*GetSeriesRequest)(nil),       // 33: ahto.monitor.v1.GetSeriesRequest
+	(*GetSeriesResponse)(nil),      // 34: ahto.monitor.v1.GetSeriesResponse
+	(*GetSummaryRequest)(nil),      // 35: ahto.monitor.v1.GetSummaryRequest
+	(*GetSummaryResponse)(nil),     // 36: ahto.monitor.v1.GetSummaryResponse
+	nil,                            // 37: ahto.monitor.v1.Monitor.TagsEntry
+	nil,                            // 38: ahto.monitor.v1.Bucket.FailuresEntry
+	(*timestamppb.Timestamp)(nil),  // 39: google.protobuf.Timestamp
+	(*fieldmaskpb.FieldMask)(nil),  // 40: google.protobuf.FieldMask
 }
 var file_ahto_monitor_v1_monitor_proto_depIdxs = []int32{
 	0,  // 0: ahto.monitor.v1.Monitor.kind:type_name -> ahto.monitor.v1.MonitorKind
-	33, // 1: ahto.monitor.v1.Monitor.tags:type_name -> ahto.monitor.v1.Monitor.TagsEntry
+	37, // 1: ahto.monitor.v1.Monitor.tags:type_name -> ahto.monitor.v1.Monitor.TagsEntry
 	1,  // 2: ahto.monitor.v1.Monitor.health:type_name -> ahto.monitor.v1.Health
-	35, // 3: ahto.monitor.v1.Monitor.last_run_at:type_name -> google.protobuf.Timestamp
-	35, // 4: ahto.monitor.v1.Monitor.next_run_at:type_name -> google.protobuf.Timestamp
-	35, // 5: ahto.monitor.v1.Run.at:type_name -> google.protobuf.Timestamp
+	39, // 3: ahto.monitor.v1.Monitor.last_run_at:type_name -> google.protobuf.Timestamp
+	39, // 4: ahto.monitor.v1.Monitor.next_run_at:type_name -> google.protobuf.Timestamp
+	39, // 5: ahto.monitor.v1.Run.at:type_name -> google.protobuf.Timestamp
 	2,  // 6: ahto.monitor.v1.Run.error_class:type_name -> ahto.monitor.v1.ErrorClass
-	35, // 7: ahto.monitor.v1.Bucket.start:type_name -> google.protobuf.Timestamp
-	34, // 8: ahto.monitor.v1.Bucket.failures:type_name -> ahto.monitor.v1.Bucket.FailuresEntry
+	39, // 7: ahto.monitor.v1.Bucket.start:type_name -> google.protobuf.Timestamp
+	38, // 8: ahto.monitor.v1.Bucket.failures:type_name -> ahto.monitor.v1.Bucket.FailuresEntry
 	4,  // 9: ahto.monitor.v1.ListMonitorsResponse.monitors:type_name -> ahto.monitor.v1.Monitor
 	4,  // 10: ahto.monitor.v1.GetMonitorResponse.monitor:type_name -> ahto.monitor.v1.Monitor
 	4,  // 11: ahto.monitor.v1.AddMonitorRequest.monitor:type_name -> ahto.monitor.v1.Monitor
 	4,  // 12: ahto.monitor.v1.AddMonitorResponse.monitor:type_name -> ahto.monitor.v1.Monitor
 	4,  // 13: ahto.monitor.v1.UpdateMonitorRequest.monitor:type_name -> ahto.monitor.v1.Monitor
-	36, // 14: ahto.monitor.v1.UpdateMonitorRequest.update_mask:type_name -> google.protobuf.FieldMask
+	40, // 14: ahto.monitor.v1.UpdateMonitorRequest.update_mask:type_name -> google.protobuf.FieldMask
 	4,  // 15: ahto.monitor.v1.UpdateMonitorResponse.monitor:type_name -> ahto.monitor.v1.Monitor
-	5,  // 16: ahto.monitor.v1.RunOnceResponse.run:type_name -> ahto.monitor.v1.Run
-	4,  // 17: ahto.monitor.v1.RunOnceResponse.monitor:type_name -> ahto.monitor.v1.Monitor
-	4,  // 18: ahto.monitor.v1.TestMonitorRequest.monitor:type_name -> ahto.monitor.v1.Monitor
-	5,  // 19: ahto.monitor.v1.TestMonitorResponse.run:type_name -> ahto.monitor.v1.Run
-	4,  // 20: ahto.monitor.v1.MonitorState.monitor:type_name -> ahto.monitor.v1.Monitor
-	5,  // 21: ahto.monitor.v1.MonitorState.latest_run:type_name -> ahto.monitor.v1.Run
-	23, // 22: ahto.monitor.v1.MonitorSnapshot.monitors:type_name -> ahto.monitor.v1.MonitorState
-	4,  // 23: ahto.monitor.v1.MonitorRun.monitor:type_name -> ahto.monitor.v1.Monitor
-	5,  // 24: ahto.monitor.v1.MonitorRun.run:type_name -> ahto.monitor.v1.Run
-	3,  // 25: ahto.monitor.v1.MonitorRun.source:type_name -> ahto.monitor.v1.RunSource
-	24, // 26: ahto.monitor.v1.WatchMonitorsResponse.snapshot:type_name -> ahto.monitor.v1.MonitorSnapshot
-	25, // 27: ahto.monitor.v1.WatchMonitorsResponse.run:type_name -> ahto.monitor.v1.MonitorRun
-	4,  // 28: ahto.monitor.v1.WatchMonitorsResponse.added:type_name -> ahto.monitor.v1.Monitor
-	4,  // 29: ahto.monitor.v1.WatchMonitorsResponse.changed:type_name -> ahto.monitor.v1.Monitor
-	5,  // 30: ahto.monitor.v1.ListRunsResponse.runs:type_name -> ahto.monitor.v1.Run
-	6,  // 31: ahto.monitor.v1.GetSeriesResponse.buckets:type_name -> ahto.monitor.v1.Bucket
-	4,  // 32: ahto.monitor.v1.GetSummaryResponse.monitor:type_name -> ahto.monitor.v1.Monitor
-	7,  // 33: ahto.monitor.v1.GetSummaryResponse.windows:type_name -> ahto.monitor.v1.Window
-	35, // 34: ahto.monitor.v1.GetSummaryResponse.last_failure_at:type_name -> google.protobuf.Timestamp
-	8,  // 35: ahto.monitor.v1.MonitorService.ListMonitors:input_type -> ahto.monitor.v1.ListMonitorsRequest
-	10, // 36: ahto.monitor.v1.MonitorService.GetMonitor:input_type -> ahto.monitor.v1.GetMonitorRequest
-	12, // 37: ahto.monitor.v1.MonitorService.AddMonitor:input_type -> ahto.monitor.v1.AddMonitorRequest
-	14, // 38: ahto.monitor.v1.MonitorService.UpdateMonitor:input_type -> ahto.monitor.v1.UpdateMonitorRequest
-	20, // 39: ahto.monitor.v1.MonitorService.RemoveMonitor:input_type -> ahto.monitor.v1.RemoveMonitorRequest
-	16, // 40: ahto.monitor.v1.MonitorService.RunOnce:input_type -> ahto.monitor.v1.RunOnceRequest
-	18, // 41: ahto.monitor.v1.MonitorService.TestMonitor:input_type -> ahto.monitor.v1.TestMonitorRequest
-	22, // 42: ahto.monitor.v1.MonitorService.WatchMonitors:input_type -> ahto.monitor.v1.WatchMonitorsRequest
-	27, // 43: ahto.monitor.v1.MonitorService.ListRuns:input_type -> ahto.monitor.v1.ListRunsRequest
-	29, // 44: ahto.monitor.v1.MonitorService.GetSeries:input_type -> ahto.monitor.v1.GetSeriesRequest
-	31, // 45: ahto.monitor.v1.MonitorService.GetSummary:input_type -> ahto.monitor.v1.GetSummaryRequest
-	9,  // 46: ahto.monitor.v1.MonitorService.ListMonitors:output_type -> ahto.monitor.v1.ListMonitorsResponse
-	11, // 47: ahto.monitor.v1.MonitorService.GetMonitor:output_type -> ahto.monitor.v1.GetMonitorResponse
-	13, // 48: ahto.monitor.v1.MonitorService.AddMonitor:output_type -> ahto.monitor.v1.AddMonitorResponse
-	15, // 49: ahto.monitor.v1.MonitorService.UpdateMonitor:output_type -> ahto.monitor.v1.UpdateMonitorResponse
-	21, // 50: ahto.monitor.v1.MonitorService.RemoveMonitor:output_type -> ahto.monitor.v1.RemoveMonitorResponse
-	17, // 51: ahto.monitor.v1.MonitorService.RunOnce:output_type -> ahto.monitor.v1.RunOnceResponse
-	19, // 52: ahto.monitor.v1.MonitorService.TestMonitor:output_type -> ahto.monitor.v1.TestMonitorResponse
-	26, // 53: ahto.monitor.v1.MonitorService.WatchMonitors:output_type -> ahto.monitor.v1.WatchMonitorsResponse
-	28, // 54: ahto.monitor.v1.MonitorService.ListRuns:output_type -> ahto.monitor.v1.ListRunsResponse
-	30, // 55: ahto.monitor.v1.MonitorService.GetSeries:output_type -> ahto.monitor.v1.GetSeriesResponse
-	32, // 56: ahto.monitor.v1.MonitorService.GetSummary:output_type -> ahto.monitor.v1.GetSummaryResponse
-	46, // [46:57] is the sub-list for method output_type
-	35, // [35:46] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	19, // 16: ahto.monitor.v1.GetLastFailureResponse.failure:type_name -> ahto.monitor.v1.LastFailure
+	39, // 17: ahto.monitor.v1.LastFailure.at:type_name -> google.protobuf.Timestamp
+	2,  // 18: ahto.monitor.v1.LastFailure.error_class:type_name -> ahto.monitor.v1.ErrorClass
+	20, // 19: ahto.monitor.v1.LastFailure.parts:type_name -> ahto.monitor.v1.Parts
+	5,  // 20: ahto.monitor.v1.RunOnceResponse.run:type_name -> ahto.monitor.v1.Run
+	4,  // 21: ahto.monitor.v1.RunOnceResponse.monitor:type_name -> ahto.monitor.v1.Monitor
+	20, // 22: ahto.monitor.v1.RunOnceResponse.parts:type_name -> ahto.monitor.v1.Parts
+	4,  // 23: ahto.monitor.v1.TestMonitorRequest.monitor:type_name -> ahto.monitor.v1.Monitor
+	5,  // 24: ahto.monitor.v1.TestMonitorResponse.run:type_name -> ahto.monitor.v1.Run
+	20, // 25: ahto.monitor.v1.TestMonitorResponse.parts:type_name -> ahto.monitor.v1.Parts
+	4,  // 26: ahto.monitor.v1.MonitorState.monitor:type_name -> ahto.monitor.v1.Monitor
+	5,  // 27: ahto.monitor.v1.MonitorState.latest_run:type_name -> ahto.monitor.v1.Run
+	27, // 28: ahto.monitor.v1.MonitorSnapshot.monitors:type_name -> ahto.monitor.v1.MonitorState
+	4,  // 29: ahto.monitor.v1.MonitorRun.monitor:type_name -> ahto.monitor.v1.Monitor
+	5,  // 30: ahto.monitor.v1.MonitorRun.run:type_name -> ahto.monitor.v1.Run
+	3,  // 31: ahto.monitor.v1.MonitorRun.source:type_name -> ahto.monitor.v1.RunSource
+	28, // 32: ahto.monitor.v1.WatchMonitorsResponse.snapshot:type_name -> ahto.monitor.v1.MonitorSnapshot
+	29, // 33: ahto.monitor.v1.WatchMonitorsResponse.run:type_name -> ahto.monitor.v1.MonitorRun
+	4,  // 34: ahto.monitor.v1.WatchMonitorsResponse.added:type_name -> ahto.monitor.v1.Monitor
+	4,  // 35: ahto.monitor.v1.WatchMonitorsResponse.changed:type_name -> ahto.monitor.v1.Monitor
+	5,  // 36: ahto.monitor.v1.ListRunsResponse.runs:type_name -> ahto.monitor.v1.Run
+	6,  // 37: ahto.monitor.v1.GetSeriesResponse.buckets:type_name -> ahto.monitor.v1.Bucket
+	4,  // 38: ahto.monitor.v1.GetSummaryResponse.monitor:type_name -> ahto.monitor.v1.Monitor
+	7,  // 39: ahto.monitor.v1.GetSummaryResponse.windows:type_name -> ahto.monitor.v1.Window
+	39, // 40: ahto.monitor.v1.GetSummaryResponse.last_failure_at:type_name -> google.protobuf.Timestamp
+	8,  // 41: ahto.monitor.v1.MonitorService.ListMonitors:input_type -> ahto.monitor.v1.ListMonitorsRequest
+	10, // 42: ahto.monitor.v1.MonitorService.GetMonitor:input_type -> ahto.monitor.v1.GetMonitorRequest
+	12, // 43: ahto.monitor.v1.MonitorService.AddMonitor:input_type -> ahto.monitor.v1.AddMonitorRequest
+	14, // 44: ahto.monitor.v1.MonitorService.UpdateMonitor:input_type -> ahto.monitor.v1.UpdateMonitorRequest
+	24, // 45: ahto.monitor.v1.MonitorService.RemoveMonitor:input_type -> ahto.monitor.v1.RemoveMonitorRequest
+	16, // 46: ahto.monitor.v1.MonitorService.RunOnce:input_type -> ahto.monitor.v1.RunOnceRequest
+	17, // 47: ahto.monitor.v1.MonitorService.GetLastFailure:input_type -> ahto.monitor.v1.GetLastFailureRequest
+	22, // 48: ahto.monitor.v1.MonitorService.TestMonitor:input_type -> ahto.monitor.v1.TestMonitorRequest
+	26, // 49: ahto.monitor.v1.MonitorService.WatchMonitors:input_type -> ahto.monitor.v1.WatchMonitorsRequest
+	31, // 50: ahto.monitor.v1.MonitorService.ListRuns:input_type -> ahto.monitor.v1.ListRunsRequest
+	33, // 51: ahto.monitor.v1.MonitorService.GetSeries:input_type -> ahto.monitor.v1.GetSeriesRequest
+	35, // 52: ahto.monitor.v1.MonitorService.GetSummary:input_type -> ahto.monitor.v1.GetSummaryRequest
+	9,  // 53: ahto.monitor.v1.MonitorService.ListMonitors:output_type -> ahto.monitor.v1.ListMonitorsResponse
+	11, // 54: ahto.monitor.v1.MonitorService.GetMonitor:output_type -> ahto.monitor.v1.GetMonitorResponse
+	13, // 55: ahto.monitor.v1.MonitorService.AddMonitor:output_type -> ahto.monitor.v1.AddMonitorResponse
+	15, // 56: ahto.monitor.v1.MonitorService.UpdateMonitor:output_type -> ahto.monitor.v1.UpdateMonitorResponse
+	25, // 57: ahto.monitor.v1.MonitorService.RemoveMonitor:output_type -> ahto.monitor.v1.RemoveMonitorResponse
+	21, // 58: ahto.monitor.v1.MonitorService.RunOnce:output_type -> ahto.monitor.v1.RunOnceResponse
+	18, // 59: ahto.monitor.v1.MonitorService.GetLastFailure:output_type -> ahto.monitor.v1.GetLastFailureResponse
+	23, // 60: ahto.monitor.v1.MonitorService.TestMonitor:output_type -> ahto.monitor.v1.TestMonitorResponse
+	30, // 61: ahto.monitor.v1.MonitorService.WatchMonitors:output_type -> ahto.monitor.v1.WatchMonitorsResponse
+	32, // 62: ahto.monitor.v1.MonitorService.ListRuns:output_type -> ahto.monitor.v1.ListRunsResponse
+	34, // 63: ahto.monitor.v1.MonitorService.GetSeries:output_type -> ahto.monitor.v1.GetSeriesResponse
+	36, // 64: ahto.monitor.v1.MonitorService.GetSummary:output_type -> ahto.monitor.v1.GetSummaryResponse
+	53, // [53:65] is the sub-list for method output_type
+	41, // [41:53] is the sub-list for method input_type
+	41, // [41:41] is the sub-list for extension type_name
+	41, // [41:41] is the sub-list for extension extendee
+	0,  // [0:41] is the sub-list for field type_name
 }
 
 func init() { file_ahto_monitor_v1_monitor_proto_init() }
@@ -2380,7 +2728,7 @@ func file_ahto_monitor_v1_monitor_proto_init() {
 	if File_ahto_monitor_v1_monitor_proto != nil {
 		return
 	}
-	file_ahto_monitor_v1_monitor_proto_msgTypes[22].OneofWrappers = []any{
+	file_ahto_monitor_v1_monitor_proto_msgTypes[26].OneofWrappers = []any{
 		(*WatchMonitorsResponse_Snapshot)(nil),
 		(*WatchMonitorsResponse_Run)(nil),
 		(*WatchMonitorsResponse_Added)(nil),
@@ -2393,7 +2741,7 @@ func file_ahto_monitor_v1_monitor_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_monitor_v1_monitor_proto_rawDesc), len(file_ahto_monitor_v1_monitor_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   31,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

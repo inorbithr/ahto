@@ -173,6 +173,64 @@ pub struct RunOnceRequest {
     /// The id, or the name.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
+    /// Answer the time of the check in parts too.
+    #[prost(bool, tag="2")]
+    pub parts: bool,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetLastFailureRequest {
+    /// The id, or the name.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetLastFailureResponse {
+    /// Not set when no check has failed since the monitor was added or changed, or since ahto
+    /// started.
+    #[prost(message, optional, tag="1")]
+    pub failure: ::core::option::Option<LastFailure>,
+}
+/// LastFailure is the last failed check of a monitor.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LastFailure {
+    #[prost(message, optional, tag="1")]
+    pub at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(enumeration="ErrorClass", tag="2")]
+    pub error_class: i32,
+    #[prost(uint32, tag="3")]
+    pub latency_ms: u32,
+    /// The whole HTTP status, 0 when there was none.
+    #[prost(uint32, tag="4")]
+    pub http_status: u32,
+    /// The name of the gRPC code or of the health status, such as Unimplemented or NOT_SERVING;
+    /// empty when the server gave none. The server's own words are not kept.
+    #[prost(string, tag="5")]
+    pub grpc_status: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="6")]
+    pub parts: ::core::option::Option<Parts>,
+    /// What the server said, at most 512 bytes on one line: plain text, JSON or XML, and of an
+    /// HTML page its title. Empty when there is none or it may not be shown.
+    #[prost(string, tag="7")]
+    pub text: ::prost::alloc::string::String,
+}
+/// Parts is the time of one check in parts, in milliseconds. A part that did not happen is 0,
+/// and one that did not end lasts until the check gave up. A TCP check has no tls, wait and
+/// receive, a gRPC check no receive.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Parts {
+    /// Until the name had an address.
+    #[prost(uint32, tag="1")]
+    pub dns_ms: u32,
+    #[prost(uint32, tag="2")]
+    pub connect_ms: u32,
+    #[prost(uint32, tag="3")]
+    pub tls_ms: u32,
+    /// From the request to the first byte of the answer.
+    #[prost(uint32, tag="4")]
+    pub wait_ms: u32,
+    /// From the first byte to the last one the check read.
+    #[prost(uint32, tag="5")]
+    pub receive_ms: u32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RunOnceResponse {
@@ -182,17 +240,26 @@ pub struct RunOnceResponse {
     /// The monitor after the run: its health may have changed.
     #[prost(message, optional, tag="2")]
     pub monitor: ::core::option::Option<Monitor>,
+    /// Set when the request asked for it.
+    #[prost(message, optional, tag="3")]
+    pub parts: ::core::option::Option<Parts>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct TestMonitorRequest {
     /// As AddMonitor takes it; id, health and created_by are ignored.
     #[prost(message, optional, tag="1")]
     pub monitor: ::core::option::Option<Monitor>,
+    /// Answer the time of the check in parts too.
+    #[prost(bool, tag="2")]
+    pub parts: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TestMonitorResponse {
     #[prost(message, optional, tag="1")]
     pub run: ::core::option::Option<Run>,
+    /// Set when the request asked for it.
+    #[prost(message, optional, tag="2")]
+    pub parts: ::core::option::Option<Parts>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoveMonitorRequest {

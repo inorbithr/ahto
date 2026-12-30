@@ -46,7 +46,7 @@ func MonitorCommand() *ucli.Command {
 		Description: "A monitor checks an HTTP URL, a TCP host:port or a gRPC server on a timer and says up or down. It is down after fail_after misses in a row and up again after one pass. The gateway runs the checks, so a running `ahto serve` is needed, at --listen or protocol.listen.",
 		Category:    "Gateway",
 		Flags:       []ucli.Flag{gatewayFlag("host:port of the running gateway")},
-		Commands:    []*ucli.Command{monitorList(), monitorAdd(), monitorChange(), monitorPause("pause", "stop checking a monitor and keep its history", true), monitorPause("resume", "check a paused monitor again", false), monitorRemove(), monitorRun(), monitorRuns(), monitorSeries(), monitorSummary()},
+		Commands:    []*ucli.Command{monitorList(), monitorAdd(), monitorChange(), monitorPause("pause", "stop checking a monitor and keep its history", true), monitorPause("resume", "check a paused monitor again", false), monitorRemove(), monitorRun(), monitorLastFailure(), monitorRuns(), monitorSeries(), monitorSummary()},
 	}
 }
 
@@ -262,20 +262,66 @@ func addRun(t *records.Table, r *monitorv1.Run) {
 
 func monitorRun() *ucli.Command {
 	return &ucli.Command{
-		Name: "run", Usage: "check a monitor now and keep the result in its history", ArgsUsage: "<id or name>", Flags: []ucli.Flag{outputFlag()},
+		Name: "run", Usage: "check a monitor now and keep the result in its history", ArgsUsage: "<id or name>",
+		Flags:       []ucli.Flag{&ucli.BoolFlag{Name: "parts", Usage: "show the time in parts: name, connection, TLS, wait, receive"}, outputFlag()},
 		Description: "The same check the schedule runs, out of turn. A monitor runs once at most every 5 seconds this way.",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			if cmd.Args().Len() != 1 {
 				return fmt.Errorf("monitor run takes an id or a name")
 			}
 			return withMonitors(ctx, cmd, func(ctx context.Context, c monitorv1.MonitorServiceClient) error {
-				out, err := c.RunOnce(ctx, &monitorv1.RunOnceRequest{Id: cmd.Args().First()})
+				out, err := c.RunOnce(ctx, &monitorv1.RunOnceRequest{Id: cmd.Args().First(), Parts: cmd.Bool("parts")})
 				if err != nil {
 					return err
 				}
 				t := newTable(1, "AT", "OK", "MS", "STATUS", "ERROR")
 				addRun(&t, out.GetRun())
+				if p := out.GetParts(); p != nil {
+					t = newTable(1, "NAME MS", "CONNECT MS", "TLS MS", "WAIT MS", "RECEIVE MS")
+					t.Add(partsRow(p)...)
+				}
 				return printProto(cmd, []*monitorv1.Run{out.GetRun()}, out, t)
+			})
+		},
+	}
+}
+
+func partsRow(p *monitorv1.Parts) []string {
+	var row []string
+	for _, ms := range []uint32{p.GetDnsMs(), p.GetConnectMs(), p.GetTlsMs(), p.GetWaitMs(), p.GetReceiveMs()} {
+		row = append(row, strconv.Itoa(int(ms)))
+	}
+	return row
+}
+
+func monitorLastFailure() *ucli.Command {
+	return &ucli.Command{
+		Name: "last-failure", Usage: "the last failed check of a monitor and what the server said", ArgsUsage: "<id or name>", Flags: []ucli.Flag{outputFlag()},
+		Description: "The text is a stranger's: short, with known secrets masked, and only of a public address. It is kept until the monitor changes or ahto restarts.",
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.Args().Len() != 1 {
+				return fmt.Errorf("monitor last-failure takes an id or a name")
+			}
+			return withMonitors(ctx, cmd, func(ctx context.Context, c monitorv1.MonitorServiceClient) error {
+				out, err := c.GetLastFailure(ctx, &monitorv1.GetLastFailureRequest{Id: cmd.Args().First()})
+				if err != nil {
+					return err
+				}
+				t := newTable(0, "FIELD", "VALUE")
+				var rows []*monitorv1.LastFailure
+				if f := out.GetFailure(); f != nil {
+					rows = append(rows, f)
+					code := f.GetGrpcStatus()
+					if f.GetHttpStatus() != 0 {
+						code = strconv.Itoa(int(f.GetHttpStatus()))
+					}
+					t.Add("at", f.GetAt().AsTime().Local().Format(time.DateTime))
+					t.Add("error", strings.ToLower(strings.TrimPrefix(f.GetErrorClass().String(), "ERROR_CLASS_")))
+					t.Add("status", records.Dash(code))
+					t.Add("ms: all, name, connect, tls, wait, receive", strconv.Itoa(int(f.GetLatencyMs()))+", "+strings.Join(partsRow(f.GetParts()), ", "))
+					t.Add("the server said", records.Dash(f.GetText()))
+				}
+				return printProto(cmd, rows, out, t)
 			})
 		},
 	}

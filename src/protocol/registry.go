@@ -191,6 +191,9 @@ type Local struct {
 	Files *protoregistry.Files
 	// Timeout bounds one unary call. Zero means DefaultTimeout.
 	Timeout time.Duration
+	// NoTools are methods of the service, by name, that no MCP tool offers to an agent: a person or
+	// a program of theirs calls them.
+	NoTools []string
 	// ThisMachineOnly keeps the service for callers on this machine (Caller.ThisMachine; with
 	// sign-in off they send the write token on every call, reads too) and out of MCP and
 	// GraphQL: data that no one else may read and no tool may carry (history).
@@ -238,6 +241,7 @@ type backend struct {
 	unary                      grpc.ClientConnInterface         // a Local's unary calls: inproc.Direct, in the caller's goroutine
 	local                      []protoreflect.ServiceDescriptor // set for a Local
 	here                       bool                             // Local.ThisMachineOnly
+	noTools                    []string                         // Local.NoTools
 
 	services []protoreflect.ServiceDescriptor
 	err      error
@@ -619,7 +623,7 @@ func (l Local) backend(pipe *inproc.Pipe) (*backend, error) {
 	if !ok {
 		return nil, errors.New(l.Desc.ServiceName + " is not a service")
 	}
-	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, conn: pipe.Conn, unary: pipe.Direct, local: []protoreflect.ServiceDescriptor{sd}, here: l.ThisMachineOnly}
+	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, conn: pipe.Conn, unary: pipe.Direct, local: []protoreflect.ServiceDescriptor{sd}, here: l.ThisMachineOnly, noTools: l.NoTools}
 	if b.timeout <= 0 {
 		b.timeout = DefaultTimeout
 	}
@@ -769,6 +773,15 @@ func reflectServices(ctx context.Context, conn *grpc.ClientConn) ([]protoreflect
 		out = append(out, sd)
 	}
 	return out, nil
+}
+
+// noTool reports whether no MCP tool may offer rpc (Local.ThisMachineOnly, Local.NoTools).
+func (g *Gateway) noTool(rpc *transcode.Rpc) bool {
+	if g.thisMachineOnly(rpc) {
+		return true
+	}
+	i := slices.IndexFunc(g.backends, func(b *backend) bool { return b.name == rpc.Backend })
+	return i >= 0 && slices.Contains(g.backends[i].noTools, rpc.Name[strings.LastIndexByte(rpc.Name, '.')+1:])
 }
 
 // thisMachineOnly reports whether rpc belongs to a Local.ThisMachineOnly service.

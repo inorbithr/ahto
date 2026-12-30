@@ -40,6 +40,14 @@ type mon struct {
 	health  Health
 	misses  int
 	lastRun int64 // unix ns, 0 before the first run
+	failed  failure
+}
+
+// failure is the last failed check of a monitor, in memory only: Replace makes a new mon, so any
+// change ends it, and so does a restart.
+type failure struct {
+	at  time.Time // zero when there is none
+	res Result
 }
 
 // observe moves the state machine by one result: up after one pass, down after fail_after
@@ -243,6 +251,9 @@ func (r *Runner) keep(m *mon, res Result, at time.Time, src Source) {
 		return
 	}
 	err := m.ring.Record(s)
+	if !res.OK {
+		m.failed = failure{at, res}
+	}
 	m.mu.Unlock()
 	if err != nil && m.recErr.CompareAndSwap(false, true) {
 		log.Warn().Err(err).Msg("monitor: cannot keep a run in the history file")
@@ -258,7 +269,7 @@ func (r *Runner) keep(m *mon, res Result, at time.Time, src Source) {
 	if m.gone.Load() {
 		return
 	}
-	r.fan.emit(event{kind: evRun, m: m, res: res, at: at, src: src})
+	r.fan.emit(event{kind: evRun, m: m, run: s, at: at, src: src})
 	if from != to {
 		r.fan.emit(event{kind: evChanged, m: m})
 	}

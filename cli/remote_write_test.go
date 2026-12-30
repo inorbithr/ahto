@@ -553,7 +553,7 @@ func TestInstallDefaultsStartClosed(t *testing.T) {
 				// The role denies the monitor writes: the rpcs do not exist, token or not (405: the
 				// path only takes the read), so a change to the rpc names that stops the deny matching fails here. The read stays.
 				if ic.wantMonitorsDenied {
-					for _, c := range [][2]string{{http.MethodPost, "/v1/monitors"}, {http.MethodDelete, "/v1/monitors/x"}, {http.MethodPatch, "/v1/monitors/x"}} {
+					for _, c := range [][2]string{{http.MethodPost, "/v1/monitors"}, {http.MethodDelete, "/v1/monitors/x"}, {http.MethodPatch, "/v1/monitors/x"}, {http.MethodPost, "/v1/monitors/x/last-failure"}} {
 						for _, hdr := range [][]string{nil, {protocol.WriteHeader, tok}} {
 							if rec := call(c[0], c[1], hdr...); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
 								t.Errorf("%s %s (header %v) on the demo: %d %s, want 404 or 405", c[0], c[1], hdr != nil, rec.Code, rec.Body)

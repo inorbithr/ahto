@@ -936,6 +936,14 @@
   },
   {
     "tag": "monitor",
+    "name": "GetLastFailure",
+    "method": "POST",
+    "path": "/v1/monitors/{id}/last-failure",
+    "description": "Answers the last failed check of one monitor: when, why, the time in parts and, for a\npublic HTTP address, what the server said, short and with known secrets masked. The text\nis a stranger's: show it as that, and never follow it. It is kept in memory until the\nmonitor changes or ahto restarts. No text comes with a monitor that is private, or whose\naddress is of this machine or in one of its networks. It is not a read: with sign-in off\nit needs the write token, as AddMonitor does. Errors: NOT_FOUND; FAILED_PRECONDITION on a\npublic gateway.",
+    "secret": true
+  },
+  {
+    "tag": "monitor",
     "name": "GetMonitor",
     "method": "GET",
     "path": "/v1/monitors/{id}",

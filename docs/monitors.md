@@ -96,7 +96,30 @@ is cut with `RESOURCE_EXHAUSTED` and the reason `watcher_too_slow`, and reconnec
 Each open watch counts against `protocol.limits.streams` like any long-lived stream. With no watcher the
 scheduler pays nothing for the feature.
 
+## Why it failed
+
+```sh
+ahto monitor last-failure cart      # the last failed check, its time in parts and what the server said
+ahto monitor run cart --parts       # check now, and show the time in parts
+```
+
+`GetLastFailure` (`POST /v1/monitors/{id}/last-failure`) needs `network.admin`, and on a gateway without sign-in the
+write token, as adding a monitor does. It is not an MCP tool.
+
+- **The text is a stranger's.** It is what the watched server said: plain text, JSON or XML, and of an HTML page the
+  title. It is at most 512 bytes, without headers, and the secrets ahto knows are masked. One it does not know stays
+  readable.
+- **There is no text** for a monitor with `private`, nor when the address belongs to the machine ahto runs on or to
+  one of its networks. Time, class and status are there.
+- ahto knows only the addresses of its own machine. In a container these are the container's: the public address of
+  the host, or one that a router holds, counts as a stranger's. A public page that lets in only this gateway's address
+  becomes readable for an admin in this way.
+- It is kept in memory. A change of the monitor or a restart of ahto ends it.
+
 ## Before you go back to an older ahto
 
 ahto 0.2.19 keeps a gRPC monitor, shows it as paused and checks it again after the update. Versions up to 0.2.18
 do not start with one: remove the gRPC monitors before you go back to one of them.
+
+From this version on ahto keeps a monitor that a later one saved with something new: it is shown as paused, nothing in it
+is touched, and it can be removed.
