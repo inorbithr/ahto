@@ -277,8 +277,8 @@ func (x *extractor) text(from, to token.Pos) []byte {
 	return x.src[a:b]
 }
 
-// moreTokens is whether src has more than most Go tokens. No Go code has four tokens for each node of its tree (the most is
-// three, for an empty literal in a list), so a source with more than four for each node allowed has too many nodes.
+// moreTokens is whether src has more than most Go tokens. Valid Go code has at most four tokens for each node of its tree (an
+// empty group, "var ();"), so a source with more than four for each node allowed has too many nodes.
 func moreTokens(src []byte, most int) bool {
 	if len(src) <= most {
 		return false
