@@ -1,0 +1,20 @@
+# The function `outside` (atlas/rfc/0075). It names no grant: the command refuses one that does.
+name: outside
+module: outside.wasm
+trigger: on_call
+input:
+  columns:
+    path: varchar
+    previous: varchar
+    status: varchar
+    old_mode: varchar
+    new_mode: varchar
+    unread: varchar
+    old: blob
+    new: blob
+output:
+  columns:
+    answer: varchar
+limits:
+  memory: 1GiB
+  deadline_per_batch: 120s
