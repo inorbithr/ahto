@@ -1210,7 +1210,9 @@ func (s *Server) holdersOfPath(ctx context.Context, st *state, path string) ([]s
 // symbol name, sorted: of container when it is set (a Type, or the pkg of pkg.Func, which
 // also names a plain function in a directory named pkg when inDir), any container when not.
 // It reads the lake-wide symbol search, so it is as fast as source_search, and it is kept
-// as holdersOfPath is, for the repositories' snapshots.
+// as holdersOfPath is, for the repositories' snapshots, unless a repository could not be read. Then the
+// caller is told to ask again, with the name of the one repository found, if it is one: nobody is given it as the
+// only one. Several found are named as always.
 func (s *Server) holdersOfName(ctx context.Context, st *state, name, container string, inDir bool) ([]string, error) {
 	key := "names\x00" + st.snaps + "\x00" + container + "\x00" + strconv.FormatBool(inDir) + "\x00" + name
 	if ids, ok := s.kept.get(key); ok {
@@ -1241,7 +1243,9 @@ func (s *Server) holdersOfName(ctx context.Context, st *state, name, container s
 		ps = append(ps, got...)
 	}
 	var ids []string
+	short := false // a repository could not be read, so it may define the name too
 	for _, p := range ps {
+		short = short || p.short
 		for _, f := range p.hits {
 			h := f.hit.GetSymbol()
 			if h == nil || h.GetName() != name {
@@ -1257,7 +1261,14 @@ func (s *Server) holdersOfName(ctx context.Context, st *state, name, container s
 	}
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	s.kept.add(key, ids)
+	switch {
+	case !short:
+		s.kept.add(key, ids)
+	case len(ids) == 0:
+		return nil, askAgain("not every repository could be read, and none of the others defines this name; ask again, or name the repository")
+	case len(ids) == 1: // it may be the wrong one: the repository not read can define the name too
+		return nil, askAgain("not every repository could be read; of the others only " + st.repos[ids[0]].Row.DisplayName + " defines this name: name it as the repository to read it there, or ask again")
+	}
 	return ids, nil
 }
 

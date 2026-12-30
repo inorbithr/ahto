@@ -44,6 +44,13 @@ func notFound(format string, args ...any) error {
 	return kindError{fmt.Sprintf(format, args...), ErrNotInLake}
 }
 
+// NoCommit says that err, of a read of a repository's head or of something at it, tells what the repository is, not
+// that it could not be read: it has no commit there (none was crawled, or its one tip is a tag on a tree), or not
+// what was asked for. Asking again finds the same.
+func NoCommit(err error) bool {
+	return errors.Is(err, ErrNotInLake) || errors.Is(err, ErrInvalid)
+}
+
 // PathError is the error of a path that is not in a snapshot: it names the whole path
 // asked for, not its first missing segment. It is one of ErrNotInLake; the gateway
 // answers it with the reason PathNotFound.
@@ -434,7 +441,7 @@ WHERE length(q.id) >= 12 ORDER BY ALL`, commits)
 // repository that has it. It walks every head's tree at once, one query per part of the
 // path, like dirsOf: 116 ms for a three-part path over the ten repositories of a local
 // lake, against 221 ms for a Lookup per repository run side by side (2026-12-03). A
-// repository without a head is left out.
+// repository without a head is left out; one that cannot be read is an error.
 func (e *Engine) HoldersOfPath(ctx context.Context, repos []*Repo, path string) ([]string, error) {
 	path, err := CleanPath(path)
 	if err != nil || path == "" {
@@ -450,12 +457,16 @@ func (e *Engine) HoldersOfPath(ctx context.Context, repos []*Repo, path string) 
 	}
 	for _, r := range repos {
 		head, err := r.Head(ctx, "commit")
-		if err != nil {
+		if NoCommit(err) {
 			continue
+		} else if err != nil {
+			return nil, err // it may have the path too
 		}
 		tree, err := r.commitTree(ctx, head)
-		if err != nil {
+		if NoCommit(err) {
 			continue
+		} else if err != nil {
+			return nil, err // it may have the path too
 		}
 		if hf := r.hf.Load(); hf != nil && hf.tree == tree {
 			if hf.has(path) {

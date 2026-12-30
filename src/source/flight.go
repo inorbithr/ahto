@@ -133,17 +133,22 @@ func (f *flight) wait(ctx context.Context, what string, follow func(any) error) 
 
 // stillReading is the Unavailable a call gets while ahto reads what it asked for: the work
 // goes on and is kept, so the caller asks again. It carries a RetryInfo detail, which the
-// HTTP surfaces turn into Retry-After: no other Unavailable answer does (a refusal that
+// HTTP surfaces turn into Retry-After: no Unavailable answer but askAgain's does (a refusal that
 // will not change is not a wait).
 func stillReading(what string) error {
-	st := status.Newf(codes.Unavailable, "ahto is still reading %s; the work goes on and is kept, ask again in a minute", what)
+	return askAgain("ahto is still reading " + what + "; the work goes on and is kept, ask again in a minute")
+}
+
+// askAgain is an Unavailable answer with msg that a later call may not get, as stillReading's.
+func askAgain(msg string) error {
+	st := status.New(codes.Unavailable, msg)
 	if d, err := st.WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(readingRetry)}); err == nil {
 		st = d
 	}
 	return st.Err()
 }
 
-// isStillReading says whether err is a stillReading answer.
+// isStillReading says whether err is a stillReading answer, or another one of askAgain.
 func isStillReading(err error) bool {
 	st, ok := status.FromError(err)
 	if !ok || st.Code() != codes.Unavailable {

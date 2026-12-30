@@ -316,6 +316,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 		}
 	}
 	missing := 0
+	var gaps []part
 	for i, err := range failed {
 		if ctx.Err() != nil || len(repos) == 1 {
 			if lacksMemory(err) { // a search changes nothing, so it may be asked again
@@ -329,13 +330,19 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 			missing++
 			continue
 		}
-		// One repository that cannot answer does not fail a search of all of them.
+		// One repository that cannot answer does not fail a search of all of them. The answer
+		// names it, unless it has no commit to search, and is not kept.
+		if !query.NoCommit(err) {
+			for _, kind := range kinds {
+				gaps = append(gaps, part{kind: kind, repo: i, short: true})
+			}
+		}
 		s.logger.Warn().Err(err).Str("repo", repos[i].Row.RepoID).Msg("source: search skipped a repository")
 	}
 	if missing > 0 && missing == len(repos) {
 		return nil, notFoundStatus(query.PathNotFound, fmt.Sprintf("path %q is in no repository", path), map[string]string{"path": path})
 	}
-	return slices.DeleteFunc(parts, func(p part) bool { return failed[p.repo] != nil }), nil
+	return append(slices.DeleteFunc(parts, func(p part) bool { return failed[p.repo] != nil }), gaps...), nil
 }
 
 // searchPart fills p with what p.kind finds in r at head, the default branch head when
@@ -358,7 +365,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 	}
 	switch p.kind {
 	case sourcev1.SearchKind_SEARCH_KIND_FILE:
-		hits, total, err := searchOf(x, func(x *query.SearchIndex) ([]query.FileHit, int64) { return x.Files(words, path, limit) },
+		hits, total, err := searchOf(ctx, s, x, func(x *query.SearchIndex) ([]query.FileHit, int64) { return x.Files(words, path, limit) },
 			func() ([]query.FileHit, int64, error) { return r.SearchFiles(ctx, head, words, path, limit) })
 		if err != nil {
 			return err
@@ -369,7 +376,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 				Path: h.Path, Language: deref(h.Language)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_SYMBOL:
-		hits, total, err := searchOf(x, func(x *query.SearchIndex) ([]query.SymbolHit, int64) { return x.Symbols(words, path, limit) },
+		hits, total, err := searchOf(ctx, s, x, func(x *query.SearchIndex) ([]query.SymbolHit, int64) { return x.Symbols(words, path, limit) },
 			func() ([]query.SymbolHit, int64, error) { return r.SearchSymbols(ctx, head, words, path, limit) })
 		if err != nil {
 			return err
@@ -382,7 +389,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 				Signature: deref(h.Signature), Line: lines[i]}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_COMMIT:
-		hits, total, err := searchOf(x, func(x *query.SearchIndex) ([]query.CommitHit, int64) { return x.Commits(words, limit) },
+		hits, total, err := searchOf(ctx, s, x, func(x *query.SearchIndex) ([]query.CommitHit, int64) { return x.Commits(words, limit) },
 			func() ([]query.CommitHit, int64, error) { return r.SearchCommits(ctx, head, words, limit) })
 		if err != nil {
 			return err
@@ -429,20 +436,25 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 	return nil
 }
 
-// searchOf is what the search index finds when it is built, else what the SQL finds.
-func searchOf[T any](x *query.SearchIndex, fromIndex func(*query.SearchIndex) ([]T, int64), fromSQL func() ([]T, int64, error)) ([]T, int64, error) {
+// searchOf is what the search index finds when it is built, else what the SQL finds, in a turn
+// as every other heavy query.
+func searchOf[T any](ctx context.Context, s *Server, x *query.SearchIndex, fromIndex func(*query.SearchIndex) ([]T, int64), fromSQL func() ([]T, int64, error)) (hits []T, total int64, err error) {
 	if x != nil {
-		hits, total := fromIndex(x)
+		hits, total = fromIndex(x)
 		return hits, total, nil
 	}
-	return fromSQL()
+	err = s.turns.run(ctx, func() (err error) {
+		hits, total, err = fromSQL()
+		return err
+	})
+	return hits, total, err
 }
 
 // searchPeople is searchOf for the person kind, whose accounts are read when asked: the
 // logins change without a new snapshot.
 func (s *Server) searchPeople(ctx context.Context, r *query.Repo, x *query.SearchIndex, head git.OID, words []string, limit int) ([]query.PersonHit, int64, error) {
 	if x == nil {
-		return r.SearchPeople(ctx, head, words, limit)
+		return searchOf(ctx, s, nil, nil, func() ([]query.PersonHit, int64, error) { return r.SearchPeople(ctx, head, words, limit) })
 	}
 	lg, err := r.Logins(ctx)
 	if err != nil {
