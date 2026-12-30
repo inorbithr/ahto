@@ -213,7 +213,7 @@ func ReadYAML(data []byte, v any) error {
 
 // decodeYAML is ReadYAML for one document of a file. steps goes on from one to the next.
 func decodeYAML(doc *yaml.Node, steps *int, v any) error {
-	if err := checkYAML(doc, steps, nodeSteps, 0); err != nil {
+	if err := checkYAML(doc, steps, nodeSteps, 0, 0); err != nil {
 		return err
 	}
 	err := doc.Decode(v)
@@ -225,19 +225,21 @@ func decodeYAML(doc *yaml.Node, steps *int, v any) error {
 }
 
 // checkYAML is checkTOML for a document, whose reader compares the keys of one mapping with each other, each time that a
-// reference leads to it. each is what a visit costs: nodeSteps, or refSteps behind a reference.
-func checkYAML(n *yaml.Node, steps *int, each, depth int) error {
+// reference leads to it. each is what a visit costs: nodeSteps, or refSteps behind a reference. merges is how many
+// merges (<<) are around it: the reader makes all the keys inside again at each one.
+func checkYAML(n *yaml.Node, steps *int, each, merges, depth int) error {
 	if n.Kind == yaml.AliasNode { // its own text is the name of the reference
 		*steps += len(n.Value)
 		n, each = n.Alias, refSteps
 	}
-	*steps += each + len(n.Value) + len(n.Tag)
-	if each == refSteps { // the whole tag stands in the error of each visit
-		*steps += len(n.Tag) * (numberSteps - 1)
-	}
+	text := len(n.Value) + len(n.Tag)
 	if n.Kind == yaml.ScalarNode && n.Value != "" && (strings.IndexByte("+-.0123456789", n.Value[0]) >= 0 || strings.HasSuffix(n.Tag, "binary")) {
-		*steps += len(n.Value) * (numberSteps - 1)
+		text += len(n.Value) * (numberSteps - 1)
 	}
+	if each == refSteps || merges > 0 { // the whole tag stands in the error of each time
+		text += len(n.Tag) * (numberSteps - 1)
+	}
+	*steps += each + merges*nodeSteps + (1+merges)*text
 	if n.Kind == yaml.MappingNode {
 		keys := len(n.Content) / 2
 		*steps += keys * keys / 2
@@ -271,8 +273,12 @@ func checkYAML(n *yaml.Node, steps *int, each, depth int) error {
 			}
 		}
 	}
-	for _, c := range n.Content {
-		if err := checkYAML(c, steps, each, depth+1); err != nil {
+	for i, c := range n.Content {
+		around := merges
+		if n.Kind == yaml.MappingNode && i%2 == 1 && n.Content[i-1].ShortTag() == "!!merge" {
+			around++
+		}
+		if err := checkYAML(c, steps, each, around, depth+1); err != nil {
 			return err
 		}
 	}

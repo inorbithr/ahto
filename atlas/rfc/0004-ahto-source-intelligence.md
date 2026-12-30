@@ -5408,13 +5408,15 @@ Decided:
   visit behind a reference costs more in the count, and an error names the first five values. On 2026-12-30 a policy file of 1 MB with
   520,000 wrong values took 771 MB and takes 300 MB; one with 450,000 of them and two references took 976 MB and is refused at 115 MB. The 48
   files of these kinds in six large public repositories have no reference.
+- A merge (`<<`) makes all the keys inside it again, also those of the merges inside it, so a node costs more for each merge around it.
+  20,000 keys took 22 ms through one merge and 1.58 s through 400, and are refused in 10 ms from about 100 on.
 - A mapping in YAML with the same key twice is refused at the first one. The YAML reader refuses such a file too.
 
 Measured: the old and the new parser gave the same rows for every source file at the head of linux, rust, node, go, php-src and ahto,
 169,843 files, and none is over a limit. Reading a `Cargo.lock` of 700 KB takes 4.75 ms instead of 3.39 ms.
 
 **Tests**: `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables`,
-`TestLongNames`, `TestReferences`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
+`TestLongNames`, `TestReferences`, `TestMerges`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
 `TestPlaces` in `src/source`.
 
 **Hot path**: the parse of each file, and the reading of the manifests after a new commit.

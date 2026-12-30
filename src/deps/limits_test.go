@@ -148,6 +148,39 @@ func TestReferences(t *testing.T) {
 	}
 }
 
+// A merge goes over all the keys inside it, those of the merges inside it as well. A file with a merge or two is read.
+func TestMerges(t *testing.T) {
+	merges := func(levels, mappings int) []byte { // of 50 keys each
+		var b strings.Builder
+		b.WriteString("a: " + strings.Repeat("{<<: ", levels) + "[")
+		for i := range mappings {
+			b.WriteString("{" + numbered(50, "k"+strconv.Itoa(i)+"_%: 1, ") + "}, ")
+		}
+		b.WriteString("]" + strings.Repeat("}", levels) + "\n")
+		return []byte(b.String())
+	}
+	var some struct{ A map[string]int }
+	if err := ReadYAML(merges(2, 100), &some); err != nil || len(some.A) != 5000 {
+		t.Errorf("5,000 keys through two merges: %d, %v", len(some.A), err)
+	}
+	if err := ReadYAML(merges(400, 100), &some); !errors.Is(err, errKeys) {
+		t.Errorf("5,000 keys through 400 merges: %v", err)
+	}
+	long := "a: " + strings.Repeat("{<<: ", 400) + "{? " + strings.Repeat("1", 100000) + " : 1}" + strings.Repeat("}", 400) + "\n"
+	if err := ReadYAML([]byte(long), &some); !errors.Is(err, errKeys) {
+		t.Errorf("a long key through 400 merges: %.200v", err)
+	}
+	behind := "x: &a {" + numbered(5000, "k%: 1, ") + "}\na: " + strings.Repeat("{<<: ", 2000) + "*a" + strings.Repeat("}", 2000) + "\n"
+	if err := ReadYAML([]byte(behind), &some); !errors.Is(err, errKeys) {
+		t.Errorf("a reference to 5,000 keys inside 2,000 merges: %v", err)
+	}
+	shared := "x: &a {k: 1, l: 2, m: 3}\na:\n" + numbered(1000, "  b%: {<<: *a, n: 4}\n")
+	var each struct{ A map[string]map[string]int }
+	if err := ReadYAML([]byte(shared), &each); err != nil || len(each.A) != 1000 || each.A["b999"]["m"] != 3 {
+		t.Errorf("1,000 entries that merge one block: %d, %v", len(each.A), err)
+	}
+}
+
 // The error of a file with many wrong values names the first few.
 func TestWrongValues(t *testing.T) {
 	var numbers struct{ A []int }
