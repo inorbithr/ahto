@@ -20,7 +20,7 @@ One binary and a local lake: no account, no cloud, nothing uploaded.
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/scene-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/images/scene-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/scene-wide-dark.svg">
-  <img src="docs/images/scene-wide-light.svg" alt="One question about the function String of github.com/golang/example. The agent calls explain_symbol once. The answer: main calls it in hello/hello.go, line 68, and two tests use it. Russ Cox added it on 2023-07-28, and his commit says why. A second call, relevant_tests, gives the command that tests it." width="100%">
+  <img src="docs/images/scene-wide-light.svg" alt="One question about the function String of github.com/golang/example. The agent calls explain_symbol once. The answer: main calls it in hello/hello.go, line 68, and two tests use it. Russ Cox changed it last, on 2023-07-28, and that commit says why. A second call, relevant_tests, gives the command that tests it." width="100%">
 </picture>
 
 <sub>Real answers of ahto v0.2.11 about [golang/example](https://github.com/golang/example), shortened. The [quick start](#quick-start) crawls the same repository.</sub>
