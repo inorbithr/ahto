@@ -1,6 +1,7 @@
 package deps
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path"
@@ -56,6 +57,7 @@ const (
 var (
 	errKeys  = errors.New("too many keys to compare")
 	errDepth = fmt.Errorf("nested over %d levels deep", maxYAMLDepth)
+	errTags  = errors.New("a %TAG directive is not read here")
 )
 
 // ReadTOML is toml.Unmarshal for a file of a repository: it refuses one with too many keys, or with a key of more than
@@ -171,8 +173,31 @@ func checkTOML(data []byte) (steps, most int, err error) {
 	return steps, most, p.Error()
 }
 
+// plainYAML refuses what the count cannot see, because the reader is through the file before it: a directive for tags,
+// whose text each node gets for itself. It stands at the start of a line, whose end before it may be any of the five that
+// YAML has, or a byte order mark. In UTF-16 the word is enough.
+func plainYAML(data []byte) error {
+	directive, wide := []byte("%TAG"), []byte("%\x00T\x00A\x00G")
+	if bytes.HasPrefix(data, directive) || bytes.Contains(data, wide) {
+		return errTags
+	}
+	for rest := data; ; {
+		i := bytes.Index(rest, directive)
+		if i < 0 {
+			return nil
+		}
+		if i > 0 && strings.IndexByte("\n\r\x85\xa8\xa9\xbf", rest[i-1]) >= 0 { // the last bytes of them in UTF-8
+			return errTags
+		}
+		rest = rest[i+1:]
+	}
+}
+
 // ReadYAML is yaml.Unmarshal for a file of a repository: it refuses one with too many keys before it is decoded.
 func ReadYAML(data []byte, v any) error {
+	if err := plainYAML(data); err != nil {
+		return err
+	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil || doc.Kind == 0 { // 0: an empty file
 		return err

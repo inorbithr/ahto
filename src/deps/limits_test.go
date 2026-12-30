@@ -1,6 +1,7 @@
 package deps
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -141,7 +143,7 @@ func TestLongNames(t *testing.T) {
 		}
 	}
 	var none struct{ Z int }
-	refs := "]\nb: &b [" + strings.Repeat("*a, ", 1000) + "]\nc: [" + strings.Repeat("*b, ", 1200) + "]\n"
+	refs := "]\nb: &b [" + strings.Repeat("*a, ", 1000) + "]\nc: [" + strings.Repeat("*b, ", 900) + "]\n"
 	text := strings.Repeat("x", 250000)
 	for name, src := range map[string]string{
 		"keys":                               "m:\n" + numbered(n, "  "+long+"%: 1\n"),
@@ -177,6 +179,37 @@ func TestLongNames(t *testing.T) {
 	err := ReadTOML([]byte("["+strings.Repeat(text, 30)+"]\nx = ["+strings.Repeat("[],", 199000)+"]\n"), &none)
 	if d := time.Since(t0); err != nil || d > 10*time.Second {
 		t.Errorf("TOML, lists under a long name: %s, %v", d, err)
+	}
+}
+
+// Directives for tags are refused behind every end of a line and in both encodings. A file that only names one is read.
+func TestPlainYAML(t *testing.T) {
+	wide := func(order binary.AppendByteOrder, s string) string {
+		var b []byte
+		for _, u := range utf16.Encode([]rune("\ufeff" + s)) {
+			b = order.AppendUint16(b, u)
+		}
+		return string(b)
+	}
+	const src = "%TAG !e! tag:example.org,2026:\n---\na: !e!x 1\n"
+	refused := []string{src, "\ufeff" + src, wide(binary.LittleEndian, src), wide(binary.BigEndian, src), "a: \"%TAG\" # %TAG\n...\n" + src}
+	for _, end := range []string{"\n", "\r", "\r\n", "\u0085", "\u2028", "\u2029"} {
+		refused = append(refused, "# c"+end+src)
+	}
+	for _, s := range refused {
+		var v any
+		if err := ReadYAML([]byte(s), &v); !errors.Is(err, errTags) {
+			t.Errorf("%q: %v", s, err)
+		}
+		if _, err := Parse("pnpm-lock.yaml", []byte(s), nil); !errors.Is(err, errTags) {
+			t.Errorf("pnpm-lock.yaml, %q: %v", s, err)
+		}
+	}
+	for _, s := range []string{"# %TAG is not used\na: b\n", "a: b # %TAG\n", "a: b\nc: image:%TAG%\n", wide(binary.LittleEndian, "a: b\n"), wide(binary.BigEndian, "a: b\n"), "\ufeffa: b\n"} {
+		var v map[string]string
+		if err := ReadYAML([]byte(s), &v); err != nil || v["a"] != "b" {
+			t.Errorf("%q: %v, %v", s, v, err)
+		}
 	}
 }
 

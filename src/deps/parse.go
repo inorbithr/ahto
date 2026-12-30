@@ -265,6 +265,9 @@ func parseYarnLock(data []byte, sib Sibling) ([]Dependency, error) {
 // parsePnpmLock reads pnpm-lock.yaml, lockfile versions 5 to 9. A project with
 // configDependencies has two YAML documents in it: theirs, then its own.
 func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
+	if err := plainYAML(data); err != nil {
+		return nil, err
+	}
 	var out []Dependency
 	steps := 0
 	for dec := yaml.NewDecoder(bytes.NewReader(data)); ; {
