@@ -21,6 +21,13 @@
       "to": "man"
     },
     {
+      "from": "blob",
+      "label": "source file, for a caller",
+      "state": "changed",
+      "style": "data",
+      "to": "tree"
+    },
+    {
       "from": "src",
       "label": "rows, or one syntax error",
       "style": "data",
@@ -51,9 +58,16 @@
       "state": "new",
       "style": "flow",
       "to": "post"
+    },
+    {
+      "from": "turn",
+      "label": "counts, if a place is free",
+      "state": "new",
+      "style": "flow",
+      "to": "text"
     }
   ],
-  "height": 410,
+  "height": 530,
   "kind": "diagram",
   "nodes": [
     {
@@ -111,6 +125,17 @@
       "y": 270
     },
     {
+      "detail": "one at a time, 300,000 nodes",
+      "h": 64,
+      "id": "tree",
+      "kind": "app",
+      "name": "Syntax tree",
+      "state": "changed",
+      "w": 230,
+      "x": 510,
+      "y": 390
+    },
+    {
       "detail": "as before",
       "h": 64,
       "id": "rows",
@@ -141,9 +166,20 @@
       "w": 190,
       "x": 820,
       "y": 330
+    },
+    {
+      "detail": "counts kept, never waited for",
+      "h": 64,
+      "id": "text",
+      "kind": "gateway",
+      "name": "Text of a file",
+      "state": "changed",
+      "w": 190,
+      "x": 820,
+      "y": 450
     }
   ],
-  "text": "Repository mirror (files of a commit)\nRead up to a size (asks for the size first) (new)\nSource parser (limit of work, memory, levels) (changed)\nTOML and YAML (keys, values, references counted) (changed)\nAll files of one commit (64 MB, 1,000,000 packages) (new)\nRows in the lake (as before)\nSecurity answer (names each file left out) (changed)\nTurns for callers (a few commits at a time) (new)\nRepository mirror → Read up to a size: size, then content (changed)\nRead up to a size → Source parser: source file\nRead up to a size → TOML and YAML: lock, project, policy\nSource parser → Rows in the lake: rows, or one syntax error\nTOML and YAML → All files of one commit: packages\nTOML and YAML → Security answer: error of one file\nAll files of one commit → Security answer: packages, or the reason (new)\nTurns for callers → Security answer: one place each (new)",
+  "text": "Repository mirror (files of a commit)\nRead up to a size (asks for the size first) (new)\nSource parser (limit of work, memory, levels) (changed)\nTOML and YAML (keys, values, references counted) (changed)\nAll files of one commit (64 MB, 1,000,000 packages) (new)\nSyntax tree (one at a time, 300,000 nodes) (changed)\nRows in the lake (as before)\nSecurity answer (names each file left out) (changed)\nTurns for callers (a few commits at a time) (new)\nText of a file (counts kept, never waited for) (changed)\nRepository mirror → Read up to a size: size, then content (changed)\nRead up to a size → Source parser: source file\nRead up to a size → TOML and YAML: lock, project, policy\nRead up to a size → Syntax tree: source file, for a caller (changed)\nSource parser → Rows in the lake: rows, or one syntax error\nTOML and YAML → All files of one commit: packages\nTOML and YAML → Security answer: error of one file\nAll files of one commit → Security answer: packages, or the reason (new)\nTurns for callers → Security answer: one place each (new)\nTurns for callers → Text of a file: counts, if a place is free (new)",
   "title": "Limits for one file of a repository",
   "width": 1026
 }

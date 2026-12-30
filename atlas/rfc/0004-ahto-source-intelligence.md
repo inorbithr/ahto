@@ -5395,7 +5395,7 @@ Decided:
 | All manifests of one commit, and all its files of pins and policy | 64 MB; 1,000,000 packages | each that is left out is named, by the order of the paths |
 | Commits read for callers at one time | a few, for the manifests and for the code scan each, in every mode (`Server.place`). A kept or shared answer takes no place; the warm-up, one at a time already, and a dependency sync take none | after 30 s "try again in a moment" |
 | A syntax tree for one caller (`GetSyntax`) | files up to `lake.parse.max_bytes`, as in `ahto parse`; at most 300,000 nodes in an answer (`maxSyntaxNodes`: more never fit into the 4 MiB that the gateway carries, but were read and built first), known from `parse_status` before a stored tree is read; one tree is read or parsed at a time (`Server.place`), and a call that waited looks for a kept tree first | `FailedPrecondition` with the size and the setting, or the number of nodes; `ResourceExhausted` after 30 s without a turn |
-| Package counts beside a file's text (`GetFile`) | files up to the limit of their kind, as in the row above; in one of the places for manifests, kept by the blob and by the project files beside it | the text comes at once, without the counts; so too when a project file beside it is over its own limit |
+| Package counts beside a file's text (`GetFile`) | files up to the limit of their kind (`deps.MaxBytes`); in one of the places for manifests, kept by the blob and by the project files beside it | the text comes at once, without the counts; so too when a project file beside it is over its own limit |
 | Text of an error in such a file | 400 bytes, 2,000 for the faults of a VEX file | cut at a character, the name in front stays |
 
 - One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.
@@ -5410,7 +5410,7 @@ Decided:
 - tree-sitter's tree is closed before the Go nodes are made, so the two are not held together.
 - Both limits follow the size of the file: who raises `lake.parse.max_bytes` above 4 MB also raises the memory one file may take.
 - Once over a limit, a parse stays over it, also when the parser gives memory back while it ends: a file is read whole or not at all.
-- The same files hold 5 to 8 % more on a Mac than on Linux. So a file near this limit may have rows on one system and none on another, unlike
+- Five files made for the test hold 5 to 8 % more on a Mac than on Linux. So a file near this limit may have rows on one system and none on another, unlike
   one near the limit of work. Real files are at a third of it at most.
 - The parse of ordinary files takes 1 to 2 % longer with the count on Linux and 3 to 5 % on a Mac (six languages, in turns, 2026-12-30).
 - The size limits: the largest seen in 20 public repositories are a `uv.lock` of 3.5 MB, a `pnpm-lock.yaml` of 1.7 MB and, for all
