@@ -167,6 +167,8 @@ type parts struct {
 	unread string
 	// decls are the definitions whose lines section code asks for.
 	decls []codeDecl
+	// defs are the rows readDefs reads, when they were read for several names at once (readAllDefs).
+	defs [][]any
 }
 
 // add puts n as the table name.
@@ -1346,6 +1348,11 @@ func codeAsked(call function.BuiltinCall) string {
 	return ""
 }
 
+// readsDefs says that the sections wanted are shaped by the definitions, so these are read first.
+func readsDefs(want func(names ...string) bool) bool {
+	return want("caller", "test", "reference", "history", "owner", "co_change", "security", codeSection)
+}
+
 // explainSymbol is explain_symbol. A section the section param leaves out is not built:
 // not its branch of u, and not the tables only it reads (the commit history for history,
 // owner, co_change and security; callers and references for caller, reference and test).
@@ -1369,7 +1376,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 		d     defFacts
 		fixes []string // the commits the history is read for, all of it when there are none
 	)
-	if callers || refs || hist || want(codeSection) {
+	if readsDefs(want) {
 		if d, err = readDefs(ctx, r, p, before, beforeArgs); err != nil {
 			return "", nil, err
 		}

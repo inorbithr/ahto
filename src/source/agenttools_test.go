@@ -3248,6 +3248,10 @@ func TestExplainSeveralNamesAndCode(t *testing.T) {
 		d := "wide" + strconv.Itoa(i)
 		gittest.Commit(t, w, "pkg/"+d+"/w.go", "package "+d+"\n\nfunc Wide() {\n"+strings.Repeat("\t_ = 1\n", 200)+"}\n", "add "+d)
 	}
+	for i := range maxExplainDefs + 2 {
+		d := "many" + strconv.Itoa(i)
+		gittest.Commit(t, w, "pkg/"+d+"/m.go", "package "+d+"\n\nfunc Many() {}\n", "add "+d)
+	}
 	gittest.Git(t, w, "tag", "-f", "v1")
 	var s lake.Settings
 	s.SetDefaults()
@@ -3312,6 +3316,56 @@ func TestExplainSeveralNamesAndCode(t *testing.T) {
 		if !reflect.DeepEqual(filled(got), filled(want)) {
 			t.Errorf("explain_symbol of three names, section=%q =\n%v\nwant\n%v", section, got, want)
 		}
+	}
+
+	// The definitions of plain names are read in one query, those of Type.Method alone; a path, a
+	// container and the most definitions of a name (Wide has several) count for each name by itself.
+	// The order of the names does not matter: the type of a T.Run in front is its own.
+	names := []string{"Many", "Wide", "Open", "T.Run", "Nope", "Long", "Run"}
+	for i, args := range []map[string]string{{}, {"path": "pkg/a"}, {"path": "pkg/wide1"}, {"container": "T"}, {}, {"container": "a.T"}, {"container": "T"}} {
+		switch i {
+		case 4:
+			names = []string{"T.Run", "Open", "Run", "Many"}
+		case 5:
+			names = []string{"a.T.Run", "Open", "Run", "Many"}
+		case 6:
+			names = []string{"T.Run", "Run", "Open"}
+		}
+		var want []map[string]string
+		for _, name := range names {
+			one := maps.Clone(args)
+			one["name"], one["section"] = name, "definition,doc,caller,callee,reference,test,history,security"
+			want = append(want, map[string]string{"section": "symbol", "name": name})
+			want = append(want, ask(one)...)
+		}
+		all := maps.Clone(args)
+		all["name"], all["section"] = strings.Join(names, ","), "definition,doc,caller,callee,reference,test,history,security"
+		got, want := filled(ask(all)), filled(want)
+		for i := range min(len(got), len(want)) {
+			if !maps.Equal(got[i], want[i]) {
+				t.Fatalf("explain_symbol of several names, %v, row %d =\n%v\nwant\n%v", args, i, got[i], want[i])
+			}
+		}
+		if len(got) != len(want) {
+			t.Errorf("explain_symbol of several names, %v: %d rows, want %d", args, len(got), len(want))
+		}
+	}
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	r := st.repos[repos.GetRepositories()[0].GetId()]
+	head, err := r.Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []function.BuiltinCall
+	for _, name := range []string{"Open", "T.Run", "Nope", "Wide"} {
+		calls = append(calls, function.BuiltinCall{Args: map[string]string{"name": name}})
+	}
+	if defs, err := readAllDefs(t.Context(), r, head, calls); err != nil || len(defs) != 4 || len(defs[0]) != 1 || defs[1] != nil || len(defs[2]) != 1 || defs[2][0][1] != nil || len(defs[3]) != maxCodeDefs {
+		t.Errorf("the definitions read together: %v, %v", defs, err)
 	}
 
 	code := ask(map[string]string{"name": "Open", "section": "code"})
