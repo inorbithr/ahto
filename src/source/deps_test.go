@@ -157,6 +157,12 @@ func TestGetFileManifestCounts(t *testing.T) {
 	big := `{"dependencies":{"lodash":"^4"}}`
 	gittest.Commit(t, w, "big/package.json", big+strings.Repeat(" ", int(deps.MaxBytes("package.json"))), "npm: a large project file")
 	gittest.Commit(t, w, "big/package-lock.json", gittest.Git(t, w, "show", "HEAD:web/package-lock.json"), "npm: its lock")
+	// Without a project file the lock names its direct packages itself, up to the size that ahto reads.
+	lockText := gittest.Git(t, w, "show", "HEAD:web/package-lock.json")
+	most := lockText + strings.Repeat("\n", int(deps.MaxBytes("package-lock.json"))-len(lockText))
+	gittest.Commit(t, w, "alone/package-lock.json", lockText, "npm: alone")
+	gittest.Commit(t, w, "most/package-lock.json", most, "npm: as large as may be")
+	gittest.Commit(t, w, "over/package-lock.json", most+"\n", "npm: a byte more")
 	later := gittest.Commit(t, w, "web/package.json", `{"dependencies":{"lodash":"^4","ms":"^2"}}`, "npm: ms")
 	f := serve(t, w)
 	ctx := context.Background()
@@ -203,8 +209,19 @@ func TestGetFileManifestCounts(t *testing.T) {
 	if got := lock(later).GetManifest(); got.GetDirect() != 2 || got.GetIndirect() != 0 {
 		t.Errorf("counts beside the later package.json: %v", got)
 	}
-	if file, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: later, Path: "big/package-lock.json", Content: true}); err != nil || file.GetText() == "" || file.GetManifest() != nil {
-		t.Errorf("counts beside a project file that was not read: %v, %v", file.GetManifest(), err)
+	for _, c := range []struct {
+		folder string
+		want   *sourcev1.ManifestCounts
+	}{
+		{"alone", &sourcev1.ManifestCounts{Ecosystem: deps.NPM, Direct: 1, Indirect: 1}},
+		{"most", &sourcev1.ManifestCounts{Ecosystem: deps.NPM, Direct: 1, Indirect: 1}},
+		{"over", nil},
+		{"big", nil}, // beside a project file that was not read
+	} {
+		file, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: later, Path: c.folder + "/package-lock.json", Content: true})
+		if err != nil || file.GetText() == "" || !proto.Equal(file.GetManifest(), c.want) {
+			t.Errorf("%s: %d bytes of text, counts %v, want %v, %v", c.folder, len(file.GetText()), file.GetManifest(), c.want, err)
+		}
 	}
 	if n := len(f.srv.manifests); n != 0 {
 		t.Errorf("%d places not given back", n)

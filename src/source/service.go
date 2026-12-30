@@ -248,7 +248,7 @@ type keptCounts struct {
 }
 
 // manifestCounts counts the packages a manifest pins, with the parser ListDependencies
-// uses; nil when the file is not one ahto reads or does not parse. A model that counted a go.mod's
+// uses; nil when the file is not one ahto reads, is over the limit of its kind or does not parse. A model that counted a go.mod's
 // requires by eye got 22 for 21 in the history benchmark (Study 0009).
 //
 // A blob is counted once for the same project files beside it, in one of the places for manifests. The text never waits
@@ -256,7 +256,7 @@ type keptCounts struct {
 func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileRequest, commit, oid string, data []byte) *sourcev1.ManifestCounts {
 	p := req.GetPath()
 	eco, ok := deps.Kind(p)
-	if !ok {
+	if !ok || int64(len(data)) > deps.MaxBytes(p) {
 		return nil
 	}
 	const failed = "failed"
