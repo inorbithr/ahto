@@ -81,11 +81,26 @@ func (s *Server) explain(ctx context.Context, r *query.Repo, c git.OID, call fun
 			}
 		}
 	}
+	var defs [][][]any
+	if several {
+		want, err := sectionsOf(call)
+		if err != nil {
+			return query.Named{}, err
+		}
+		if readsDefs(want) {
+			if defs, err = readAllDefs(ctx, r, c, calls); err != nil {
+				return query.Named{}, err
+			}
+		}
+	}
 	// Each name's parts are built at once: most of the time is the reads of its definitions.
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(4)
 	for i, one := range calls {
 		ps[i] = &parts{tables: r.HeadTables(c), ordered: several, unread: unread}
+		if defs != nil {
+			ps[i].defs = defs[i]
+		}
 		g.Go(func() (err error) {
 			sels[i], _, err = explainSymbol(gctx, r, c, one, ps[i])
 			return err
@@ -179,6 +194,73 @@ var defCols = [][2]string{{"path", "VARCHAR"}, {"dir", "VARCHAR"}, {"blob_oid", 
 	{"container", "VARCHAR"}, {"start_line", "BIGINT"}, {"line", "BIGINT"}, {"end_line", "BIGINT"}, {"signature", "VARCHAR"}, {"body_hash", "VARCHAR"},
 	{"doc", "VARCHAR"}, {"exported", "BOOLEAN"}, {"outside", "BOOLEAN"}}
 
+// defsOrder is the order of the rows of d.
+var defsOrder = `ORDER BY d.kind = 'field', ` + isTest("d.path") + `, d.path, ` + symbolKeys("d.")
+
+// readAllDefs reads the rows of readDefs for the calls in one query: they differ in the name
+// alone, and most of the time of a read of one name is the engine planning it. A call has no rows here,
+// and reads its own, when its name needs a rule of its own (Type.Method) or the files that declare
+// it are not known, and so do all when that leaves a single one.
+func readAllDefs(ctx context.Context, r *query.Repo, c git.OID, calls []function.BuiltinCall) ([][][]any, error) {
+	of := make(map[string]int, len(calls))
+	var h headBlobs
+	var names []string
+	var container string // the one of all names read here
+	rule := "name"
+	for i, call := range calls {
+		name, in, fromName, err := symbolName(call)
+		if err != nil {
+			return nil, err
+		}
+		one := usesOfName(r, c, name)(query.UseSymbols)
+		if fromName || !one.ok || len(names) > 0 && in != container {
+			continue
+		}
+		container = in
+		if in != "" {
+			rule = "container"
+		}
+		of[name], names = i, append(names, name)
+		h.oids = append(h.oids, one.oids...)
+	}
+	all := make([][][]any, len(calls))
+	if len(names) < 2 {
+		return all, nil
+	}
+	slices.Sort(h.oids)
+	h.oids, h.ok = slices.Compact(h.oids), true
+	p := &parts{tables: r.HeadTables(c)}
+	defer p.free()
+	if err := files(ctx, r, c, p, false, ""); err != nil {
+		return nil, err
+	}
+	p.sql("nsb", `SELECT `+nsymCols+` FROM symbols WHERE true`+h.in("blob_oid"))
+	p.sql("nsym", `SELECT * FROM nsb WHERE name IN (`+textList(names)+`)`)
+	scope, args := inPath("f.path", calls[0]) // the calls have one path
+	addSymbols(p, "d", `FROM f JOIN nsym s ON s.blob_oid = f.oid WHERE (? = '' OR ltrim(coalesce(s.container, ''), '*') = ?) AND `+scope+`
+QUALIFY row_number() OVER (PARTITION BY s.name ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.path, `+symbolKeys("s.")+`) <= `+strconv.Itoa(maxExplainDefs), append([]any{container, container}, args...)...)
+	sel := make([]string, len(defCols))
+	for i, col := range defCols {
+		sel[i] = "d." + col[0]
+	}
+	err := r.Each(ctx, p.with(`SELECT `+strings.Join(sel, ", ")+` FROM d
+`+defsOrder), p.args, func(row []any) error {
+		name, _ := row[5].(string)
+		i := of[name]
+		all[i] = append(all[i], append([]any{rule}, row...))
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, i := range of {
+		if all[i] == nil { // no definition
+			all[i] = [][]any{append([]any{rule}, make([]any, len(defCols))...)}
+		}
+	}
+	return all, nil
+}
+
 // maxFixedDefs is the most bytes of definitions readDefs writes into the query: reading them there
 // takes time too.
 const maxFixedDefs = 32 << 10
@@ -201,8 +283,7 @@ func readDefs(ctx context.Context, r *query.Repo, p *parts, n, args int) (defFac
 	for _, c := range defCols {
 		sel = append(sel, "d."+c[0])
 	}
-	err := r.Each(ctx, p.with(`SELECT rule.rule, `+strings.Join(sel, ", ")+` FROM rule LEFT JOIN d ON true
-ORDER BY d.kind = 'field', `+isTest("d.path")+`, d.path, `+symbolKeys("d.")), p.args, func(row []any) error {
+	read := func(row []any) error {
 		rule, _ = row[0].(string)
 		at, ok := row[1].(string)
 		if !ok {
@@ -241,7 +322,16 @@ ORDER BY d.kind = 'field', `+isTest("d.path")+`, d.path, `+symbolKeys("d.")), p.
 		}
 		b.WriteString(")")
 		return nil
-	})
+	}
+	var err error
+	if p.defs != nil {
+		for _, row := range p.defs {
+			_ = read(row) // it answers no error
+		}
+	} else {
+		err = r.Each(ctx, p.with(`SELECT rule.rule, `+strings.Join(sel, ", ")+` FROM rule LEFT JOIN d ON true
+`+defsOrder), p.args, read)
+	}
 	if err != nil || !fixed || b.Len() > maxFixedDefs {
 		return facts, err
 	}

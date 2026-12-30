@@ -1,0 +1,113 @@
+{
+  "artifact": "art-075030818085cbdb0abb",
+  "edges": [
+    {
+      "from": "agent",
+      "label": "asks",
+      "style": "call",
+      "to": "tool"
+    },
+    {
+      "from": "tool",
+      "label": "most names",
+      "state": "new",
+      "style": "call",
+      "to": "all"
+    },
+    {
+      "from": "tool",
+      "label": "the others",
+      "state": "changed",
+      "style": "call",
+      "to": "one"
+    },
+    {
+      "from": "all",
+      "label": "reads once",
+      "state": "new",
+      "style": "data",
+      "to": "sym"
+    },
+    {
+      "from": "one",
+      "label": "reads",
+      "style": "data",
+      "to": "sym"
+    },
+    {
+      "from": "tool",
+      "label": "then",
+      "style": "flow",
+      "to": "rest"
+    }
+  ],
+  "height": 330,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "asks for up to eight names",
+      "h": 64,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent",
+      "w": 190,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "one answer, a part for each name",
+      "h": 64,
+      "id": "tool",
+      "kind": "gateway",
+      "name": "explain_symbol",
+      "state": "changed",
+      "w": 220,
+      "x": 270,
+      "y": 120
+    },
+    {
+      "detail": "plain names of one type, together",
+      "h": 64,
+      "id": "all",
+      "kind": "app",
+      "name": "One read",
+      "state": "new",
+      "w": 230,
+      "x": 560,
+      "y": 30
+    },
+    {
+      "detail": "Type.Method, or files not known",
+      "h": 64,
+      "id": "one",
+      "kind": "app",
+      "name": "A read for each",
+      "w": 230,
+      "x": 560,
+      "y": 210
+    },
+    {
+      "detail": "at most ten definitions a name",
+      "h": 64,
+      "id": "sym",
+      "kind": "db",
+      "name": "Symbols of the head",
+      "w": 220,
+      "x": 870,
+      "y": 120
+    },
+    {
+      "detail": "built for each name as before",
+      "h": 64,
+      "id": "rest",
+      "kind": "file",
+      "name": "Callers, tests, code",
+      "w": 220,
+      "x": 270,
+      "y": 250
+    }
+  ],
+  "text": "Agent (asks for up to eight names)\nexplain_symbol (one answer, a part for each name) (changed)\nOne read (plain names of one type, together) (new)\nA read for each (Type.Method, or files not known)\nSymbols of the head (at most ten definitions a name)\nCallers, tests, code (built for each name as before)\nAgent → explain_symbol: asks\nexplain_symbol → One read: most names (new)\nexplain_symbol → A read for each: the others (changed)\nOne read → Symbols of the head: reads once (new)\nA read for each → Symbols of the head: reads\nexplain_symbol → Callers, tests, code: then",
+  "title": "Several names in one read",
+  "width": 1106
+}

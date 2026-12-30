@@ -805,3 +805,30 @@ golang/go. That is too little for what it adds.
 the queries.
 
 **Not measured**: node and linux, a gateway with a memory limit in a container, many questions at once.
+
+## The definitions of several names in one read (2026-12-30)
+
+Diagram: art-075030818085cbdb0abb (artifacts/diagrams/several-names-in-one-read.json)
+
+A question can hold up to eight names. For each of them the definitions were read in a query of its own, and most of the time of such a
+query is the engine planning it. The queries differ in the name alone, so the names are now read together and each name gets its own rows,
+at most ten definitions a name as before. A name with a rule of its own (`Type.Method`, `pkg.Func`) is still read alone, and so is
+one whose files are not known, at a commit other than the head. The names read together are of one type (or of none given).
+
+Measured in pairs: both programs run at once, each on its own copy of the lake, a question goes to one and then to the other, the first of
+the two in turns, and then to `git grep -n -w` for the same names. So other work on the machine meets all three. It was busy, so
+the times are longer than in the section before. Median and nine of ten:
+
+| | before | after | after is faster in | git grep |
+|---|---|---|---|---|
+| ahto, eight names, definition, callers and code | 101 and 125 ms | 86 and 113 ms | 80 of 100 pairs | 91 and 120 ms |
+| ahto, eight names, all sections | 149 and 250 ms | 146 and 207 ms | 53 of 100 pairs | 127 and 209 ms |
+| golang/go, eight names, definition, callers and code | 203 and 321 ms | 173 and 225 ms | 95 of 100 pairs | 882 and 1372 ms |
+| golang/go, eight names, all sections | 516 and 702 ms | 443 and 634 ms | 75 of 100 pairs | 695 and 1217 ms |
+
+One name takes the same time as before. The answers are the same as before: 180 for eight plain names each (150 on golang/go, 30 on ahto),
+and 224 that mix names with `Type.Method` in front, in the middle and with a type given for all (144 and 80). The first draft took the
+type of the first name for all of them, which only the mixed ones show: 20 of 40 were wrong.
+
+**Not better than git grep**: eight names with all sections on a repository of ahto's size. git grep answers less there, only the lines
+with the name, but it is faster.
