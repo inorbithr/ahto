@@ -5387,7 +5387,7 @@ Decided:
 
 | Reader | Limit | Over it |
 |---|---|---|
-| Tree-sitter (every language but Go) | work by the size of the file, as before; 130,000 levels | `syntax_error`, with the reason, no rows |
+| Tree-sitter (every language but Go) | by the size of the file: work, as before; what tree-sitter holds, 80 MB + 256 bytes a byte (`parseHeld`). 130,000 levels | `syntax_error`, with the reason, no rows |
 | Go | 100,000 levels, of Go's own parser | `syntax_error` |
 | Lock files, project files, pins, policy, VEX | the size, asked from git before the content is read (`deps.MaxBytes`) | "not read", with both sizes |
 | TOML and YAML of a repository | the comparisons of keys, counted before the file is decoded (`deps.ReadTOML`, `deps.ReadYAML`); a key of 1,000 parts; 200,000 keys and lists held at one time and 1,500,000 marks in TOML; YAML 10,000 levels and, for one file, 750,000 marks and 50,000 visits behind references | the error of that file |
@@ -5399,6 +5399,15 @@ Decided:
 - One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.
 - 130,000 levels: the deepest file in the history of linux, node, go and ahto has 43,570, one of node's with as many errors; the deepest at
   the heads of six repositories 10,415.
+- What tree-sitter holds is counted in the functions it takes its memory from, with the size the C library gives for a block, anew for
+  each parse and on its own thread. It is looked at with the work, at every 100 steps. Of 168,000 real files in 18 languages (six large
+  repositories, 18 smaller ones for the languages those lack, and 974 files of minified and generated JavaScript) the nearest held 80 MB
+  for 719 kB, 32 % of its limit, and the most was 149 MB for 2.8 MB. Of Circom, FunC and Tact we found under 50 files over 20 kB; none
+  is over a fifth of the limit.
+- A limit for the number of nodes was tried and left out: real files have up to 1.6 nodes for a byte, too near to 2, the most we made.
+- tree-sitter's tree is closed before the Go nodes are made, so the two are not held together.
+- Both limits follow the size of the file: who raises `lake.parse.max_bytes` above 4 MB also raises the memory one file may take.
+- On a Mac the parse of ordinary files takes 3 to 5 % longer than without the count (six languages, seven rounds in turns, 2026-12-30).
 - The size limits: the largest seen in 20 public repositories are a `uv.lock` of 3.5 MB, a `pnpm-lock.yaml` of 1.7 MB and, for all
   manifests of one commit, 17.9 MB in 454 files (vercel/examples).
 - The count for TOML follows what go-toml 2.4.3 goes over: the keys it holds at each new key, all of them several times when the next element
@@ -5426,7 +5435,7 @@ Decided:
 Measured: the old and the new parser gave the same rows for every source file at the head of linux, rust, node, go, php-src and ahto,
 169,843 files, and none is over a limit. Reading a `Cargo.lock` of 700 KB takes 4.75 ms instead of 3.39 ms.
 
-**Tests**: `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables`,
+**Tests**: `TestParseHeld`, `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables`,
 `TestLongNames`, `TestReferences`, `TestMerges`, `TestManyMarks`, `TestManyTOMLMarks`, `TestDevMarks`, `TestComposerEmptyPackages`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
 `TestPlaces` in `src/source`.
 

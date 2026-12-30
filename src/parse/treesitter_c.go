@@ -6,6 +6,18 @@ package parse
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#define ahto_size malloc_size
+#elif defined(_WIN32)
+#include <malloc.h>
+#define ahto_size _msize
+#else
+#include <malloc.h>
+#define ahto_size malloc_usable_size
+#endif
 
 // All of these are tree-sitter's (include/tree_sitter/api.h, lib/src/alloc.c), linked
 // from go-tree-sitter's C. The two structs are declared here with api.h's layout;
@@ -48,11 +60,39 @@ typedef struct { void *payload; bool (*progress_callback)(TSParseState *); } TSP
 TSTree *ts_parser_parse_with_options(TSParser *, const TSTree *, TSInput, TSParseOptions);
 
 // ahto_job is one parse: the source, the checks it may still make, and a flag (or NULL) that
-// Go sets when the parse has run for too long. at and end are the piece handed out last.
-typedef struct { const char *s; uint32_t n; uint64_t checks; const int32_t *stop; uint32_t at, end; } ahto_job;
+// Go sets when the parse has run for too long. at and end are the piece handed out last. most is
+// how many bytes tree-sitter may hold for the parse.
+typedef struct { const char *s; uint32_t n; uint64_t checks; const int32_t *stop; uint32_t at, end; int64_t most; } ahto_job;
+
+// ahto_held is how many bytes more tree-sitter holds than when the parse began that this thread
+// is in: a parse is one call, so it stays on its thread. Below zero is possible, as a parser that
+// is used again gives back what it had. The size is what the C library says of the block, since
+// go-tree-sitter gives some blocks back with plain free. It differs a little from one system to
+// another, so the limit is far above what real files take. The scanners of the grammars have
+// small blocks of their own, which are not counted.
+static __thread int64_t ahto_held;
+
+static void *ahto_got(void *p, size_t n) {
+	if (p == NULL && n > 0) { // as tree-sitter's own functions do
+		fprintf(stderr, "tree-sitter failed to allocate %zu bytes", n);
+		abort();
+	}
+	if (p != NULL) ahto_held += (int64_t)ahto_size(p);
+	return p;
+}
+static void *ahto_malloc(size_t n) { return ahto_got(malloc(n), n); }
+static void *ahto_calloc(size_t k, size_t n) { return ahto_got(calloc(k, n), k != 0 ? n : 0); }
+static void ahto_free(void *p) {
+	if (p != NULL) ahto_held -= (int64_t)ahto_size(p);
+	free(p);
+}
+static void *ahto_realloc(void *p, size_t n) {
+	if (p != NULL) ahto_held -= (int64_t)ahto_size(p);
+	return ahto_got(realloc(p, n), n);
+}
 
 static bool ahto_job_over(const ahto_job *j) {
-	return j->checks == 0 || (j->stop != NULL && __atomic_load_n(j->stop, __ATOMIC_RELAXED) != 0);
+	return j->checks == 0 || ahto_held > j->most || (j->stop != NULL && __atomic_load_n(j->stop, __ATOMIC_RELAXED) != 0);
 }
 
 // ahto_ts_read hands out the source in pieces, and each one is a check: a scanner that reads
@@ -83,10 +123,12 @@ static bool ahto_ts_progress(TSParseState *st) {
 }
 
 // ahto_ts_parse parses the n bytes at s, or gives up with NULL after checks checks (one for
-// each 100 parse operations and one for each piece read) or once *stop is set. tree-sitter
+// each 100 parse operations and one for each piece read), once tree-sitter holds more than most
+// bytes for it or once *stop is set. tree-sitter
 // reads the source only during the call and the tree keeps no pointer to it.
-static TSTree *ahto_ts_parse(TSParser *p, const char *s, uint32_t n, uint64_t checks, const int32_t *stop) {
-	ahto_job j = {s, n, checks, stop, 0, 0};
+static TSTree *ahto_ts_parse(TSParser *p, const char *s, uint32_t n, uint64_t checks, int64_t most, const int32_t *stop) {
+	ahto_job j = {s, n, checks, stop, 0, 0, most};
+	ahto_held = 0;
 	TSInput in = {&j, ahto_ts_read, 0, NULL};
 	TSParseOptions o = {&j, ahto_ts_progress};
 	TSTree *t = ts_parser_parse_with_options(p, NULL, in, o);
@@ -97,7 +139,7 @@ static TSTree *ahto_ts_parse(TSParser *p, const char *s, uint32_t n, uint64_t ch
 	return t;
 }
 
-static void ahto_ts_libc_alloc(void) { ts_set_allocator(NULL, NULL, NULL, NULL); }
+static void ahto_ts_libc_alloc(void) { ts_set_allocator(ahto_malloc, ahto_calloc, ahto_realloc, ahto_free); }
 static int ahto_ts_go_alloc(void) { return ts_current_malloc == c_malloc_fn; }
 
 // One node of the tree as ahto keeps it; Go's tsRec has the same layout.
@@ -199,6 +241,11 @@ func init() {
 // count and not a time, so that one blob gives the same rows on every machine.
 var parseChecks = func(n int) uint64 { return 2000 + uint64(n)/8 } //nolint:gosec // G115: a length
 
+// parseHeld is how many bytes tree-sitter may hold for a source of n bytes. Of 168,000 real files in 18 languages the
+// nearest one, minified JavaScript, held 80 MB for 719 kB, under a third of this, and the most any file held was 149 MB for
+// 2.8 MB (2026-12-30). A parse worker is counted with 256 MB (lake.ParseWorkerBytes).
+var parseHeld = func(n int) int64 { return 80<<20 + 256*int64(n) }
+
 // parseTime ends the parse of a source over parseTimed bytes, with the copy of its tree, that
 // is slow within its checks: error recovery can cost more with every token. The largest real files take a fraction of a
 // second, so the time decides for no file that is only large.
@@ -228,7 +275,7 @@ func parseClock(n int) (stop *int32, done func()) {
 func parseSource(p *ts.Parser, src []byte, stop *int32) *ts.Tree {
 	cp := *(**C.TSParser)(unsafe.Pointer(p))
 	t := C.ahto_ts_parse(cp, (*C.char)(unsafe.Pointer(unsafe.SliceData(src))), C.uint32_t(len(src)), //nolint:gosec // G115: len(src) <= MaxSource
-		C.uint64_t(parseChecks(len(src))), (*C.int32_t)(unsafe.Pointer(stop)))
+		C.uint64_t(parseChecks(len(src))), C.int64_t(parseHeld(len(src))), (*C.int32_t)(unsafe.Pointer(stop)))
 	if t == nil {
 		return nil
 	}

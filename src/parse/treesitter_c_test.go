@@ -71,10 +71,9 @@ func TestCopyTreeMatchesCursorWalk(t *testing.T) {
 			tree.Close()
 			root := direct.RootNode()
 			hasErr := root.HasError()
-			got := copyTree(g, root, hasErr, size, nil).top
 			var buf []tsRec
 			recs := flattenInto(root, hasErr, &buf, 1, nil)
-			direct.Close()
+			got := copyTree(g, direct, hasErr, size, nil).top // closes direct
 			if n := sameTree(t, want, got, nil, nil); n < 2 {
 				t.Errorf("%s %d: %d nodes", lang, i, n)
 			} else if n != len(recs) {
@@ -215,14 +214,12 @@ func TestCopyTreeStops(t *testing.T) {
 	p := g.get()
 	defer g.put(p)
 	src := []byte("fn a() { b(c); }\n")
-	tree := parseSource(p, src, nil)
-	defer tree.Close()
 	stop := new(int32)
-	if tt := copyTree(g, tree.RootNode(), false, int32(len(src)), stop); tt == nil {
+	if tt := copyTree(g, parseSource(p, src, nil), false, int32(len(src)), stop); tt == nil {
 		t.Fatal("no copy within the time")
 	}
 	*stop = 1
-	if tt := copyTree(g, tree.RootNode(), false, int32(len(src)), stop); tt != nil {
+	if tt := copyTree(g, parseSource(p, src, nil), false, int32(len(src)), stop); tt != nil {
 		t.Fatal("copied a tree after the time was over")
 	}
 }

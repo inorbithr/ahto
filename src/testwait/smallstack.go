@@ -17,7 +17,7 @@ func SmallStack(t *testing.T, most int) bool {
 		debug.SetMaxStack(most)
 		return true
 	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.parallel=3") //nolint:gosec // G204: this test program
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.parallel=1") //nolint:gosec // G204: this test program
 	cmd.Env = append(os.Environ(), key+"="+t.Name())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("%v\n%s", err, out[:min(len(out), 3000)])

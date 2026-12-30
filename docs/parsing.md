@@ -73,9 +73,10 @@ is a Go module pinned to a tag.
 | `syntax_nodes` | node of the raw syntax tree; the `syntax_tree` view gives each node its index, parent and offsets |
 
 One parse has a limit of parser work that grows with the size of the file, far above what real code
-needs, and one for how deep the code in a file may be nested: 130,000 levels, three times the deepest
-file we found in the history of large public repositories. A file over a limit, such as some unfinished
-or damaged ones, is recorded as a syntax error with no rows, and the parse goes on with the next file.
+needs. The memory of the parser has such a limit too, so a larger `lake.parse.max_bytes` also lets one
+file take more memory. The code in a file may be nested 130,000 levels deep, three times the deepest
+file we found in the history of large public repositories. A file over a limit, such as some unfinished or damaged ones, is recorded as a syntax error with no rows, and
+the parse goes on with the next file.
 
 `ahto query schema <table>` gives every column with what it means. The full design, and what
 is still to come (cross-file symbol resolution), is in

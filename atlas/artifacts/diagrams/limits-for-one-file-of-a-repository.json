@@ -78,7 +78,7 @@
       "y": 150
     },
     {
-      "detail": "limit of work and of levels",
+      "detail": "limit of work, memory, levels",
       "h": 64,
       "id": "src",
       "kind": "app",
@@ -143,7 +143,7 @@
       "y": 330
     }
   ],
-  "text": "Repository mirror (files of a commit)\nRead up to a size (asks for the size first) (new)\nSource parser (limit of work and of levels) (changed)\nTOML and YAML (keys, values, references counted) (changed)\nAll files of one commit (64 MB, 1,000,000 packages) (new)\nRows in the lake (as before)\nSecurity answer (names each file left out) (changed)\nTurns for callers (a few commits at a time) (new)\nRepository mirror → Read up to a size: size, then content (changed)\nRead up to a size → Source parser: source file\nRead up to a size → TOML and YAML: lock, project, policy\nSource parser → Rows in the lake: rows, or one syntax error\nTOML and YAML → All files of one commit: packages\nTOML and YAML → Security answer: error of one file\nAll files of one commit → Security answer: packages, or the reason (new)\nTurns for callers → Security answer: one place each (new)",
+  "text": "Repository mirror (files of a commit)\nRead up to a size (asks for the size first) (new)\nSource parser (limit of work, memory, levels) (changed)\nTOML and YAML (keys, values, references counted) (changed)\nAll files of one commit (64 MB, 1,000,000 packages) (new)\nRows in the lake (as before)\nSecurity answer (names each file left out) (changed)\nTurns for callers (a few commits at a time) (new)\nRepository mirror → Read up to a size: size, then content (changed)\nRead up to a size → Source parser: source file\nRead up to a size → TOML and YAML: lock, project, policy\nSource parser → Rows in the lake: rows, or one syntax error\nTOML and YAML → All files of one commit: packages\nTOML and YAML → Security answer: error of one file\nAll files of one commit → Security answer: packages, or the reason (new)\nTurns for callers → Security answer: one place each (new)",
   "title": "Limits for one file of a repository",
-  "width": 1030
+  "width": 1026
 }

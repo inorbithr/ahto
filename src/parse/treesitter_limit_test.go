@@ -102,6 +102,41 @@ func TestParseStoppedAnywhere(t *testing.T) {
 	stopAnywhere(t, old, []byte(items))
 	// One comment over many pieces, with characters of three bytes that go over their ends.
 	stopAnywhere(t, old, []byte("// "+strings.Repeat("\u20ac", 4000)+"\n"+items))
+	// And at any size that the parser holds.
+	held := parseHeld
+	t.Cleanup(func() { parseHeld = held })
+	for most := int64(1); ; most += most/8 + 1 {
+		parseHeld = func(int) int64 { return most }
+		r := Parse("Rust", []byte(items), Options{Tables: true})
+		parseHeld = held
+		if next := Parse("Rust", []byte("fn a() {}\n"), Options{Tables: true}); next.Status != lake.ParseOK || len(next.Symbols) != 1 {
+			t.Fatalf("after a stop at %d bytes: status %s, %d symbols", most, next.Status, len(next.Symbols))
+		}
+		if r.Status == lake.ParseOK {
+			if most < 64<<10 {
+				t.Fatalf("the parse held only %d bytes", most)
+			}
+			break
+		}
+	}
+}
+
+// A source whose tokens the parser can read in several ways, or has to keep until the end, is given up at the limit for
+// its memory. The next file is read as ever.
+func TestParseHeld(t *testing.T) {
+	const size = 256 << 10
+	for _, c := range []struct{ lang, before, unit, after, honest string }{
+		{"C++", "", "a<", "", "int f() { return 1; }\n"}, {"C++", "int x = ", "(a)(", "", "int f() { return 1; }\n"},
+		{"TypeScript", "let x = ", "a<", "", "function f(): number { return 1; }\n"}, {"TypeScript", "let x = ", "(a,", "", "function f(): number { return 1; }\n"},
+	} {
+		src := []byte(c.before + strings.Repeat(c.unit, size/len(c.unit)) + c.after)
+		if r := Parse(c.lang, src, Options{Nodes: true, Tables: true}); r.Status != lake.ParseSyntaxError || !strings.Contains(r.Error, "limit") || len(r.Nodes) != 0 {
+			t.Errorf("%s %q: status %s (%s), %d nodes", c.lang, c.unit, r.Status, r.Error, len(r.Nodes))
+		}
+		if r := Parse(c.lang, []byte(c.honest), Options{Tables: true}); r.Status != lake.ParseOK || len(r.Symbols) != 1 {
+			t.Errorf("%s: the next file: status %s, %d symbols", c.lang, r.Status, len(r.Symbols))
+		}
+	}
 }
 
 func stopAnywhere(t *testing.T, old func(int) uint64, src []byte) {
