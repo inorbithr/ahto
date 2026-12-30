@@ -251,6 +251,43 @@ func TestLongNames(t *testing.T) {
 	}
 }
 
+// A file with more marks than maxMarks is refused before its reader makes a node for each value, by both ways to read one.
+func TestManyMarks(t *testing.T) {
+	var none struct{}
+	for name, unit := range map[string]string{"empty pairs": ":,", "values": "1,", "keys": "a:,", "question marks": "?,", "lists": "[],", "tabs": "-\t,"} {
+		src := []byte("a: [" + strings.Repeat(unit, maxMarks/strings.Count(unit, ",")+1) + "]\n")
+		if err := ReadYAML(src, &none); !errors.Is(err, errMarks) {
+			t.Errorf("%s: %.200v", name, err)
+		}
+		if _, err := Parse("pnpm-lock.yaml", src, nil); !errors.Is(err, errMarks) {
+			t.Errorf("%s, pnpm-lock.yaml: %.200v", name, err)
+		}
+	}
+	for _, end := range []string{"\n", "\r", "\u0085", "\u2028", "\u2029"} {
+		if err := ReadYAML([]byte("a:"+end+strings.Repeat("-"+end, maxMarks)), &none); !errors.Is(err, errMarks) {
+			t.Errorf("empty entries, %q: %.200v", end, err)
+		}
+	}
+	if err := ReadYAML([]byte("a: "+strings.Repeat("\u00c5\u0445", maxMarks)+"\n"), &none); err != nil { // C3 85, D1 85
+		t.Errorf("letters that end in the byte of a line end: %.200v", err)
+	}
+	// Just under the limit it is read, here as a text that holds the marks and makes no values.
+	under := "a: '" + strings.Repeat(",", maxMarks-2) + "'\n"
+	if err := ReadYAML([]byte(under), &none); err != nil {
+		t.Errorf("at the limit: %.200v", err)
+	}
+	if _, err := Parse("pnpm-lock.yaml", []byte(under), nil); err != nil {
+		t.Errorf("at the limit, pnpm-lock.yaml: %.200v", err)
+	}
+	if err := ReadYAML([]byte("b"+under+"\n"), &none); !errors.Is(err, errMarks) {
+		t.Errorf("one over the limit: %.200v", err)
+	}
+	// Dashes and colons inside of a text are in honest files: few of them count.
+	if err := ReadYAML([]byte("a: "+strings.Repeat("-a", maxMarks)+"\n"), &none); err != nil {
+		t.Errorf("one long name with dashes: %.200v", err)
+	}
+}
+
 // Directives for tags are refused behind every end of a line and in both encodings. A file that only names one is read.
 func TestPlainYAML(t *testing.T) {
 	wide := func(order binary.AppendByteOrder, s string) string {
@@ -342,5 +379,33 @@ func TestCountedReaders(t *testing.T) {
 		if !regexp.MustCompile(`(?m)^\s*(require )?` + regexp.QuoteMeta(want) + `(\s|$)`).Match(mod) {
 			t.Errorf("go.mod has another version than %s: is the count in limits.go still right?", want)
 		}
+	}
+}
+
+// The same for TOML, where the dots of a key count as well.
+func TestManyTOMLMarks(t *testing.T) {
+	var all map[string]any
+	for name, src := range map[string]string{
+		"values": "x=[" + strings.Repeat("1,", maxTOMLMarks) + "1]\n", "a key": "a" + strings.Repeat(".a", maxTOMLMarks) + "=1\n",
+		"a table": "[a" + strings.Repeat(".a", maxTOMLMarks) + "]\n", "pairs": "x={" + strings.Repeat("a=1,", maxTOMLMarks/2) + "a=1}\n",
+	} {
+		if err := ReadTOML([]byte(src), &all); !errors.Is(err, errTOMLMarks) {
+			t.Errorf("%s: %.200v", name, err)
+		}
+	}
+	under := "x='" + strings.Repeat(",", maxTOMLMarks-2) + "'\n"
+	if err := ReadTOML([]byte(under), &all); err != nil {
+		t.Errorf("at the limit: %.200v", err)
+	}
+	if err := ReadTOML([]byte(under+"\n"), &all); !errors.Is(err, errTOMLMarks) {
+		t.Errorf("one over the limit: %.200v", err)
+	}
+}
+
+// A composer.lock with a package that has no name or no version keeps the others.
+func TestComposerEmptyPackages(t *testing.T) {
+	ds, err := Parse("composer.lock", []byte(`{"packages":[{},{"name":"a/a","version":"v1.0.0"},{"name":"b/b"},{"version":"1"}],"packages-dev":[{},{"name":"c/c","version":"2.0.0"}]}`), nil)
+	if err != nil || len(ds) != 2 || ds[0].Name != "a/a" || ds[0].Version != "1.0.0" || ds[0].Dev || ds[1].Name != "c/c" || !ds[1].Dev {
+		t.Errorf("%+v, %v", ds, err)
 	}
 }

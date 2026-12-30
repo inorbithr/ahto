@@ -5390,7 +5390,7 @@ Decided:
 | Tree-sitter (every language but Go) | work by the size of the file, as before; 130,000 levels | `syntax_error`, with the reason, no rows |
 | Go | 100,000 levels, of Go's own parser | `syntax_error` |
 | Lock files, project files, pins, policy, VEX | the size, asked from git before the content is read (`deps.MaxBytes`) | "not read", with both sizes |
-| TOML and YAML of a repository | the comparisons of keys, counted before the file is decoded (`deps.ReadTOML`, `deps.ReadYAML`); a key of 1,000 parts; 200,000 keys and lists held at one time; YAML 10,000 levels and, for one file, 50,000 visits behind references | the error of that file |
+| TOML and YAML of a repository | the comparisons of keys, counted before the file is decoded (`deps.ReadTOML`, `deps.ReadYAML`); a key of 1,000 parts; 200,000 keys and lists held at one time and 1,500,000 marks in TOML; YAML 10,000 levels and, for one file, 750,000 marks and 50,000 visits behind references | the error of that file |
 | Values in a `Cargo.toml` or an audit list | 1,000 levels | taken for one that ahto cannot read |
 | All manifests of one commit, and all its files of pins and policy | 64 MB; 1,000,000 packages | each that is left out is named, by the order of the paths |
 | Commits read for callers at one time | a few, for the manifests and for the code scan each, in every mode (`Server.place`). A kept or shared answer takes no place; the warm-up, one at a time already, and a dependency sync take none | after 30 s "try again in a moment" |
@@ -5410,13 +5410,23 @@ Decided:
   files of these kinds in six large public repositories have no reference.
 - A merge (`<<`) makes all the keys inside it again, also those of the merges inside it, so a node costs more for each merge around it.
   20,000 keys took 22 ms through one merge and 1.58 s through 400, and are refused in 10 ms from about 100 on.
+- The YAML reader makes the nodes of a whole document before `checkYAML` sees the first, and the TOML parser those of a whole expression
+  before `checkTOML` does. So the marks that begin or end a value are counted before either starts. YAML: `,` `:` `?` `[` `{`, a dash
+  before a blank and the end of a line; a mark makes at most two nodes, and 750,000 marks are the limit. TOML: `,` `=` `[` `{` `.` and
+  the end of a line; three nodes for two marks at most, and 1,500,000 are the limit. The densest real lock files we looked at would have
+  282,000 marks in YAML at 4 MB and 979,000 in TOML at 8 MB.
+- A value of `dev` in a `package-lock.json` is kept as true or not, whatever it holds, and a file that has to be read a second time (a key
+  twice) starts from nothing. A package without a name or a version in a `composer.lock` is dropped where it is read.
+- The highest memory of a process that reads one file of the densest forms we know, on a Mac, 2026-12-30: YAML 378 MB, TOML
+  438, `package-lock.json` 438, `composer.lock` 448, the other lock files at most 380.
+  16 real lock files give the same packages as before. We found no real `package-lock.json` of version 1; made ones cover it.
 - A mapping in YAML with the same key twice is refused at the first one. The YAML reader refuses such a file too.
 
 Measured: the old and the new parser gave the same rows for every source file at the head of linux, rust, node, go, php-src and ahto,
 169,843 files, and none is over a limit. Reading a `Cargo.lock` of 700 KB takes 4.75 ms instead of 3.39 ms.
 
 **Tests**: `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables`,
-`TestLongNames`, `TestReferences`, `TestMerges`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
+`TestLongNames`, `TestReferences`, `TestMerges`, `TestManyMarks`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
 `TestPlaces` in `src/source`.
 
 **Hot path**: the parse of each file, and the reading of the manifests after a new commit.

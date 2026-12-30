@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -144,6 +145,7 @@ func lockJSON(data []byte, v any) (exact bool, err error) {
 	if jsonv2.Unmarshal(data, v) == nil {
 		return true, nil
 	}
+	reflect.ValueOf(v).Elem().SetZero() // what was read up to the fault is not held beside it
 	return false, json.Unmarshal(data, v)
 }
 
@@ -158,7 +160,7 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 			// Dev is npm's mark for "only devDependencies need it". devOptional (an optional
 			// shipped package needs it too) carries no "dev", so it counts as shipped. Only true
 			// is the mark; another value must not lose the file.
-			Dev any `json:"dev"`
+			Dev isTrue `json:"dev"`
 		} `json:"packages"`
 	}
 	exact, err := lockJSON(data, &lock)
@@ -186,7 +188,7 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 			}
 			folder := key[i+len("node_modules/"):]
 			name := cmp.Or(p.Name, folder) // an alias has a folder of another name
-			dev := exact && p.Dev == true
+			dev := exact && bool(p.Dev)
 			if strings.Index(key, "node_modules/") == i { // not one that a package brought for itself
 				dev = pj.dev(dev, folder)
 			}
@@ -207,7 +209,7 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 	var walk func(m map[string]npm1Package, top bool)
 	walk = func(m map[string]npm1Package, top bool) {
 		for name, d := range m {
-			dev := exact && d.Dev == true && !pj.unread
+			dev := exact && bool(d.Dev) && !pj.unread
 			if top {
 				dev = pj.dev(dev, name)
 			}
@@ -219,12 +221,20 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 	return out, nil
 }
 
+// isTrue is whether a value in JSON is true. Any other is false and is not kept, whatever it holds.
+type isTrue bool
+
+func (t *isTrue) UnmarshalJSON(b []byte) error {
+	*t = string(b) == "true"
+	return nil
+}
+
 // npm1Package is a package of lockfile version 1. It holds its own nested ones, so the whole
 // tree is decoded once.
 type npm1Package struct {
 	Version      string                 `json:"version"`
 	Dependencies map[string]npm1Package `json:"dependencies"`
-	Dev          any                    `json:"dev"` // only true is the mark
+	Dev          isTrue                 `json:"dev"` // only true is the mark
 }
 
 // yarnHeader is the first package spec of a yarn.lock entry: a name (scoped or not),
@@ -709,7 +719,7 @@ func parseComposerLock(data []byte, sib Sibling) ([]Dependency, error) {
 	shipped := len(lock.Packages)
 	for i, p := range append(lock.Packages, lock.PackagesDev...) {
 		v := strings.TrimPrefix(p.Version, "v")
-		if strings.HasPrefix(v, "dev-") { // a branch, not a release
+		if p.Name == "" || v == "" || strings.HasPrefix(v, "dev-") { // a branch, not a release
 			continue
 		}
 		n := strings.ToLower(p.Name)

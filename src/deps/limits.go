@@ -54,6 +54,14 @@ const (
 	// The YAML reader goes over a text at each visit, which costs a step for each byte. It tries what begins like a number
 	// as several kinds of them, and decodes a binary text into a new one: numberSteps for each byte.
 	numberSteps = 8
+	// maxMarks bounds the values that a YAML file may hold, by the bytes that can begin or end one: its reader makes a node
+	// for each value before any is counted, up to two nodes for a mark. At the density of the real pnpm-lock.yaml files we
+	// looked at (2026-12-30), one of 4 MB has under 300,000.
+	maxMarks = 750_000
+	// maxTOMLMarks is the same for a file in TOML, where the parts of a key are values too: the reader holds all of one
+	// expression at once, up to three nodes for two marks. Of the real lock files we looked at, the densest would have
+	// under 1,000,000 at 8 MB.
+	maxTOMLMarks = 1_500_000
 	// maxErrors is how many wrong values of a YAML file its error names.
 	maxErrors = 5
 	// maxYAMLDepth is the YAML reader's own limit. A reference to what is around it goes over it here.
@@ -61,14 +69,26 @@ const (
 )
 
 var (
-	errKeys  = errors.New("too many keys to compare")
-	errDepth = fmt.Errorf("nested over %d levels deep", maxYAMLDepth)
-	errTags  = errors.New("a %TAG directive is not read here")
+	errKeys      = errors.New("too many keys to compare")
+	errDepth     = fmt.Errorf("nested over %d levels deep", maxYAMLDepth)
+	errMarks     = fmt.Errorf("over %d values and separators", maxMarks)
+	errTOMLMarks = fmt.Errorf("over %d values and separators", maxTOMLMarks)
+	errTags      = errors.New("a %TAG directive is not read here")
 )
 
 // ReadTOML is toml.Unmarshal for a file of a repository: it refuses one with too many keys, or with a key of more than
 // maxKeyParts parts, before it is decoded.
 func ReadTOML(data []byte, v any) error {
+	marks := 0
+	for _, c := range data { // before checkTOML, whose parser is through a whole expression before it gives it back
+		switch c {
+		case ',', '=', '[', '{', '.', '\n':
+			marks++
+		}
+	}
+	if marks > maxTOMLMarks {
+		return errTOMLMarks
+	}
 	if _, _, err := checkTOML(data); err != nil {
 		return err
 	}
@@ -179,10 +199,32 @@ func checkTOML(data []byte) (steps, most int, err error) {
 	return steps, most, p.Error()
 }
 
-// plainYAML refuses what the count cannot see, because the reader is through the file before it: a directive for tags,
-// whose text each node gets for itself. It stands at the start of a line, whose end before it may be any of the five that
-// YAML has, or a byte order mark. In UTF-16 the word is enough.
+// plainYAML refuses what checkYAML would see too late, because the reader is through the file before it: too many values,
+// and a directive for tags, whose text each node gets for itself. The directive stands at the start of a line, whose end
+// before it may be any of the five that YAML has, or a byte order mark. In UTF-16 the word is enough.
 func plainYAML(data []byte) error {
+	marks := 0
+	for i, c := range data {
+		switch c {
+		case ',', ':', '?', '[', '{', '\n', '\r':
+			marks++
+		case '-':
+			if i+1 < len(data) && strings.IndexByte(" \t\r\n\x00", data[i+1]) >= 0 {
+				marks++
+			}
+		case 0x85: // the last byte of the other three ends of a line that YAML has
+			if i > 0 && data[i-1] == 0xC2 {
+				marks++
+			}
+		case 0xA8, 0xA9:
+			if i > 1 && data[i-1] == 0x80 && data[i-2] == 0xE2 {
+				marks++
+			}
+		}
+	}
+	if marks > maxMarks {
+		return errMarks
+	}
 	directive, wide := []byte("%TAG"), []byte("%\x00T\x00A\x00G")
 	if bytes.HasPrefix(data, directive) || bytes.Contains(data, wide) {
 		return errTags
