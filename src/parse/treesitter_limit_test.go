@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // A source that makes the grammar read to the end of the file again for every token is given
@@ -89,7 +90,14 @@ func TestBodyHashOfDeepNesting(t *testing.T) {
 func TestParseStoppedAnywhere(t *testing.T) {
 	old := parseChecks
 	t.Cleanup(func() { parseChecks = old })
-	src := []byte(strings.Repeat("fn a() { b(c); }\n", 1500))
+	items := strings.Repeat("fn a() { b(c); }\n", 1500)
+	stopAnywhere(t, old, []byte(items))
+	// One comment over many pieces, with characters of three bytes that go over their ends.
+	stopAnywhere(t, old, []byte("// "+strings.Repeat("\u20ac", 4000)+"\n"+items))
+}
+
+func stopAnywhere(t *testing.T, old func(int) uint64, src []byte) {
+	t.Helper()
 	for at, step := uint64(1), uint64(1); ; at += step {
 		parseChecks = func(int) uint64 { return at }
 		r := Parse("Rust", src, Options{Tables: true})
@@ -104,6 +112,65 @@ func TestParseStoppedAnywhere(t *testing.T) {
 			}
 			return
 		}
+	}
+}
+
+// A file nested deeper than any that people write is left out with its reason, and the file after it is read as ever. Just
+// under the limit every form is read whole, several files at once, with a quarter of the stack that Go allows.
+func TestParseNestedDeep(t *testing.T) {
+	if !testwait.SmallStack(t, 256<<20) {
+		return
+	}
+	const deepest = 130000 // ahto_ts_flatten's
+	for _, c := range []struct{ lang, before, open, mid, close, after string }{
+		{"Swift", "", "func f(){", "", "}", "\n"},
+		{"Swift", "", "struct A{let a: B = {", "", "}}", "\n"},
+		{"Swift", "let a: ", "[", "A", "]", "\n"},
+		{"Swift", "func f(){a", ".b()", "", "", "}\n"},
+		{"Dart", "class A { ", "var a = () {", "", "};", "}\n"},
+		{"Dart", "", "void a() {", "", "}", "\n"},
+		{"Dart", "", "List<", "A", ">", " a;\n"},
+		{"C", "", "struct A {", "int a;", "} a;", "\n"},
+		{"C", "int ", "*", "a", "", ";\n"},
+		{"C++", "", "class A {", "", "};", "\n"},
+		{"JavaScript", "", "class A { a = ", "1", "}", "\n"},
+		{"JavaScript", "", "a(() => {", "", "})", "\n"},
+		{"TypeScript", "", "namespace a {", "", "}", "\n"},
+		{"Rust", "", "fn a() {", "", "}", "\n"},
+		{"Rust", "use ", "a::{", "b", "}", ";\n"},
+		{"Rust", "fn a() {", "a!(", "b", ")", "}\n"},
+		{"Python", "x = ", "f(", "1", ")", "\n"},
+		{"Java", "", "class A {", "", "}", "\n"},
+	} {
+		t.Run(c.lang+" "+c.open, func(t *testing.T) {
+			t.Parallel()
+			at := func(n int) (*Result, int) {
+				r := Parse(c.lang, []byte(c.before+strings.Repeat(c.open, n)+c.mid+strings.Repeat(c.close, n)+c.after), Options{Nodes: true, Tables: true})
+				var d int32
+				for _, nd := range r.Nodes {
+					d = max(d, nd.Depth)
+				}
+				return r, int(d)
+			}
+			_, a := at(20)
+			_, b := at(40)
+			each := (b - a) / 20 // levels
+			if each < 1 {
+				t.Fatalf("%d levels for 20, %d for 40", a, b)
+			}
+			n := (deepest - 100 - a) / each
+			if r, d := at(n); r.Status != lake.ParseOK || d < deepest-300 {
+				t.Errorf("%d levels: status %s (%s), %d levels read", deepest-100, r.Status, r.Error, d)
+			}
+			for _, n := range []int{n + 300, 8 * n} {
+				if r, _ := at(n); r.Status != lake.ParseSyntaxError || !strings.Contains(r.Error, "deeper") || len(r.Nodes)+len(r.Symbols) != 0 {
+					t.Errorf("%d nested, over the limit: status %s (%s), %d nodes", n, r.Status, r.Error, len(r.Nodes))
+				}
+			}
+			if r := Parse(c.lang, []byte(c.before+c.open+c.mid+c.close+c.after), Options{Tables: true}); r.Status != lake.ParseOK {
+				t.Errorf("the next file: status %s (%s)", r.Status, r.Error)
+			}
+		})
 	}
 }
 

@@ -48,8 +48,8 @@ typedef struct { void *payload; bool (*progress_callback)(TSParseState *); } TSP
 TSTree *ts_parser_parse_with_options(TSParser *, const TSTree *, TSInput, TSParseOptions);
 
 // ahto_job is one parse: the source, the checks it may still make, and a flag (or NULL) that
-// Go sets when the parse has run for too long.
-typedef struct { const char *s; uint32_t n; uint64_t checks; const int32_t *stop; } ahto_job;
+// Go sets when the parse has run for too long. at and end are the piece handed out last.
+typedef struct { const char *s; uint32_t n; uint64_t checks; const int32_t *stop; uint32_t at, end; } ahto_job;
 
 static bool ahto_job_over(const ahto_job *j) {
 	return j->checks == 0 || (j->stop != NULL && __atomic_load_n(j->stop, __ATOMIC_RELAXED) != 0);
@@ -57,15 +57,22 @@ static bool ahto_job_over(const ahto_job *j) {
 
 // ahto_ts_read hands out the source in pieces, and each one is a check: a scanner that reads
 // to the end of the file again for every token makes no progress check while it does. For a
-// parse that is over the source ends here.
+// parse that is over the source ends here. The rest of the last piece is still answered
+// then: tree-sitter reads a character that goes over the end of a piece again, from its start.
 static const char *ahto_ts_read(void *payload, uint32_t i, TSPoint at, uint32_t *len) {
 	enum { piece = 512 };
 	ahto_job *j = payload;
 	(void)at;
 	*len = 0;
-	if (i >= j->n || ahto_job_over(j)) return "";
-	j->checks--;
-	*len = j->n - i < piece ? j->n - i : piece;
+	if (i >= j->n) return "";
+	if (ahto_job_over(j)) {
+		if (i < j->at || i >= j->end) return "";
+	} else {
+		j->checks--;
+		j->at = i;
+		j->end = i + (j->n - i < piece ? j->n - i : piece);
+	}
+	*len = j->end - i;
 	return j->s + i;
 }
 
@@ -79,7 +86,7 @@ static bool ahto_ts_progress(TSParseState *st) {
 // each 100 parse operations and one for each piece read) or once *stop is set. tree-sitter
 // reads the source only during the call and the tree keeps no pointer to it.
 static TSTree *ahto_ts_parse(TSParser *p, const char *s, uint32_t n, uint64_t checks, const int32_t *stop) {
-	ahto_job j = {s, n, checks, stop};
+	ahto_job j = {s, n, checks, stop, 0, 0};
 	TSInput in = {&j, ahto_ts_read, 0, NULL};
 	TSParseOptions o = {&j, ahto_ts_progress};
 	TSTree *t = ts_parser_parse_with_options(p, NULL, in, o);
@@ -107,13 +114,15 @@ static uint32_t ahto_ts_count(TSNode root) { return ts_node_descendant_count(roo
 // children it has. It returns how many nodes the tree has; when that is more than cap,
 // only the first cap are written and the caller tries again with room for all. It returns
 // UINT32_MAX when stop is set: tree-sitter looks for a node's field up through the hidden nodes
-// above it, which for some long lists are as many as the list has items before it.
+// above it, which for some long lists are as many as the list has items before it. A tree deeper
+// than deepest is stopped as well: the walks over it in Go call themselves for each level.
 static uint32_t ahto_ts_flatten(TSNode root, ahto_rec *out, uint32_t cap, bool has_err, const int32_t *stop) {
+	enum { deepest = 130000 };
 	TSTreeCursor c = ts_tree_cursor_new(root);
 	uint32_t n = 0, cur = 0, parent = UINT32_MAX, depth = 0;
 	bool more;
 	for (;;) {
-		if (stop && n % 256 == 0 && __atomic_load_n(stop, __ATOMIC_RELAXED)) {
+		if (depth > deepest || (stop && n % 256 == 0 && __atomic_load_n(stop, __ATOMIC_RELAXED))) {
 			n = UINT32_MAX;
 			break;
 		}

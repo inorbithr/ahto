@@ -310,7 +310,7 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	stop, done := parseClock(len(src))
 	defer done()
 	stopped := func() *Result {
-		res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "more parser work than the limit for its size"
+		res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "more parser work than the limit for its size, or nested deeper than the limit"
 		res.Duration = time.Since(t0)
 		return res
 	}

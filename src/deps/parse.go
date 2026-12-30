@@ -446,11 +446,15 @@ var tomlKeys = []string{"project", "dependencies", "optional-dependencies", "dep
 	"dev-dependencies", "group", "packages", "dev-packages"}
 
 // oddCase is whether a table has one of tomlKeys in another case, at any depth: Python's tools
-// pass over it, and the TOML reader here takes it for the key itself.
-func oddCase(v any) bool {
+// pass over it, and the TOML reader here takes it for the key itself. So is a table with more
+// than 1,000 others around it, which no project has.
+func oddCase(v any, depth int) bool {
+	if depth > 1000 {
+		return true
+	}
 	t, _ := v.(map[string]any)
 	for k, v := range t {
-		if l := strings.ToLower(k); l != k && slices.Contains(tomlKeys, l) || oddCase(v) {
+		if l := strings.ToLower(k); l != k && slices.Contains(tomlKeys, l) || oddCase(v, depth+1) {
 			return true
 		}
 	}
@@ -460,7 +464,7 @@ func oddCase(v any) bool {
 // readTOML reads a Python project file; false when it cannot be read as its own tool does.
 func readTOML(b []byte, v any) bool {
 	var all map[string]any
-	return toml.Unmarshal(b, v) == nil && toml.Unmarshal(b, &all) == nil && !oddCase(all)
+	return toml.Unmarshal(b, v) == nil && toml.Unmarshal(b, &all) == nil && !oddCase(all, 0)
 }
 
 // pyProject is the normalised names pyproject.toml (PEP 621 or Poetry) or Pipfile beside a
