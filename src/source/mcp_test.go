@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -350,3 +352,70 @@ func TestCommitDiffAtItsCapOverMCP(t *testing.T) {
 // commit_diff's largest max_bytes is below the loopback's receive limit: a compile error
 // when it is not (the difference of the two would be negative).
 const _ = uint(inproc.DefaultMaxRecv - maxPatchCap)
+
+// TestFileTextWalksTheLines: the text is the one that a list of all lines gives, and its memory does not grow with
+// their number.
+func TestFileTextWalksTheLines(t *testing.T) {
+	t.Parallel()
+	listed := func(data []byte, start, end int, match *regexp.Regexp) (string, bool, int32, int32) {
+		if bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
+			return "", true, 0, 0
+		}
+		lines := bytes.SplitAfter(data, []byte("\n"))
+		if n := len(lines); len(lines[n-1]) == 0 {
+			lines = lines[:n-1]
+		}
+		start = max(start, 1)
+		if end < 1 || end > len(lines) {
+			end = len(lines)
+		}
+		var b strings.Builder
+		given := 0
+		for i := start; i <= end; i++ {
+			line, num := lines[i-1], ""
+			if match != nil {
+				if !match.Match(bytes.TrimRight(line, "\r\n")) {
+					continue
+				}
+				num = strconv.Itoa(i) + ":"
+			}
+			if given == maxLines || b.Len()+len(num)+len(line) > maxText {
+				return b.String(), false, int32(len(lines)), int32(i)
+			}
+			b.WriteString(num)
+			b.Write(line)
+			given++
+		}
+		return b.String(), false, int32(len(lines)), 0
+	}
+	for _, data := range []string{
+		"", "\n", "\n\n", "a", "a\n", "a\nb", "a\r\nb\r\n", "\r\n", "a\n\n\nb", "a\x00b\n", "a\n" + strings.Repeat("b", 9000) + "\x00\n",
+		strings.Repeat("\n", 3*maxLines), strings.Repeat("ab\n", maxLines) + "c", strings.Repeat(strings.Repeat("x", 1023)+"\n", 300), strings.Repeat("y", maxText+1),
+	} {
+		for _, r := range [][2]int{{0, 0}, {1, 1}, {2, 0}, {2, 3}, {3, 2}, {0, 1}, {maxLines, 0}, {maxLines + 1, maxLines + 2}, {1 << 20, 0}, {-1, -1}, {1, 1 << 20}} {
+			for _, match := range []*regexp.Regexp{nil, regexp.MustCompile("b"), regexp.MustCompile("^$")} {
+				text, bin, total, next := fileText([]byte(data), r[0], r[1], match)
+				wantText, wantBin, wantTotal, wantNext := listed([]byte(data), r[0], r[1], match)
+				if text != wantText || bin != wantBin || total != wantTotal || next != wantNext {
+					t.Errorf("%.20q (%d bytes) lines %v match %v: %d bytes, %v, %d, %d; want %d bytes, %v, %d, %d", data, len(data), r, match,
+						len(text), bin, total, next, len(wantText), wantBin, wantTotal, wantNext)
+				}
+			}
+		}
+	}
+}
+
+// TestFileTextTakesNoList is not parallel: it reads what the whole process allocates.
+func TestFileTextTakesNoList(t *testing.T) {
+	data := bytes.Repeat([]byte("\n"), 1<<20)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	text, _, total, _ := fileText(data, 5, 9, nil)
+	runtime.ReadMemStats(&after)
+	if text != "\n\n\n\n\n" || total != 1<<20 {
+		t.Errorf("%q of %d lines", text, total)
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 8<<20 { // a list of the lines is 24 MiB
+		t.Errorf("%d bytes for five of a million lines", n)
+	}
+}

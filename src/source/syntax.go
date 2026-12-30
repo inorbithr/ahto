@@ -15,6 +15,11 @@ import (
 	"github.com/inorbithr/ahto/src/query"
 )
 
+// maxSyntaxNodes is the most nodes in an answer of GetSyntax. The gateway carries answers of up to 4 MiB
+// (protocol.MaxBodyBytes) and a node takes 14 bytes or more, so a larger tree never reached a caller; without this
+// it was still read, built and written out before it was refused.
+const maxSyntaxNodes = 300_000
+
 // GetSyntax returns the syntax tree of a source file at a commit, in any language ahto
 // parses: from syntax_nodes when ahto parse stored the blob's nodes, else parsed now from
 // the bytes of the mirror (atlas/rfc/0004), up to lake.parse.max_bytes as in ahto parse. The tree is cached by blob as well, so every
@@ -47,11 +52,14 @@ func (s *Server) GetSyntax(ctx context.Context, req *sourcev1.GetSyntaxRequest) 
 			tree, ok = st.cache.get(key) // the call before this one may have read it
 		}
 		if !ok {
-			syn, err := parse.Load(ctx, st.engine, o.OID, lang, func() ([]byte, error) {
+			syn, err := parse.Load(ctx, st.engine, o.OID, lang, s.syntaxNodes, func() ([]byte, error) {
 				return s.blobUpTo(ctx, r.Row.RepoID, git.OID(o.OID), s.settings.Parse.MaxBytes)
 			})
 			if tooLarge := (*git.TooLargeError)(nil); errors.As(err, &tooLarge) {
 				return nil, status.Errorf(codes.FailedPrecondition, "%s has %d bytes; ahto parses files of at most %d (lake.parse.max_bytes)", o.Path, tooLarge.Size, tooLarge.Most)
+			}
+			if many := (*parse.TooManyNodesError)(nil); errors.As(err, &many) {
+				return nil, status.Errorf(codes.FailedPrecondition, "%s: %v", o.Path, many)
 			}
 			if err != nil {
 				return nil, err

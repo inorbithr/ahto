@@ -177,7 +177,7 @@ func inspectAST(ctx context.Context, cmd *ucli.Command, arg string) error {
 	if lang == "" {
 		return fmt.Errorf("%s is not in a language ahto parses (%s)", o.Path, strings.Join(parse.Languages(), ", "))
 	}
-	syn, err := parse.Load(ctx, s.engine, o.OID, lang, func() ([]byte, error) { return s.blob(ctx, o.OID) })
+	syn, err := parse.Load(ctx, s.engine, o.OID, lang, 0, func() ([]byte, error) { return s.blob(ctx, o.OID) })
 	if err != nil {
 		return err
 	}

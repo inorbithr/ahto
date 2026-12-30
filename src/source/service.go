@@ -243,7 +243,7 @@ func oneHolder(st *state, name string, ids []string, err error, what string) (st
 
 // keptCounts is manifestCounts' answer for one blob, with the project files its reader asked for.
 type keptCounts struct {
-	siblings [][2]string // name and blob id, "" when there is none
+	siblings [][2]string // name and what sibling below says of it
 	counts   *sourcev1.ManifestCounts
 }
 
@@ -259,10 +259,14 @@ func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileReques
 	if !ok {
 		return nil
 	}
-	sibling := func(name string) string {
+	const failed = "failed"
+	sibling := func(name string) string { // the blob id, "" when there is no such file, or failed
 		f, err := s.file(ctx, &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: commit, Path: path.Join(path.Dir(p), name)}, nil, nil, true)
-		if err != nil || f.GetRawUrl() == "" {
+		switch {
+		case status.Code(err) == codes.NotFound || err == nil && f.GetRawUrl() == "":
 			return ""
+		case err != nil:
+			return failed
 		}
 		return f.GetEntry().GetOid()
 	}
@@ -277,18 +281,25 @@ func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileReques
 		return nil
 	}
 	defer func() { <-s.manifests }()
-	k, whole := &keptCounts{}, true
+	k, whole, unread := &keptCounts{}, true, false
 	direct, indirect, err := deps.Counts(p, data, func(name string) []byte { // a lockfile reads its project file to tell direct packages
 		id := sibling(name)
 		k.siblings = append(k.siblings, [2]string{name, id})
-		if id == "" {
+		switch id {
+		case "":
 			return nil
+		case failed:
+			whole, unread = false, true
+			return deps.Unread
 		}
 		b, err := s.blobUpTo(ctx, req.GetRepo(), git.OID(id), deps.MaxBytes(name))
-		whole = whole && (err == nil || errors.As(err, new(*git.TooLargeError)))
+		if err != nil {
+			whole, unread = whole && errors.As(err, new(*git.TooLargeError)), true
+			return deps.Unread
+		}
 		return b
 	})
-	if err == nil {
+	if err == nil && !unread { // without the project file some lock files do not say which packages are direct
 		k.counts = &sourcev1.ManifestCounts{Ecosystem: eco, Direct: int32(direct), Indirect: int32(indirect)} //nolint:gosec // a manifest's lines
 	}
 	if whole && ctx.Err() == nil {

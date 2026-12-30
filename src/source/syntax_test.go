@@ -11,12 +11,14 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // TestGetSyntax: the tree of a Go file at a commit, parsed on demand before ahto parse and
@@ -88,6 +90,16 @@ func TestGetSyntax(t *testing.T) {
 	}
 	check(head, v2, true)
 	check(old, v1, true)
+
+	s, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	_, err = parse.Load(t.Context(), s.engine, gittest.Git(t, w, "rev-parse", "v1:demo.go"), "Go", 3, nil)
+	if many := (*parse.TooManyNodesError)(nil); !errors.As(err, &many) || many.Nodes != int64(len(parse.Go([]byte(v1), parse.Options{Nodes: true}).Nodes)) {
+		t.Errorf("a stored tree over the number of nodes: %v", err)
+	}
 }
 
 // TestGetSyntaxOneAtATime: a file over lake.parse.max_bytes is refused by its size, and the calls for trees that are not
@@ -99,6 +111,7 @@ func TestGetSyntaxOneAtATime(t *testing.T) {
 	gittest.Commit(t, w, "most.go", most, "most")
 	gittest.Commit(t, w, "over.go", most+"\n", "over")
 	gittest.Commit(t, w, "demo.go", "package demo\n\nfunc F() int { return 1 }\n", "demo")
+	gittest.Git(t, w, "tag", "v1")
 	srv := serve(t, w).srv
 	srv.settings.Parse.MaxBytes = int64(len(most))
 	get := func(path string) (*sourcev1.GetSyntaxResponse, error) {
@@ -110,6 +123,12 @@ func TestGetSyntaxOneAtATime(t *testing.T) {
 	if _, err := get("over.go"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "lake.parse.max_bytes") {
 		t.Errorf("a file over the limit: %v", err)
 	}
+
+	srv.syntaxNodes = 3
+	if _, err := get("demo.go"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "more than 3") {
+		t.Errorf("a tree over the number of nodes: %v", err)
+	}
+	srv.syntaxNodes = maxSyntaxNodes
 
 	srv.placeWait = 50 * time.Millisecond
 	srv.syntax <- struct{}{}
@@ -145,5 +164,18 @@ func TestGetSyntaxOneAtATime(t *testing.T) {
 	}
 	if len(srv.syntax) != 0 {
 		t.Error("the place was not given back")
+	}
+}
+
+// TestSyntaxNodesFitNoAnswer: maxSyntaxNodes refuses no tree that the gateway could have carried. The nodes here are as
+// small as nodes get: a kind of one letter, all of them children of the first, at one byte each.
+func TestSyntaxNodesFitNoAnswer(t *testing.T) {
+	t.Parallel()
+	nodes := make([]*sourcev1.SyntaxNode, maxSyntaxNodes)
+	for i := range nodes {
+		nodes[i] = &sourcev1.SyntaxNode{Kind: "a", Depth: 1, Start: int32(i), End: int32(i + 1)}
+	}
+	if n := proto.Size(&sourcev1.GetSyntaxResponse{Nodes: nodes}); n <= protocol.MaxBodyBytes {
+		t.Errorf("%d nodes take %d bytes, and an answer may have %d", len(nodes), n, protocol.MaxBodyBytes)
 	}
 }

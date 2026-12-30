@@ -18,15 +18,26 @@ type Syntax struct {
 	Stored bool
 }
 
+// TooManyNodesError is a syntax tree with more nodes than its reader takes.
+type TooManyNodesError struct{ Nodes, Most int64 }
+
+func (e *TooManyNodesError) Error() string {
+	return fmt.Sprintf("the syntax tree has %d nodes, more than %d", e.Nodes, e.Most)
+}
+
 // Load is the syntax tree of blob: from syntax_tree when the lake holds its nodes, else
-// parsed as lang from the bytes read gives.
-func Load(ctx context.Context, e *query.Engine, blob, lang string, read func() ([]byte, error)) (*Syntax, error) {
-	st, err := e.SQL(ctx, `SELECT status, error, parser FROM parse_status
+// parsed as lang from the bytes read gives. A tree of more than most nodes is a *TooManyNodesError (0: any
+// number), and one that is stored is not read then.
+func Load(ctx context.Context, e *query.Engine, blob, lang string, most int64, read func() ([]byte, error)) (*Syntax, error) {
+	st, err := e.SQL(ctx, `SELECT status, error, parser, nodes FROM parse_status
 WHERE blob_oid = ? AND status IN ('ok', 'syntax_error') AND nodes > 0 LIMIT 1`, blob)
 	if err != nil {
 		return nil, err
 	}
 	if len(st.Rows) == 1 {
+		if n, _ := st.Rows[0][3].(int64); most > 0 && n > most {
+			return nil, &TooManyNodesError{Nodes: n, Most: most}
+		}
 		res, err := e.SQL(ctx, `SELECT node_idx, parent_idx, depth, kind, name, name_raw, start_byte, end_byte
 FROM syntax_tree WHERE blob_oid = ? ORDER BY node_idx`, blob)
 		if err != nil {
@@ -63,6 +74,9 @@ FROM syntax_tree WHERE blob_oid = ? ORDER BY node_idx`, blob)
 	r := Parse(lang, src, Options{Nodes: true})
 	if r == nil {
 		return nil, fmt.Errorf("parse: %s is not a language this build parses", lang)
+	}
+	if n := int64(len(r.Nodes)); most > 0 && n > most {
+		return nil, &TooManyNodesError{Nodes: n, Most: most}
 	}
 	return &Syntax{Nodes: r.Nodes, Status: r.Status, Error: r.Error, Parser: ParserOf(lang)}, nil
 }

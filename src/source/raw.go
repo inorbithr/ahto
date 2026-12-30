@@ -126,18 +126,29 @@ func fileText(data []byte, start, end int, match *regexp.Regexp) (text string, b
 	if bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
 		return "", true, 0, 0
 	}
-	lines := bytes.SplitAfter(data, []byte("\n"))
-	if n := len(lines); len(lines[n-1]) == 0 {
-		lines = lines[:n-1]
+	// The lines are walked, not listed: a list takes 24 bytes for each, many times the size of a file of short lines.
+	lines := bytes.Count(data, []byte("\n"))
+	if n := len(data); n > 0 && data[n-1] != '\n' {
+		lines++
 	}
 	start = max(start, 1)
-	if end < 1 || end > len(lines) {
-		end = len(lines)
+	if end < 1 || end > lines {
+		end = lines
+	}
+	if start > end {
+		return "", false, int32(lines), 0 //nolint:gosec // a blob has fewer lines than int32
 	}
 	var b strings.Builder
 	given := 0
-	for i := start; i <= end; i++ {
-		line := lines[i-1]
+	for i := 1; i <= end; i++ {
+		line := data
+		if n := bytes.IndexByte(data, '\n'); n >= 0 {
+			line = data[:n+1]
+		}
+		data = data[len(line):]
+		if i < start {
+			continue
+		}
 		var num string
 		if match != nil {
 			if !match.Match(bytes.TrimRight(line, "\r\n")) {
@@ -146,13 +157,13 @@ func fileText(data []byte, start, end int, match *regexp.Regexp) (text string, b
 			num = strconv.Itoa(i) + ":"
 		}
 		if given == maxLines || b.Len()+len(num)+len(line) > maxText {
-			return b.String(), false, int32(len(lines)), int32(i) //nolint:gosec // a blob has fewer lines than int32
+			return b.String(), false, int32(lines), int32(i) //nolint:gosec // a blob has fewer lines than int32
 		}
 		b.WriteString(num)
 		b.Write(line)
 		given++
 	}
-	return b.String(), false, int32(len(lines)), 0 //nolint:gosec // a blob has fewer lines than int32
+	return b.String(), false, int32(lines), 0 //nolint:gosec // a blob has fewer lines than int32
 }
 
 // blob reads a blob of a repository through the repository's held cat-file stream.

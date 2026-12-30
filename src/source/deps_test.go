@@ -154,6 +154,9 @@ func TestGetFileManifestCounts(t *testing.T) {
 	gittest.Commit(t, w, "web/package.json", `{"dependencies":{"lodash":"^4"}}`, "npm")
 	head := gittest.Commit(t, w, "web/package-lock.json",
 		`{"lockfileVersion":3,"packages":{"":{"dependencies":{"lodash":"^4"}},"node_modules/lodash":{"version":"4.17.20"},"node_modules/ms":{"version":"2.1.3"}}}`, "lock")
+	big := `{"dependencies":{"lodash":"^4"}}`
+	gittest.Commit(t, w, "big/package.json", big+strings.Repeat(" ", int(deps.MaxBytes("package.json"))), "npm: a large project file")
+	gittest.Commit(t, w, "big/package-lock.json", gittest.Git(t, w, "show", "HEAD:web/package-lock.json"), "npm: its lock")
 	later := gittest.Commit(t, w, "web/package.json", `{"dependencies":{"lodash":"^4","ms":"^2"}}`, "npm: ms")
 	f := serve(t, w)
 	ctx := context.Background()
@@ -199,6 +202,9 @@ func TestGetFileManifestCounts(t *testing.T) {
 	}
 	if got := lock(later).GetManifest(); got.GetDirect() != 2 || got.GetIndirect() != 0 {
 		t.Errorf("counts beside the later package.json: %v", got)
+	}
+	if file, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: later, Path: "big/package-lock.json", Content: true}); err != nil || file.GetText() == "" || file.GetManifest() != nil {
+		t.Errorf("counts beside a project file that was not read: %v, %v", file.GetManifest(), err)
 	}
 	if n := len(f.srv.manifests); n != 0 {
 		t.Errorf("%d places not given back", n)
