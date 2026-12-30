@@ -226,12 +226,13 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	if err != nil {
 		return nil, err
 	}
-	y, err := syncer.New(s, syncer.Options{Version: version, Logger: logger})
+	var srv *Server
+	y, err := syncer.New(s, syncer.Options{Version: version, Logger: logger, Published: func(ctx context.Context) { _ = srv.refresh(ctx) }})
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
+	srv = &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
 		turns:   newTurns(s.Limits.QueryBytes(lake.HostMemory())), holdLimit: holdLimit, usesFirst: usesFirst}

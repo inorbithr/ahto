@@ -2,9 +2,13 @@ package source
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,7 +19,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/syncer"
@@ -229,5 +235,59 @@ func TestSyncJobStep(t *testing.T) {
 	}
 	if syncJob(syncer.Job{ID: "j", State: syncer.StateDone}).GetStep() != nil {
 		t.Fatal("a job with no step has one in the API")
+	}
+}
+
+// A gateway without a lake lists no repository, and the moment a job reads as done its repository is in the list:
+// the first one, which makes the lake, and the next one.
+func TestDoneJobIsReadable(t *testing.T) {
+	t.Parallel()
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	srv, _ := startServer(t, s)
+	srv.AllowLocalFolders(true)
+	list, err := srv.ListRepositories(t.Context(), &sourcev1.ListRepositoriesRequest{})
+	if err != nil || len(list.GetRepositories()) != 0 {
+		t.Fatalf("the list without a lake: %v, %v; want an empty one", list, err)
+	}
+	if _, err := srv.Resolve(t.Context(), &sourcev1.ResolveRequest{}); status.Code(err) != codes.Unavailable {
+		t.Errorf("Resolve without a lake: %v, want Unavailable", err)
+	}
+	for n := range 3 {
+		src := gittest.Init(t)
+		gittest.Commit(t, src, "a.txt", fmt.Sprint(n), "only")
+		added, err := srv.AddRepository(t.Context(), &sourcev1.AddRepositoryRequest{Url: src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := srv.waitJob(t.Context(), syncer.Job{ID: added.GetJob().GetId()}, 30*time.Second)
+		if j.State != syncer.StateDone {
+			t.Fatalf("the job of repository %d ended %s: %s", n, j.State, j.Error)
+		}
+		list, err := srv.ListRepositories(t.Context(), &sourcev1.ListRepositoriesRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(list.GetRepositories(), func(r *sourcev1.Repository) bool { return r.GetId() == j.Repo }); i < 0 {
+			t.Errorf("the job is done and the list does not have repository %d", n)
+		} else if got := list.GetRepositories()[i].GetLastSyncStatus(); got != crawl.StatusPublished {
+			t.Errorf("repository %d after its job: status %q", n, got)
+		}
+	}
+}
+
+// A lake that is there and cannot be read is an error, not an empty list.
+func TestUnreadableLakeIsNoEmptyList(t *testing.T) {
+	t.Parallel()
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	if err := os.MkdirAll(filepath.Join(s.Dir, "data", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := startServer(t, s)
+	if list, err := srv.ListRepositories(t.Context(), &sourcev1.ListRepositoriesRequest{}); err == nil {
+		t.Errorf("a lake folder with data and no LAKE file: %v, want an error", list)
 	}
 }

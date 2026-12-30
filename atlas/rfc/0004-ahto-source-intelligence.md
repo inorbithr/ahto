@@ -3822,8 +3822,8 @@ when the crawl found nothing new.
 - Query output: DATE is written as `2026-11-26` and TIME as `15:04:05` (`civilColumns`).
 - list_repositories fills `stats` only when asked, with `stats: true`.
 - list_authors emails: they were checked hidden in public mode, and nothing new was needed.
-- Sync and wait: `SyncRequest.wait_seconds` (`waitJob` in `src/source/sync.go`). When the
-  job is done within the wait, the server refreshes before it answers.
+- Sync and wait: `SyncRequest.wait_seconds` (`waitJob` in `src/source/sync.go`). The
+  server takes the new state in before a job reads as done (2026-12-30).
 - Composite agent tools, as built-ins (`src/source/agenttools.go`):
   - `explain_symbol`: definition, callers, callees, tests and doc in one answer;
     - The optional `section` param (comma-separated; definition, doc, caller, callee,
@@ -5375,3 +5375,34 @@ engine of the queries during it) and `TestOneRangeFirstFailure` (nothing of a fa
 their own error ends the run).
 
 **Hot path**: the parse after each sync with new commits.
+
+## Addition (2026-12-30): a finished sync job can be read
+
+Diagram: art-37d908306a6c54fda8c8 (artifacts/diagrams/finished-sync-job-can-be-read.json)
+
+**Found** while 0.2.20 was tested, and older than it: a job of `source_add_repository` could say done up to a second before its repository
+was in `source_list_repositories`, because the gateway looks for a new state of the lake once a second. A client that waits for the job and
+then reads met an empty list. Before the first repository the list was refused with "no lake here yet", which a client takes for a gateway
+that does not work. Both fall into the first minute of a new person.
+
+**Decided**
+
+- The gateway takes the new state in before the job reads as done, not when somebody asks for the job. `syncer.Options.Published` is called
+  where the schedule is saved for the same reason. So `GetSyncJob`, `ListSyncJobs`, `WatchSyncJobs` and `SyncRepository` with `wait_seconds`
+  need nothing of their own, and the refresh that only the last one had is gone. A poll costs what it did.
+- No lake is an empty list of repositories. A lake that is there and cannot be read stays an error, and so does every call that needs a
+  commit.
+
+**Measured** on a Mac with one folder of one commit, the job asked every 200 ms, 10 starts or folders each:
+
+| Not in the list when the job said done | before | after |
+|---|---|---|
+| the first folder | 3 of 10, for 0.21 to 0.62 s | 0 of 10 |
+| the next folders | 8 of 10, for 0.28 to 0.60 s | 0 of 10 |
+
+The job said done after 0.83 s in both.
+
+**Tests** in `src/source/sync_test.go`: `TestDoneJobIsReadable` (the list without a lake, then the first folder and two more at the moment
+their jobs are done) and `TestUnreadableLakeIsNoEmptyList`.
+
+**Hot path**: none. A job opens the new state once, which the next look at the lake did before.
