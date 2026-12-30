@@ -82,6 +82,7 @@ func TestKeyLimits(t *testing.T) {
 	for name, src := range map[string]string{
 		"references":      "a: &a {" + numbered(3000, "k%: 1, ") + "}\nb: [" + strings.Repeat("*a, ", 1000) + "]\n",
 		"of references":   "a: &a [x, x]\n" + numbered(1, "b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\n") + "c: &c [" + strings.Repeat("*b, ", 5000) + "]\nd: [" + strings.Repeat("*c, ", 5000) + "]\n",
+		"small mappings":  "a: &a {k: 1}\nb: &b [" + strings.Repeat("*a, ", 1000) + "]\nc: &c [" + strings.Repeat("*b, ", 1000) + "]\nd: [" + strings.Repeat("*c, ", 100) + "]\n",
 		"round in itself": "a: &a [*a]\n",
 	} {
 		t0 := time.Now()

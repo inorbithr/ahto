@@ -485,8 +485,9 @@ func TestParsePolicyManyKeys(t *testing.T) {
 	for i := range 60000 {
 		fmt.Fprintf(&many, "k%d: 1\n", i)
 	}
-	for want, src := range map[string]string{"too many keys": many.String(), "line 1 has already": strings.Repeat("k: 1\n", 1000)} {
-		if _, err := ParsePolicy(".ahto/deps.yaml", []byte(src)); err == nil || !strings.Contains(err.Error(), want) || len(err.Error()) > 200 {
+	for want, src := range map[string]string{"too many keys": many.String(), "line 1 has already": strings.Repeat("k: 1\n", 1000),
+		"cannot": "updates:\n  - ignore: [" + strings.Repeat("1, ", 5000) + "]\n"} {
+		if _, err := ParsePolicy(".ahto/deps.yaml", []byte(src)); err == nil || !strings.Contains(err.Error(), want) || len(err.Error()) > 450 {
 			t.Errorf("want %q: %.300v", want, err)
 		}
 	}

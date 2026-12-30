@@ -8,6 +8,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/internal/words"
 )
 
 // PolicyPattern matches the paths of the files a repository's policy is read from: its
@@ -77,7 +78,7 @@ func ParsePolicy(source string, data []byte) (Policy, error) {
 		} `yaml:"updates"`
 	}
 	if err := deps.ReadYAML(data, &f); err != nil {
-		return Policy{}, fmt.Errorf("%s: %w", source, err)
+		return Policy{}, fmt.Errorf("%s: %s", source, words.Clip(err.Error(), 400)) // it has a line for each fault
 	}
 	p := Policy{Source: source, Cooldown: f.Cooldown, Ecosystems: map[string]Entry{}}
 	for _, u := range f.Updates {

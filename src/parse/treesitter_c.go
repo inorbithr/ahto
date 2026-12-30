@@ -115,7 +115,7 @@ static uint32_t ahto_ts_count(TSNode root) { return ts_node_descendant_count(roo
 // only the first cap are written and the caller tries again with room for all. It returns
 // UINT32_MAX when stop is set: tree-sitter looks for a node's field up through the hidden nodes
 // above it, which for some long lists are as many as the list has items before it. A tree deeper
-// than deepest is stopped as well: the walks over it in Go call themselves for each level.
+// than deepest is stopped as well.
 static uint32_t ahto_ts_flatten(TSNode root, ahto_rec *out, uint32_t cap, bool has_err, const int32_t *stop) {
 	enum { deepest = 130000 };
 	TSTreeCursor c = ts_tree_cursor_new(root);

@@ -31,8 +31,8 @@ var Unread = []byte{0}
 
 const (
 	// maxKeySteps bounds the keys a file may have. The readers of TOML and YAML compare each key with the ones before it,
-	// so a file with twice the keys takes four times as long: 256 KB of short keys took over a second, 1 MB of them 15 and
-	// more. This many steps take up to about a second; one table may have about 22,000 keys.
+	// so a file with twice the keys takes four times as long. This many steps take up to about a second; one table may have
+	// about 22,000 keys.
 	maxKeySteps = 250_000_000
 	maxKeyParts = 1000
 	// maxKept is how many keys and entries of lists the TOML reader may hold at one time.
@@ -40,6 +40,9 @@ const (
 	// clearSteps and nameSteps are what the next element of an array table costs beside a comparison: the TOML reader goes
 	// over all it holds several times to drop the element before, and over the name of every array table it has met.
 	clearSteps, nameSteps = 8, 4
+	// nodeSteps is what a visit of a node in YAML costs: about 3.9 million of them, with what references lead to, are the
+	// most, which is where the YAML reader has its own limit.
+	nodeSteps = 64
 	// maxYAMLDepth is the YAML reader's own limit. A reference to what is around it goes over it here.
 	maxYAMLDepth = 10000
 )
@@ -175,7 +178,7 @@ func checkYAML(n *yaml.Node, steps *int, depth int) error {
 	if n.Kind == yaml.AliasNode {
 		n = n.Alias
 	}
-	*steps++
+	*steps += nodeSteps
 	if n.Kind == yaml.MappingNode {
 		keys := len(n.Content) / 2
 		*steps += keys * keys / 2

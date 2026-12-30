@@ -7,10 +7,9 @@ import (
 	"testing"
 )
 
-// SmallStack runs the test t again in a process of its own, where a goroutine's stack may have
-// at most most bytes, and answers true there: Go ends the whole process when a stack grows over
-// its limit, and no recover stops that. In the first process it answers false once the other has
-// ended, and t has failed when the other did.
+// SmallStack runs the test t with a smaller stack: again, in a process of its own, where a goroutine's
+// stack may have at most most bytes, and where it answers true. In the first process it answers false
+// once the other has ended, and t has failed when the other did.
 func SmallStack(t *testing.T, most int) bool {
 	t.Helper()
 	const key = "TESTWAIT_SMALL_STACK"

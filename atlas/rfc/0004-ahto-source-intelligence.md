@@ -5380,8 +5380,8 @@ their own error ends the run).
 
 Diagram: art-fdfd61cd0aae06bbe102 (artifacts/diagrams/limits-for-one-file-of-a-repository.json)
 
-A gateway reads files that other people wrote. So each reader has a limit for what one file may cost, and a file over it is one file
-that could not be read: it is listed with the reason, and the next one is read.
+The parser of source files and the readers of lock, project and policy files have limits for what one file may cost. A file over a limit is
+listed with the reason, and the next one is read.
 
 Decided:
 
@@ -5397,8 +5397,7 @@ Decided:
 
 - One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.
 - 130,000 levels: the deepest file in the history of linux, node, go and ahto has 43,570, one of node's with as many errors; the deepest at
-  the heads of six repositories 10,415. The walk over a tree calls itself, and 130,000 levels take at most about 206 MB of the 512 MB stack
-  that a goroutine may have.
+  the heads of six repositories 10,415.
 - The size limits: the largest seen in 20 public repositories are a `uv.lock` of 3.5 MB, a `pnpm-lock.yaml` of 1.7 MB and, for all
   manifests of one commit, 17.9 MB in 454 files (vercel/examples).
 - The count for TOML follows what go-toml 2.4.3 goes over: the keys it holds at each new key, all of them several times when the next element
@@ -5411,6 +5410,6 @@ Measured: the old and the new parser gave the same rows for every source file at
 
 **Tests**: `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables` in
 `src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether` in
-`src/source`. The ones that would end the test program without the limit run in a process of their own (`testwait.SmallStack`).
+`src/source`.
 
 **Hot path**: the parse of each file, and the reading of the manifests after a new commit.
