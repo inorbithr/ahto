@@ -1,12 +1,17 @@
 package source
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // A lock file or project file that is too large, or has more keys than its reader can compare, is not read and listed
@@ -69,5 +74,78 @@ func TestManifestsTogether(t *testing.T) {
 	}
 	if n := p.GetDependencies().GetTotal(); n == 0 {
 		t.Error("nothing counted of what came before")
+	}
+}
+
+// Many callers that ask for as many commits of one repository get the places for the reading of manifests and for the
+// code scan in turn; the others wait, and are told to try again after a while. An answer that is kept needs no place,
+// and the warm-up takes none.
+func TestPlaces(t *testing.T) {
+	files := map[string]string{}
+	for i := range 12 {
+		files[fmt.Sprintf("d%d/requirements.txt", i)] = fmt.Sprintf("a%d==1.0\n", i)
+	}
+	f, repo := postureGradedFixture(t, files)
+	srv, x := f.srv, f.srv.Security()
+	commits, err := srv.peek().engine.SQL(t.Context(), "SELECT commit_oid FROM commits ORDER BY commit_oid")
+	if err != nil || len(commits.Rows) != 12 {
+		t.Fatalf("%v commits, %v", commits, err)
+	}
+	for _, c := range []struct {
+		name   string
+		places chan struct{}
+		read   func(oid string, warmUp bool) error
+	}{
+		{"manifests", srv.manifests, func(oid string, warmUp bool) error {
+			_, _, _, err := x.analyseFeeds(t.Context(), repo, oid, false, warmUp)
+			return err
+		}},
+		{"code scan", srv.codeScans, func(oid string, warmUp bool) error {
+			_, err := x.codeScan(t.Context(), repo, git.OID(oid), false, warmUp, nil)
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			oid := func(i int) string { return commits.Rows[i][0].(string) }
+			if err := c.read(oid(0), false); err != nil {
+				t.Fatal(err)
+			}
+			srv.placeWait = 50 * time.Millisecond
+			for range cap(c.places) {
+				c.places <- struct{}{}
+			}
+			if err := c.read(oid(1), false); !errors.Is(err, errReadBusy) {
+				t.Errorf("without a place: %v, want %v", err, errReadBusy)
+			}
+			if err := c.read(oid(0), false); err != nil {
+				t.Errorf("a kept answer: %v", err)
+			}
+			if err := c.read(oid(2), true); err != nil {
+				t.Errorf("the warm-up: %v", err)
+			}
+
+			srv.placeWait = time.Minute
+			var wg sync.WaitGroup
+			var done atomic.Int32
+			for i := 3; i < 12; i++ {
+				wg.Go(func() {
+					if err := c.read(oid(i), false); err != nil {
+						t.Error(err)
+					}
+					done.Add(1)
+				})
+			}
+			time.Sleep(200 * time.Millisecond)
+			if n := done.Load(); n != 0 {
+				t.Errorf("%d answers while every place is taken", n)
+			}
+			for range cap(c.places) {
+				<-c.places
+			}
+			wg.Wait()
+			if len(c.places) != 0 {
+				t.Errorf("%d places are still taken", len(c.places))
+			}
+		})
 	}
 }

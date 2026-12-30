@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -68,14 +69,14 @@ func (a *analysis) cacheSize() int64 {
 // branch head), read once per commit and lake manifest and shared by the calls that ask
 // at the same time (flight.go). seq is that manifest.
 func (x *Security) analyse(ctx context.Context, repo, rev string) (*analysis, int64, error) {
-	a, seq, _, err := x.analyseFeeds(ctx, repo, rev, false)
+	a, seq, _, err := x.analyseFeeds(ctx, repo, rev, false, false)
 	return a, seq, err
 }
 
 // analyseFeeds is analyse that, when wantFeeds is set, also reads the feed state from the
 // same held lake state, so a posture answer takes the lake once and its grade and feeds
-// come from one snapshot.
-func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds bool) (*analysis, int64, feedInfo, error) {
+// come from one snapshot. warmUp: see Server.place.
+func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds, warmUp bool) (*analysis, int64, feedInfo, error) {
 	st, release, err := x.s.acquire(ctx)
 	if err != nil {
 		return nil, 0, feedInfo{}, err
@@ -102,6 +103,11 @@ func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds
 	st.users.Add(1)
 	f, started := x.s.do(fmt.Sprint(key, "\x00", st.seq), func(ctx context.Context, _ *flight) (any, error) {
 		defer st.users.Done()
+		done, err := x.s.place(ctx, x.s.manifests, warmUp)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 		qa, err := r.Analyse(ctx, commit, func(oid git.OID, most int64) ([]byte, error) { return x.s.blobUpTo(ctx, repo, oid, most) })
 		if err != nil {
 			return nil, StatusOf(err)
@@ -112,6 +118,9 @@ func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds
 		st.users.Done()
 	}
 	v, err := f.wait(ctx, r.Row.DisplayName+" at "+string(commit)[:12], nil)
+	if warmUp && !started && errors.Is(err, errReadBusy) { // it had joined a caller's that got no place
+		return x.analyseFeeds(ctx, repo, rev, wantFeeds, warmUp)
+	}
 	if err != nil {
 		return nil, 0, fi, err
 	}
@@ -127,8 +136,8 @@ var keptCode = lrucache.NewWith(lrucache.Options[*query.CodeFiles]{Entries: 1024
 // codeScan is the code scan of repo at commit (query.Repo.ScanCode). It is kept across
 // manifests, since a commit's files never change, and shared by the calls that ask at the
 // same time. emit, when not nil, gets each finding as it is found, those found before the
-// call first. cachedOnly returns the kept scan, nil when there is none, and scans nothing.
-func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, cachedOnly bool, emit func(query.Finding) error) (*query.CodeScan, error) {
+// call first. cachedOnly returns the kept scan, nil when there is none, and scans nothing. warmUp: see Server.place.
+func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, cachedOnly, warmUp bool, emit func(query.Finding) error) (*query.CodeScan, error) {
 	st, release, err := x.s.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -157,6 +166,11 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 	st.users.Add(1)
 	f, started := x.s.do(key, func(ctx context.Context, f *flight) (any, error) {
 		defer st.users.Done()
+		done, err := x.s.place(ctx, x.s.codeScans, warmUp)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 		old, _ := keptCode.Get(r.Row.RepoID)
 		cs, files, err := r.ScanCodeFrom(ctx, commit, old, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) },
 			func(q query.Finding) error { return f.emit(q) })
@@ -177,6 +191,9 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 		follow = func(v any) error { return emit(v.(query.Finding)) }
 	}
 	v, err := f.wait(ctx, r.Row.DisplayName+" at "+string(commit)[:12], follow)
+	if warmUp && !started && errors.Is(err, errReadBusy) {
+		return x.codeScan(ctx, repo, commit, cachedOnly, warmUp, emit)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -278,9 +295,9 @@ func (s *Server) warm(st *state) {
 		var err error
 		if s.withHeavy(s.ctx, func() error {
 			start = time.Now()
-			a, _, aerr := x.analyse(s.ctx, row.RepoID, "")
+			a, _, _, aerr := x.analyseFeeds(s.ctx, row.RepoID, "", false, true)
 			if aerr == nil {
-				_, aerr = x.codeScan(s.ctx, row.RepoID, a.Commit, false, nil)
+				_, aerr = x.codeScan(s.ctx, row.RepoID, a.Commit, false, true, nil)
 			}
 			if aerr == nil {
 				_, aerr = x.upkeep(s.ctx, row.RepoID, a.Commit) // the posture's maintenance and ownership checks
@@ -412,7 +429,7 @@ func (x *Security) StreamFindings(req *securityv1.StreamFindingsRequest, stream 
 	}
 	last := &securityv1.StreamFindingsResponse{Phase: "done", Repo: a.repo, Commit: string(a.Commit)}
 	if query.WantsCode(ff.Kinds) {
-		cs, err := x.codeScan(ctx, req.GetRepo(), a.Commit, false, func(f query.Finding) error { return send(&f, "code") })
+		cs, err := x.codeScan(ctx, req.GetRepo(), a.Commit, false, false, func(f query.Finding) error { return send(&f, "code") })
 		if err != nil {
 			return err
 		}
@@ -561,11 +578,11 @@ func (x *Security) feedState(ctx context.Context, st *state, now time.Time) (fee
 
 // GetPosture is a repository's safety level at a commit.
 func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureRequest) (*securityv1.GetPostureResponse, error) {
-	a, seq, fi, err := x.analyseFeeds(ctx, req.GetRepo(), req.GetCommit(), true)
+	a, seq, fi, err := x.analyseFeeds(ctx, req.GetRepo(), req.GetCommit(), true, false)
 	if err != nil {
 		return nil, err
 	}
-	cs, err := x.codeScan(ctx, req.GetRepo(), a.Commit, false, nil)
+	cs, err := x.codeScan(ctx, req.GetRepo(), a.Commit, false, false, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -733,7 +750,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	}
 	// The code scan reads every file: it runs when a code kind is asked, and otherwise counts
 	// in the kind facets only when it is already done.
-	cs, err := x.codeScan(ctx, req.GetRepo(), a.Commit, !query.WantsCode(ff.Kinds), nil)
+	cs, err := x.codeScan(ctx, req.GetRepo(), a.Commit, !query.WantsCode(ff.Kinds), false, nil)
 	if err != nil {
 		return nil, err
 	}

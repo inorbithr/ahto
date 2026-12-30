@@ -431,7 +431,7 @@ func TestCodeScanKeepsTheHeadsFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		row := srv.peek().live[0]
-		got, err := srv.Security().codeScan(t.Context(), row.RepoID, git.OID(commit), false, nil)
+		got, err := srv.Security().codeScan(t.Context(), row.RepoID, git.OID(commit), false, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

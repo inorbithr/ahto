@@ -5393,6 +5393,7 @@ Decided:
 | TOML and YAML of a repository | the comparisons of keys, counted before the file is decoded (`deps.ReadTOML`, `deps.ReadYAML`); a key of 1,000 parts; 200,000 keys and lists held at one time; YAML 10,000 levels | the error of that file |
 | Values in a `Cargo.toml` or an audit list | 1,000 levels | taken for one that ahto cannot read |
 | All manifests of one commit, and all its files of pins and policy | 64 MB; 1,000,000 packages | each that is left out is named, by the order of the paths |
+| Commits read for callers at one time | a few, for the manifests and for the code scan each, in every mode (`Server.place`). A kept or shared answer takes no place; the warm-up, one at a time already, and a dependency sync take none | after 30 s "try again in a moment" |
 | Text of an error in such a file | 400 bytes, 2,000 for the faults of a VEX file | cut at a character, the name in front stays |
 
 - One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.
@@ -5409,7 +5410,7 @@ Measured: the old and the new parser gave the same rows for every source file at
 169,843 files, and none is over a limit. Reading a `Cargo.lock` of 700 KB takes 4.75 ms instead of 3.39 ms.
 
 **Tests**: `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables` in
-`src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether` in
-`src/source`.
+`src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
+`TestPlaces` in `src/source`.
 
 **Hot path**: the parse of each file, and the reading of the manifests after a new commit.

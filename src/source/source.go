@@ -127,6 +127,11 @@ type Server struct {
 	// repository's security warm. Without it a new manifest's warm, a search that starts a
 	// build and the warm already running each hold their working set at once.
 	heavy chan struct{}
+	// manifests and codeScans are the places for the two reads of a commit that callers ask for and that hold many
+	// files in memory: its manifests, and its code scan, which uses every processor but one by itself. placeWait is how
+	// long one waits for a place (Server.place).
+	manifests, codeScans chan struct{}
+	placeWait            time.Duration
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
@@ -233,8 +238,9 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
-		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
-		turns:   newTurns(s.Limits.QueryBytes(lake.HostMemory())), holdLimit: holdLimit, usesFirst: usesFirst}
+		queries:   make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
+		manifests: make(chan struct{}, 2), codeScans: make(chan struct{}, 1), placeWait: 30 * time.Second,
+		turns: newTurns(s.Limits.QueryBytes(lake.HostMemory())), holdLimit: holdLimit, usesFirst: usesFirst}
 	srv.pulls.start(ctx)
 	srv.workers = NewWorkers(s, &srv.public, logger)
 	if n := s.Limits.SearchBytes(); n > 0 {
