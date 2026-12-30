@@ -60,6 +60,8 @@ func TestKeyLimits(t *testing.T) {
 		"keys of a table": "[t]\n" + numbered(10000, "a% = 1\n"),
 		"packages":        numbered(50000, "[[package]]\nname = \"a%\"\nversion = \"1\"\nsource = {registry = \"x\"}\n"),
 		"deep key":        strings.Repeat("a.", 998) + "a = 1\n",
+		// The older form of poetry.lock has the files of every package in one table: 20,000 of them.
+		"files of packages": "[metadata.files]\n" + numbered(500, "a% = [\n"+strings.Repeat("    {file = \"a.whl\", hash = \"sha256:00\"},\n", 40)+"]\n"),
 	} {
 		t.Run("read: "+name, func(t *testing.T) {
 			var v map[string]any
@@ -117,6 +119,64 @@ func TestKeyLimits(t *testing.T) {
 	}
 	if ds, err := Parse("pnpm-lock.yaml", lock(30000), nil); err == nil || len(ds) != 0 {
 		t.Errorf("30,000 packages: %d, %v", len(ds), err)
+	}
+}
+
+// A name costs by its length: the readers compare names of one length up to their end, and the check goes over them.
+func TestLongNames(t *testing.T) {
+	const n = 20000 // short ones of them are read
+	long := strings.Repeat("x", 380)
+	for name, src := range map[string]string{
+		"keys":                  numbered(n, long+"% = 1\n"),
+		"keys of a table":       "[t]\n" + numbered(n, long+"% = 1\n"),
+		"tables":                numbered(n, "["+long+"%]\n"),
+		"array tables":          numbered(n, "[["+long+"%]]\n"),
+		"the last of a key":     numbered(n, "a."+long+"% = 1\n"),
+		"one inline table":      "t = {" + numbered(n, long+"% = 1, ") + "z = 1}\n",
+		"names of array tables": "[[p]]\n" + numbered(3000, "[[p."+strings.Repeat(long, 5)+"%]]\n") + strings.Repeat("[[p]]\n", 5000),
+	} {
+		var v map[string]any
+		if t0, err := time.Now(), ReadTOML([]byte(src), &v); !errors.Is(err, errKeys) {
+			t.Errorf("TOML, %s: read in %s, %v", name, time.Since(t0), err)
+		}
+	}
+	var none struct{ Z int }
+	refs := "]\nb: &b [" + strings.Repeat("*a, ", 1000) + "]\nc: [" + strings.Repeat("*b, ", 1200) + "]\n"
+	text := strings.Repeat("x", 250000)
+	for name, src := range map[string]string{
+		"keys":                               "m:\n" + numbered(n, "  "+long+"%: 1\n"),
+		"a key at each reference":            "a: &a [{? " + text + " : 1}" + refs,
+		"a reference for a key, at each one": "x: &" + text + " k\na: &a [{? *" + text + " : 1}" + refs,
+		"a number at each reference":         "a: &a [" + strings.Repeat("1", 250000) + refs,
+		"a tag at each reference":            "a: &a [!!" + text + " 1" + refs,
+	} {
+		if err := ReadYAML([]byte(src), &none); !errors.Is(err, errKeys) {
+			t.Errorf("YAML, %s: %.200v", name, err)
+		}
+	}
+	// The reader works longer on a number and on a binary text than on another.
+	some := "]\nb: [" + strings.Repeat("*a, ", 400) + "]\n"
+	for text, want := range map[string]error{strings.Repeat("1", 100000): errKeys, "!!binary " + strings.Repeat("aaaa", 25000): errKeys, strings.Repeat("a", 100000): nil} {
+		if err := ReadYAML([]byte("a: &a ["+text+some), &none); !errors.Is(err, want) {
+			t.Errorf("YAML, 400 times %.12s…: %.200v, want %v", text, err, want)
+		}
+	}
+	// These have few keys to compare.
+	if err := ReadTOML([]byte("t = ["+numbered(n, "{"+long+"% = 1}, ")+"]\n"), &none); err != nil {
+		t.Errorf("TOML, long keys of tables in a list: %v", err)
+	}
+	var b strings.Builder
+	for i := range 1500 {
+		fmt.Fprintf(&b, "%s: 1\n", strings.Repeat("x", 100+i))
+	}
+	if err := ReadYAML([]byte(b.String()), &none); err != nil {
+		t.Errorf("YAML, keys of different lengths: %v", err)
+	}
+	// The count says nothing about the name of the table here: going over it at each list took 4.6 s in a file of 2.6 MB.
+	t0 := time.Now()
+	err := ReadTOML([]byte("["+strings.Repeat(text, 30)+"]\nx = ["+strings.Repeat("[],", 199000)+"]\n"), &none)
+	if d := time.Since(t0); err != nil || d > 10*time.Second {
+		t.Errorf("TOML, lists under a long name: %s, %v", d, err)
 	}
 }
 

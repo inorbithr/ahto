@@ -69,7 +69,7 @@ counted; the others are read as before.
 | Size of a lock file | 8 MB; 4 MB for `pnpm-lock.yaml` |
 | Size of a project file, a `go.mod`, a file of pins or a policy file | 1 MB |
 | All of them in one commit | 64 MB and 1,000,000 packages |
-| Keys of one table in TOML or YAML | about 22,000 |
+| Keys of one table in TOML or YAML | about 22,000, fewer when they are longer than 64 bytes |
 | Commits read for callers at one time | a few; the others wait up to 30 seconds, then the answer says to try again |
 
 `posture`, `deps` and `findings` take `--repo` (optional when the lake holds one repository)

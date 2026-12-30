@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
@@ -43,6 +44,11 @@ const (
 	// nodeSteps is what a visit of a node in YAML costs: about 3.9 million of them, with what references lead to, are the
 	// most, which is where the YAML reader has its own limit.
 	nodeSteps = 64
+	// A name costs by its length too: longBytes of it are compared in about the time of a step.
+	longBytes = 64
+	// The YAML reader goes over a text at each visit, which costs a step for each byte. It tries what begins like a number
+	// as several kinds of them, and decodes a binary text into a new one: numberSteps for each byte.
+	numberSteps = 8
 	// maxYAMLDepth is the YAML reader's own limit. A reference to what is around it goes over it here.
 	maxYAMLDepth = 10000
 )
@@ -67,29 +73,39 @@ func ReadTOML(data []byte, v any) error {
 func checkTOML(data []byte) (steps, most int, err error) {
 	var p unstable.Parser
 	p.Reset(data)
-	kept := map[string]int{} // by the first part of the key
+	kept := map[string]*int{} // by the first part of the key
+	of := func(first []byte) *int {
+		n, ok := kept[string(first)]
+		if !ok {
+			n = new(int)
+			kept[string(first)] = n
+		}
+		return n
+	}
 	all := 0
 	arrays := map[string]struct{}{} // the names of the array tables, which the reader never drops
 	var name []byte
-	table, inTable := "", false // the first part of the table the keys are in: a name may be empty
-	add := func(first string, it unstable.Iterator) error {
-		parts := 0
+	var table *int // of the table the keys are in, looked up once: its name may be as long as the file
+	// from is how many entries stand before the inline table the key is in, where the reader begins to look.
+	add := func(held *int, from int, it unstable.Iterator) error {
+		parts, long := 0, 0
 		for it.Next() {
 			parts++
+			long += len(it.Node().Data) / longBytes
 		}
 		if parts > maxKeyParts {
 			return fmt.Errorf("a key of over %d parts", maxKeyParts)
 		}
 		all += parts
-		kept[first] += parts
+		*held += parts
 		most = max(most, all)
-		if steps += all * parts; steps > maxKeySteps || all > maxKept {
+		if steps += (all - from) * (parts + long); steps > maxKeySteps || all > maxKept {
 			return errKeys
 		}
 		return nil
 	}
-	var values func(first string, n *unstable.Node) error
-	values = func(first string, n *unstable.Node) error { // the keys of the inline tables in a value
+	var values func(held *int, from int, n *unstable.Node) error
+	values = func(held *int, from int, n *unstable.Node) error { // the keys of the inline tables in a value
 		if n.Kind != unstable.Array && n.Kind != unstable.InlineTable {
 			return nil
 		}
@@ -97,16 +113,16 @@ func checkTOML(data []byte) (steps, most int, err error) {
 			c := it.Node()
 			switch c.Kind {
 			case unstable.KeyValue:
-				if err := add(first, c.Key()); err != nil {
+				if err := add(held, from, c.Key()); err != nil {
 					return err
 				}
 				c = c.Value()
 			case unstable.Array, unstable.InlineTable:
 				all++ // the reader keeps an entry without a name for it
-				kept[first]++
+				*held++
 			default:
 			}
-			if err := values(first, c); err != nil {
+			if err := values(held, all, c); err != nil {
 				return err
 			}
 		}
@@ -119,32 +135,32 @@ func checkTOML(data []byte) (steps, most int, err error) {
 		}
 		it := e.Key()
 		it.Next()
-		first := table
-		if e.Kind != unstable.KeyValue || !inTable {
-			first = string(it.Node().Data)
+		held := table
+		if e.Kind != unstable.KeyValue || table == nil {
+			held = of(it.Node().Data)
 		}
 		if e.Kind != unstable.KeyValue {
-			table, inTable = first, true
+			table = held
 			if e.Kind == unstable.ArrayTable {
-				steps += clearSteps*all + nameSteps*len(arrays)
 				name = name[:0]
 				for k := e.Key(); k.Next(); {
 					name = append(append(name, k.Node().Data...), 0)
 				}
+				steps += clearSteps*all + (nameSteps+len(name)/longBytes)*len(arrays)
 				if _, ok := arrays[string(name)]; !ok {
 					arrays[string(name)] = struct{}{}
 				}
 				if it.IsLast() {
-					all -= kept[first]
-					kept[first] = 0
+					all -= *held
+					*held = 0
 				}
 			}
 		}
-		if err := add(first, e.Key()); err != nil {
+		if err := add(held, 0, e.Key()); err != nil {
 			return steps, most, err
 		}
 		if e.Kind == unstable.KeyValue {
-			if err := values(first, e.Value()); err != nil {
+			if err := values(held, all, e.Value()); err != nil {
 				return steps, most, err
 			}
 			if most = max(most, all); all > maxKept {
@@ -175,10 +191,15 @@ func decodeYAML(doc *yaml.Node, steps *int, v any) error {
 // checkYAML is checkTOML for a document, whose reader compares the keys of one mapping with each other, each time that a
 // reference leads to it.
 func checkYAML(n *yaml.Node, steps *int, depth int) error {
-	if n.Kind == yaml.AliasNode {
+	*steps += nodeSteps
+	if n.Kind == yaml.AliasNode { // its own text is the name of the reference
+		*steps += len(n.Value)
 		n = n.Alias
 	}
-	*steps += nodeSteps
+	*steps += len(n.Value) + len(n.Tag)
+	if n.Kind == yaml.ScalarNode && n.Value != "" && (strings.IndexByte("+-.0123456789", n.Value[0]) >= 0 || strings.HasSuffix(n.Tag, "binary")) {
+		*steps += len(n.Value) * (numberSteps - 1)
+	}
 	if n.Kind == yaml.MappingNode {
 		keys := len(n.Content) / 2
 		*steps += keys * keys / 2
@@ -196,12 +217,20 @@ func checkYAML(n *yaml.Node, steps *int, depth int) error {
 			value string
 		}
 		seen := make(map[key]int, len(n.Content)/2)
+		var long map[int]int // how many long keys of each length: only those are compared to their end
 		for i := 0; i < len(n.Content); i += 2 {
 			k := n.Content[i]
 			if line, ok := seen[key{k.Kind, k.Value}]; ok {
 				return fmt.Errorf("line %d: a key that line %d has already", k.Line, line)
 			}
 			seen[key{k.Kind, k.Value}] = k.Line
+			if size := len(k.Value); size >= longBytes {
+				if long == nil {
+					long = map[int]int{}
+				}
+				*steps += long[size] * (size / longBytes)
+				long[size]++
+			}
 		}
 	}
 	for _, c := range n.Content {
