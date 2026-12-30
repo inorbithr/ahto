@@ -470,3 +470,32 @@ func TestStreamEachErrorStopsGit(t *testing.T) {
 		t.Fatal("Each did not return: Close waits for a git that nobody reads")
 	}
 }
+
+// A blob over the reader's limit is refused by its size, and the stream still answers the next one.
+func TestStreamBlob(t *testing.T) {
+	r := fileRunner(t)
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "small", "12345", "small")
+	gittest.Commit(t, work, "large", strings.Repeat("x", 1<<20), "large")
+	s, err := r.OpenStream(t.Context(), filepath.Join(work, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	id := func(rev string) OID { return OID(gittest.Git(t, work, "rev-parse", rev)) }
+	for _, c := range []struct {
+		rev   string
+		most  int64
+		bytes int
+		size  int64 // of the refusal
+	}{{"HEAD:small", 5, 5, 0}, {"HEAD:small", 4, 0, 5}, {"HEAD:large", 1<<20 - 1, 0, 1 << 20}, {"HEAD:large", 1 << 20, 1 << 20, 0}, {"HEAD:large", 0, 1 << 20, 0}} {
+		b, err := s.Blob(t.Context(), id(c.rev), c.most)
+		var large *TooLargeError
+		if errors.As(err, &large) != (c.size != 0) || c.size != 0 && large.Size != c.size || c.size == 0 && err != nil || len(b) != c.bytes {
+			t.Errorf("%s, at most %d: %d bytes, %v", c.rev, c.most, len(b), err)
+		}
+	}
+	if _, err := s.Blob(t.Context(), id("HEAD^{tree}"), 0); !errors.Is(err, ErrNotBlob) {
+		t.Errorf("a tree: %v", err)
+	}
+}

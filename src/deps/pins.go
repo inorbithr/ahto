@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	toml "github.com/pelletier/go-toml/v2"
 )
 
 // Pins are the tools a repository uses outside its package manifests: the actions its
@@ -100,7 +98,7 @@ func parseMise(data []byte) ([]Dependency, error) {
 	var f struct {
 		Tools map[string]any `toml:"tools"`
 	}
-	if err := toml.Unmarshal(data, &f); err != nil {
+	if err := ReadTOML(data, &f); err != nil {
 		return nil, err
 	}
 	var out []Dependency

@@ -102,8 +102,8 @@ func (x *Deps) target(ctx context.Context, key, rev string) (depwatch.Target, []
 	if err != nil {
 		return depwatch.Target{}, nil, err
 	}
-	t, skipped, err := depwatch.Load(ctx, r, a.repo, a.Commit, a.Analysis, func(oid git.OID) ([]byte, error) {
-		return x.s.blob(ctx, key, oid)
+	t, skipped, err := depwatch.Load(ctx, r, a.repo, a.Commit, a.Analysis, func(oid git.OID, most int64) ([]byte, error) {
+		return x.s.blobUpTo(ctx, key, oid, most)
 	})
 	if err != nil {
 		return depwatch.Target{}, nil, StatusOf(err)

@@ -13,7 +13,7 @@ import (
 // ended, and t has failed when the other did.
 func SmallStack(t *testing.T, most int) bool {
 	t.Helper()
-	const key = "AHTO_TEST_SMALL_STACK"
+	const key = "TESTWAIT_SMALL_STACK"
 	if os.Getenv(key) == t.Name() {
 		debug.SetMaxStack(most)
 		return true

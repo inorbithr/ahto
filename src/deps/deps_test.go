@@ -436,7 +436,7 @@ func TestParseDeepTables(t *testing.T) {
 				t.Errorf("%d tables: %+v, %v", n, ds, err)
 			}
 		}
-		if ds, err := parseMise([]byte("[tools]\na." + strings.Repeat("version.", n) + "version = \"1\"\n")); err != nil || len(ds) != 1 || ds[0].Version != "1" {
+		if ds, err := parseMise([]byte("[tools]\na." + strings.Repeat("version.", n) + "version = \"1\"\n")); (err == nil) != (n < 1000) || err == nil && (len(ds) != 1 || ds[0].Version != "1") {
 			t.Errorf("mise.toml, %d tables: %+v, %v", n, ds, err)
 		}
 	}

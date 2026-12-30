@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"path"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -158,6 +157,11 @@ func fileText(data []byte, start, end int, match *regexp.Regexp) (text string, b
 
 // blob reads a blob of a repository through the repository's held cat-file stream.
 func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, error) {
+	return s.blobUpTo(ctx, repo, oid, 0)
+}
+
+// blobUpTo is blob for a reader that takes at most most bytes: a larger one is a *git.TooLargeError and is not read.
+func (s *Server) blobUpTo(ctx context.Context, repo string, oid git.OID, most int64) ([]byte, error) {
 	st, release, err := s.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -176,8 +180,8 @@ func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, er
 	}
 	var data []byte
 	for attempt := 0; ; attempt++ {
-		data, err = s.blobs.read(ctx, s, row.RepoID, dir, oid)
-		if err == nil || errors.Is(err, errNotBlob) || isMissing(err) || ctx.Err() != nil || attempt == 1 {
+		data, err = s.blobs.read(ctx, s, row.RepoID, dir, oid, most)
+		if err == nil || settled(err) || ctx.Err() != nil || attempt == 1 {
 			break
 		}
 		// The stream failed (git ended, or ran past the git timeout): start a new one once.
@@ -186,13 +190,18 @@ func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, er
 	switch {
 	case err == nil:
 		return data, nil
-	case errors.Is(err, errNotBlob), isMissing(err):
+	case errors.As(err, new(*git.TooLargeError)):
+		return nil, err
+	case settled(err):
 		return nil, notFoundStatus("blob_not_found", fmt.Sprintf("%s is not a blob of %s", oid, row.DisplayName), map[string]string{"repo": repo, "oid": string(oid)})
 	}
 	return nil, StatusOf(err)
 }
 
-var errNotBlob = errors.New("not a blob")
+// settled is whether err is an answer about the object, which asking again does not change.
+func settled(err error) bool {
+	return errors.Is(err, git.ErrNotBlob) || isMissing(err) || errors.As(err, new(*git.TooLargeError))
+}
 
 // isMissing is the error of a cat-file stream for an object it does not have; the
 // stream stays open after it.
@@ -283,8 +292,9 @@ func (b *blobs) reset() {
 	}
 }
 
-// read is the bytes of a blob. Any error but a missing object closes the stream.
-func (b *blobs) read(ctx context.Context, s *Server, repo, dir string, oid git.OID) ([]byte, error) {
+// read is the bytes of a blob, of at most most bytes unless that is 0. Any error that says nothing of the object itself
+// closes the stream.
+func (b *blobs) read(ctx context.Context, s *Server, repo, dir string, oid git.OID, most int64) ([]byte, error) {
 	var h *heldStream
 	for {
 		h = b.get(repo)
@@ -308,19 +318,8 @@ func (b *blobs) read(ctx context.Context, s *Server, repo, dir string, oid git.O
 		}
 		h.stream, h.dir = st, dir
 	}
-	var data []byte
-	err := h.stream.Each(ctx, slices.Values([]git.OID{oid}), func(info git.ObjectInfo) bool { return info.Type == "blob" },
-		func(info git.ObjectInfo, b []byte) error {
-			if info.Type != "blob" {
-				return errNotBlob
-			}
-			data = bytes.Clone(b)
-			if data == nil {
-				data = []byte{}
-			}
-			return nil
-		})
-	if err != nil && !errors.Is(err, errNotBlob) && !isMissing(err) {
+	data, err := h.stream.Blob(ctx, oid, most)
+	if err != nil && !settled(err) {
 		_ = h.stream.Close()
 		h.stream = nil
 	}

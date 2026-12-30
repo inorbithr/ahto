@@ -1,0 +1,183 @@
+package deps
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"go.yaml.in/yaml/v4"
+)
+
+// numbered is unit n times, each % a number of its own.
+func numbered(n int, unit string) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString(strings.ReplaceAll(unit, "%", strconv.Itoa(i)))
+	}
+	return b.String()
+}
+
+// A TOML or YAML file whose keys take too long to compare is refused before it is decoded, in every form that such keys
+// have, and one with as many keys as a large project may have is read.
+func TestKeyLimits(t *testing.T) {
+	const many = 100000
+	var names strings.Builder // 20,000 of them, 100 in each element
+	for i := range 200 {
+		names.WriteString("[[p]]\n" + strings.ReplaceAll(numbered(100, "[[p.a%]]\n"), "p.a", fmt.Sprintf("p.a%d_", i)))
+	}
+	for name, src := range map[string]string{
+		"keys":                    numbered(many, "a% = 1\n"),
+		"keys of a table":         "[t]\n" + numbered(many, "a% = 1\n"),
+		"tables":                  numbered(many, "[a%]\n"),
+		"array tables":            numbered(many, "[[a%]]\n"),
+		"tables of an element":    "[[p]]\n" + numbered(many, "[p.a%]\n"),
+		"one inline table":        "t = {" + numbered(many, "a% = 1, ") + "z = 1}\n",
+		"inline tables in a list": "t = [" + numbered(many, "{a% = 1}, ") + "]\n",
+		"dotted keys":             numbered(many/4, "a%.b.c.d = 1\n"),
+		"beside an array table":   "[b]\n" + numbered(20000, "a% = 1\n") + strings.Repeat("[[p]]\n[p.q]\n", many),
+		"after a list of lists":   "x = [" + strings.Repeat("[],", many) + "]\n" + numbered(5000, "a% = 1\n"),
+		"names of array tables":   names.String() + strings.Repeat("[[p]]\n", 20000),
+		"a list beside elements":  "[t]\nx = [" + strings.Repeat("[],", 150000) + "]\n" + strings.Repeat("[[p]]\n", 1000),
+		"one long list of lists":  "[t]\nx = [" + strings.Repeat("[],", 300000) + "]\n",
+		"a list under no name":    "[\"\".q]\np = [" + strings.Repeat("[],", 100000) + "]\n" + strings.Repeat("[[p]]\n", 1000),
+		"a table without a name":  "[\"\"]\n" + numbered(20000, "a%.b = 1\n") + numbered(20000, "[[a%]]\n"),
+		"one deep key":            strings.Repeat("a.", 1001) + "a = 1\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var v map[string]any
+			t0 := time.Now()
+			if err := ReadTOML([]byte(src), &v); err == nil || v != nil {
+				t.Errorf("read in %s: %d tables, %v", time.Since(t0), len(v), err)
+			}
+		})
+	}
+	for name, src := range map[string]string{
+		"keys of a table": "[t]\n" + numbered(10000, "a% = 1\n"),
+		"packages":        numbered(50000, "[[package]]\nname = \"a%\"\nversion = \"1\"\nsource = {registry = \"x\"}\n"),
+		"deep key":        strings.Repeat("a.", 998) + "a = 1\n",
+	} {
+		t.Run("read: "+name, func(t *testing.T) {
+			var v map[string]any
+			if err := ReadTOML([]byte(src), &v); err != nil || len(v) != 1 {
+				t.Errorf("%d tables, %v", len(v), err)
+			}
+		})
+	}
+	// Each document of a file counts, not only the largest.
+	docs := strings.Repeat("---\nx: {"+numbered(5000, "a%: 1, ")+"}\n", 50)
+	if _, err := Parse("pnpm-lock.yaml", []byte(docs), nil); !errors.Is(err, errKeys) {
+		t.Errorf("50 documents of 5,000 keys: %.300v", err)
+	}
+	lock := func(n int) []byte {
+		return []byte("lockfileVersion: '9.0'\npackages:\n" + numbered(n, "  a%@1.0.0:\n    resolution: {integrity: x}\n"))
+	}
+	if ds, err := Parse("pnpm-lock.yaml", lock(15000), nil); err != nil || len(ds) != 15000 {
+		t.Errorf("15,000 packages: %d, %v", len(ds), err)
+	}
+	for name, src := range map[string]string{
+		"references":      "a: &a {" + numbered(3000, "k%: 1, ") + "}\nb: [" + strings.Repeat("*a, ", 1000) + "]\n",
+		"of references":   "a: &a [x, x]\n" + numbered(1, "b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\n") + "c: &c [" + strings.Repeat("*b, ", 5000) + "]\nd: [" + strings.Repeat("*c, ", 5000) + "]\n",
+		"round in itself": "a: &a [*a]\n",
+	} {
+		t0 := time.Now()
+		var v map[string]any
+		if err := ReadYAML([]byte(src), &v); err == nil {
+			t.Errorf("%s: read in %s", name, time.Since(t0))
+		}
+	}
+	// The same key twice is refused exactly where the YAML reader refuses it, at the first one.
+	for _, src := range []string{"a: 1\na: 2\n", "a: 1\n\"a\": 2\n", "1: 1\n0x1: 2\n", "1: 1\n\"1\": 2\n", "a: {b: 1, b: 1}\n", "a: 1\nA: 2\n", "? [a]\n: 1\n? [b]\n: 2\n",
+		"x: &x {a: 1}\ny: &y {b: 1}\nz:\n  <<: *x\n  <<: *y\n", "x: &x {a: 1}\nz:\n  <<: *x\n  a: 2\n", "~: 1\nnull: 2\n"} {
+		var a, b yaml.Node
+		if yaml.Unmarshal([]byte(src), &a) != nil {
+			t.Fatalf("%q is no YAML", src)
+		}
+		var v any
+		if lib, own := a.Decode(&v), ReadYAML([]byte(src), &b); (lib == nil) != (own == nil) {
+			t.Errorf("%q: the reader says %v, the check %v", src, lib, own)
+		}
+	}
+	for _, n := range []int{2, 1000} {
+		if ds, err := Parse("pnpm-lock.yaml", []byte("lockfileVersion: '9.0'\npackages:\n"+strings.Repeat("  a:\n    b: 1\n", n)), nil); err == nil || len(ds) != 0 || len(err.Error()) > 200 {
+			t.Errorf("one key %d times: %d, %.300v", n, len(ds), err)
+		}
+	}
+	var some map[string]any
+	if err := ReadYAML([]byte("a: &a {k: 1}\nb: [*a, *a]\n"), &some); err != nil || len(some) != 2 {
+		t.Errorf("a few references: %v, %v", some, err)
+	}
+	if err := ReadYAML(nil, &some); err != nil {
+		t.Errorf("an empty file: %v", err)
+	}
+	if ds, err := Parse("pnpm-lock.yaml", lock(30000), nil); err == nil || len(ds) != 0 {
+		t.Errorf("30,000 packages: %d, %v", len(ds), err)
+	}
+}
+
+func BenchmarkReadTOML(b *testing.B) {
+	src := []byte(numbered(3000, "[[package]]\nname = \"a%\"\nversion = \"1.%.0\"\nsource = { registry = \"https://example.org/simple\" }\n"+
+		"dependencies = [\n    { name = \"b%\" },\n]\nwheels = [\n    { url = \"https://example.org/a%.whl\", hash = \"sha256:00\", size = 1 },\n]\n\n"))
+	b.SetBytes(int64(len(src)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Parse("uv.lock", src, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// Only a pnpm-lock.yaml may be longer than the other files in YAML: the largest one seen has 1.7 MB.
+func TestMaxBytes(t *testing.T) {
+	for p, want := range map[string]int64{"a/pnpm-lock.yaml": 4 << 20, ".ahto/deps.yaml": 1 << 20, ".github/dependabot.yml": 1 << 20, "go.mod": 1 << 20,
+		"Pipfile": 1 << 20, "Cargo.toml": 1 << 20, "Cargo.lock": 8 << 20, "uv.lock": 8 << 20, "Pipfile.lock": 8 << 20, "web/package-lock.json": 8 << 20} {
+		if got := MaxBytes(p); got != want {
+			t.Errorf("%s: %d, want %d", p, got, want)
+		}
+	}
+}
+
+// The count follows the work of the TOML reader: where that takes four times as long for twice the file, so does the count.
+func TestTOMLCountGrows(t *testing.T) {
+	names := func(n int) string { // array tables with names of their own in each element, then elements without
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "[[p]]\n[[p.a%d]]\n[[p.b%d]]\n", i, i)
+		}
+		return b.String() + strings.Repeat("[[p]]\n", n)
+	}
+	lists := func(n int) string {
+		return "[t]\nx = [" + strings.Repeat("[],", 10*n) + "]\n" + strings.Repeat("[[p]]\n", n)
+	}
+	noName := func(n int) string { // the list is not one of the elements' own, though its key has their name
+		return "[\"\".q]\np = [" + strings.Repeat("[],", 10*n) + "]\n" + strings.Repeat("[[p]]\n", n)
+	}
+	inElements := func(n int) string {
+		return strings.Repeat("[[package]]\nx = [[], [], {a = 1}]\n", n) + "[m]\ny = [" + strings.Repeat("[],", 10*n) + "]\n" + strings.Repeat("[[z]]\n", n)
+	}
+	for name, form := range map[string]func(int) string{"names of array tables": names, "a list of lists under a table": lists, "a list under no name": noName, "lists in elements": inElements} {
+		one, _, err1 := checkTOML([]byte(form(500)))
+		two, most, err2 := checkTOML([]byte(form(1000)))
+		if err1 != nil || err2 != nil || two < 7*one/2 || most == 0 {
+			t.Errorf("%s: %d steps, %d for twice the size with %d held, %v, %v", name, one, two, most, err1, err2)
+		}
+	}
+}
+
+// checkTOML and checkYAML count what these versions of the readers do. With another one, look again at what its table of
+// seen keys, its array tables and its check of a mapping's keys go over, then change the version here.
+func TestCountedReaders(t *testing.T) {
+	mod, err := os.ReadFile("../../go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"github.com/pelletier/go-toml/v2 v2.4.3", "go.yaml.in/yaml/v4 v4.0.0"} {
+		if !regexp.MustCompile(`(?m)^\s*(require )?` + regexp.QuoteMeta(want) + `(\s|$)`).Match(mod) {
+			t.Errorf("go.mod has another version than %s: is the count in limits.go still right?", want)
+		}
+	}
+}

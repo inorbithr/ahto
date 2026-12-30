@@ -61,6 +61,16 @@ lock file of the product cannot be read, the findings check is not good and says
 and the CLI both show the one answer the gateway computes (`status`, `status_check` and `checks` of
 `GET /v1/security/posture`); `-o json` prints the same fields.
 
+Manifests and lock files have limits. One that is over a limit is listed with the reason and is not
+counted; the others are read as before.
+
+| Limit | Value |
+|---|---|
+| Size of a lock file | 8 MB; 4 MB for `pnpm-lock.yaml` |
+| Size of a project file, a `go.mod`, a file of pins or a policy file | 1 MB |
+| All of them in one commit | 64 MB and 1,000,000 packages |
+| Keys of one table in TOML or YAML | about 22,000 |
+
 `posture`, `deps` and `findings` take `--repo` (optional when the lake holds one repository)
 and `--at` (`HEAD`, a ref, or a commit or tag id). `deps` reads the manifests and lockfiles
 at that commit. `findings` has five kinds, chosen with `--kind`:

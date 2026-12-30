@@ -1,0 +1,131 @@
+{
+  "artifact": "art-fdfd61cd0aae06bbe102",
+  "edges": [
+    {
+      "from": "git",
+      "label": "size, then content",
+      "state": "changed",
+      "style": "data",
+      "to": "blob"
+    },
+    {
+      "from": "blob",
+      "label": "source file",
+      "style": "data",
+      "to": "src"
+    },
+    {
+      "from": "blob",
+      "label": "lock, project, policy",
+      "style": "data",
+      "to": "man"
+    },
+    {
+      "from": "src",
+      "label": "rows, or one syntax error",
+      "style": "data",
+      "to": "rows"
+    },
+    {
+      "from": "man",
+      "label": "packages",
+      "style": "flow",
+      "to": "all"
+    },
+    {
+      "from": "man",
+      "label": "error of one file",
+      "style": "data",
+      "to": "post"
+    },
+    {
+      "from": "all",
+      "label": "packages, or the reason",
+      "state": "new",
+      "style": "data",
+      "to": "post"
+    }
+  ],
+  "height": 350,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "files of a commit",
+      "h": 64,
+      "id": "git",
+      "kind": "db",
+      "name": "Repository mirror",
+      "w": 170,
+      "x": 20,
+      "y": 150
+    },
+    {
+      "detail": "asks for the size first",
+      "h": 64,
+      "id": "blob",
+      "kind": "file",
+      "name": "Read up to a size",
+      "state": "new",
+      "w": 190,
+      "x": 250,
+      "y": 150
+    },
+    {
+      "detail": "limit of work and of levels",
+      "h": 64,
+      "id": "src",
+      "kind": "app",
+      "name": "Source parser",
+      "state": "changed",
+      "w": 210,
+      "x": 510,
+      "y": 30
+    },
+    {
+      "detail": "keys counted before decoding",
+      "h": 64,
+      "id": "man",
+      "kind": "app",
+      "name": "Readers of TOML and YAML",
+      "state": "changed",
+      "w": 210,
+      "x": 510,
+      "y": 150
+    },
+    {
+      "detail": "64 MB, 1,000,000 packages",
+      "h": 64,
+      "id": "all",
+      "kind": "app",
+      "name": "All files of one commit",
+      "state": "new",
+      "w": 210,
+      "x": 510,
+      "y": 270
+    },
+    {
+      "detail": "as before",
+      "h": 64,
+      "id": "rows",
+      "kind": "db",
+      "name": "Rows in the lake",
+      "w": 180,
+      "x": 800,
+      "y": 30
+    },
+    {
+      "detail": "names each file left out",
+      "h": 64,
+      "id": "post",
+      "kind": "gateway",
+      "name": "Security answer",
+      "state": "changed",
+      "w": 180,
+      "x": 800,
+      "y": 210
+    }
+  ],
+  "text": "Repository mirror (files of a commit)\nRead up to a size (asks for the size first) (new)\nSource parser (limit of work and of levels) (changed)\nReaders of TOML and YAML (keys counted before decoding) (changed)\nAll files of one commit (64 MB, 1,000,000 packages) (new)\nRows in the lake (as before)\nSecurity answer (names each file left out) (changed)\nRepository mirror → Read up to a size: size, then content (changed)\nRead up to a size → Source parser: source file\nRead up to a size → Readers of TOML and YAML: lock, project, policy\nSource parser → Rows in the lake: rows, or one syntax error\nReaders of TOML and YAML → All files of one commit: packages\nReaders of TOML and YAML → Security answer: error of one file\nAll files of one commit → Security answer: packages, or the reason (new)",
+  "title": "Limits for one file of a repository",
+  "width": 996
+}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"iter"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -76,6 +77,37 @@ func (r *Runner) OpenStream(ctx context.Context, gitDir string) (*Stream, error)
 		cancel()
 	})
 	return s, nil
+}
+
+// ErrNotBlob is what Blob answers for an object that is no file.
+var ErrNotBlob = errors.New("not a blob")
+
+// TooLargeError is a blob over the size that its reader takes. Its contents were not read.
+type TooLargeError struct{ Size, Most int64 }
+
+func (e *TooLargeError) Error() string {
+	return fmt.Sprintf("%d bytes is over the limit of %d", e.Size, e.Most)
+}
+
+// Blob is the contents of one blob of at most most bytes, or of any size when most is 0. A larger one is a
+// *TooLargeError: git is asked for the size first.
+func (s *Stream) Blob(ctx context.Context, id OID, most int64) ([]byte, error) {
+	var data []byte
+	err := s.Each(ctx, slices.Values([]OID{id}), func(info ObjectInfo) bool { return info.Type == "blob" && (most == 0 || info.Size <= most) },
+		func(info ObjectInfo, b []byte) error {
+			switch {
+			case info.Type != "blob":
+				return ErrNotBlob
+			case most != 0 && info.Size > most:
+				return &TooLargeError{Size: info.Size, Most: most}
+			}
+			data = append([]byte{}, b...)
+			return nil
+		})
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // Each reads the objects ids names, in order, flushing every 1,000 commands. For each it

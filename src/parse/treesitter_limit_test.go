@@ -40,6 +40,14 @@ func TestParseTime(t *testing.T) {
 	if r := Parse("Rust", src, Options{Tables: true}); r.Status != lake.ParseSyntaxError || len(r.Symbols) != 0 {
 		t.Fatalf("over the time: status %s, %d symbols", r.Status, len(r.Symbols))
 	}
+	// The clock may run out at any point of a comment whose characters go over the ends of the pieces.
+	wide := []byte("// " + strings.Repeat("\u20ac", 400000) + "\n")
+	for d := time.Microsecond; d < 20*time.Millisecond; d += d/4 + 1 {
+		parseTime = d
+		if r := Parse("Rust", wide, Options{Tables: true}); r.Status != lake.ParseOK && r.Status != lake.ParseSyntaxError {
+			t.Fatalf("stopped after %s: status %s", d, r.Status)
+		}
+	}
 	if r := Parse("Rust", src[:200], Options{Tables: true}); r.Status != lake.ParseOK || len(r.Symbols) != 10 {
 		t.Fatalf("a small source has no clock: status %s, %d symbols", r.Status, len(r.Symbols))
 	}

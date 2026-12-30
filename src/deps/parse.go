@@ -266,6 +266,7 @@ func parseYarnLock(data []byte, sib Sibling) ([]Dependency, error) {
 // configDependencies has two YAML documents in it: theirs, then its own.
 func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
 	var out []Dependency
+	steps := 0
 	for dec := yaml.NewDecoder(bytes.NewReader(data)); ; {
 		var doc yaml.Node
 		if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
@@ -274,7 +275,7 @@ func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
 			return nil, err
 		}
 		var lock pnpmLock
-		if err := doc.Decode(&lock); err != nil {
+		if err := decodeYAML(&doc, &steps, &lock); err != nil {
 			return nil, err
 		}
 		out = append(out, lock.packages(!references(&doc))...)
@@ -419,7 +420,7 @@ func parseCargoLock(data []byte, _ Sibling) ([]Dependency, error) {
 			Dependencies []string `toml:"dependencies"`
 		} `toml:"package"`
 	}
-	if err := toml.Unmarshal(data, &lock); err != nil {
+	if err := ReadTOML(data, &lock); err != nil {
 		return nil, err
 	}
 	direct := map[string]bool{}
@@ -464,7 +465,7 @@ func oddCase(v any, depth int) bool {
 // readTOML reads a Python project file; false when it cannot be read as its own tool does.
 func readTOML(b []byte, v any) bool {
 	var all map[string]any
-	return toml.Unmarshal(b, v) == nil && toml.Unmarshal(b, &all) == nil && !oddCase(all, 0)
+	return ReadTOML(b, v) == nil && toml.Unmarshal(b, &all) == nil && !oddCase(all, 0)
 }
 
 // pyProject is the normalised names pyproject.toml (PEP 621 or Poetry) or Pipfile beside a
@@ -558,7 +559,7 @@ func parseUvLock(data []byte, sib Sibling) ([]Dependency, error) {
 func parsePoetryLock(data []byte, sib Sibling) ([]Dependency, error) {
 	// The marks are read by their exact keys: a struct takes "Groups" for "groups".
 	var lock map[string]any
-	if err := toml.Unmarshal(data, &lock); err != nil {
+	if err := ReadTOML(data, &lock); err != nil {
 		return nil, err
 	}
 	pkgs, _ := lock["package"].([]any)
@@ -593,7 +594,7 @@ func pythonLock(data []byte, pj project, poetry []any) ([]Dependency, error) {
 			Source  map[string]any `toml:"source"`
 		} `toml:"package"`
 	}
-	if err := toml.Unmarshal(data, &lock); err != nil {
+	if err := ReadTOML(data, &lock); err != nil {
 		return nil, err
 	}
 	var out []Dependency

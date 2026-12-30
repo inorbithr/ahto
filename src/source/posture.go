@@ -102,7 +102,7 @@ func (x *Security) analyseFeeds(ctx context.Context, repo, rev string, wantFeeds
 	st.users.Add(1)
 	f, started := x.s.do(fmt.Sprint(key, "\x00", st.seq), func(ctx context.Context, _ *flight) (any, error) {
 		defer st.users.Done()
-		qa, err := r.Analyse(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) })
+		qa, err := r.Analyse(ctx, commit, func(oid git.OID, most int64) ([]byte, error) { return x.s.blobUpTo(ctx, repo, oid, most) })
 		if err != nil {
 			return nil, StatusOf(err)
 		}

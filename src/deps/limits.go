@@ -1,0 +1,210 @@
+package deps
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+
+	"github.com/pelletier/go-toml/v2"
+	"github.com/pelletier/go-toml/v2/unstable"
+	"go.yaml.in/yaml/v4"
+)
+
+// MaxBytes is how large the file at p may be to be read: a lock file, a project file beside one, a file of pins or of
+// the policy for updates. The largest seen in 20 large public repositories (2026-12-30) are a uv.lock of 3.5 MB, a
+// pnpm-lock.yaml of 1.7 MB, a pyproject.toml of 88 KB and a go.mod of 47 KB. At these limits no reader takes over about
+// 500 MB.
+func MaxBytes(p string) int64 {
+	switch base := path.Base(p); {
+	case base == "pnpm-lock.yaml":
+		return 4 << 20
+	case slices.Contains([]string{".toml", ".yaml", ".yml", ".mod"}, path.Ext(base)), base == "Pipfile":
+		return 1 << 20
+	}
+	return 8 << 20
+}
+
+// Unread is what a Sibling answers for a file that is there and was not read: no reader takes it, so it is not mistaken
+// for a project without that file.
+var Unread = []byte{0}
+
+const (
+	// maxKeySteps bounds the keys a file may have. The readers of TOML and YAML compare each key with the ones before it,
+	// so a file with twice the keys takes four times as long: 256 KB of short keys took over a second, 1 MB of them 15 and
+	// more. This many steps take up to about a second; one table may have about 22,000 keys.
+	maxKeySteps = 250_000_000
+	maxKeyParts = 1000
+	// maxKept is how many keys and entries of lists the TOML reader may hold at one time.
+	maxKept = 200_000
+	// clearSteps and nameSteps are what the next element of an array table costs beside a comparison: the TOML reader goes
+	// over all it holds several times to drop the element before, and over the name of every array table it has met.
+	clearSteps, nameSteps = 8, 4
+	// maxYAMLDepth is the YAML reader's own limit. A reference to what is around it goes over it here.
+	maxYAMLDepth = 10000
+)
+
+var (
+	errKeys  = errors.New("too many keys to compare")
+	errDepth = fmt.Errorf("nested over %d levels deep", maxYAMLDepth)
+)
+
+// ReadTOML is toml.Unmarshal for a file of a repository: it refuses one with too many keys, or with a key of more than
+// maxKeyParts parts, before it is decoded.
+func ReadTOML(data []byte, v any) error {
+	if _, _, err := checkTOML(data); err != nil {
+		return err
+	}
+	return toml.Unmarshal(data, v)
+}
+
+// checkTOML goes over the expressions of a TOML file and adds up how many keys the reader has kept, at each new one. It
+// drops those of an array table when the next element starts. It answers with the steps, and the most keys and entries held.
+// It follows what go-toml 2.4.3 does, as checkYAML does for yaml 4.0.0: see TestCountedReaders before a new version.
+func checkTOML(data []byte) (steps, most int, err error) {
+	var p unstable.Parser
+	p.Reset(data)
+	kept := map[string]int{} // by the first part of the key
+	all := 0
+	arrays := map[string]struct{}{} // the names of the array tables, which the reader never drops
+	var name []byte
+	table, inTable := "", false // the first part of the table the keys are in: a name may be empty
+	add := func(first string, it unstable.Iterator) error {
+		parts := 0
+		for it.Next() {
+			parts++
+		}
+		if parts > maxKeyParts {
+			return fmt.Errorf("a key of over %d parts", maxKeyParts)
+		}
+		all += parts
+		kept[first] += parts
+		most = max(most, all)
+		if steps += all * parts; steps > maxKeySteps || all > maxKept {
+			return errKeys
+		}
+		return nil
+	}
+	var values func(first string, n *unstable.Node) error
+	values = func(first string, n *unstable.Node) error { // the keys of the inline tables in a value
+		if n.Kind != unstable.Array && n.Kind != unstable.InlineTable {
+			return nil
+		}
+		for it := n.Children(); it.Next(); {
+			c := it.Node()
+			switch c.Kind {
+			case unstable.KeyValue:
+				if err := add(first, c.Key()); err != nil {
+					return err
+				}
+				c = c.Value()
+			case unstable.Array, unstable.InlineTable:
+				all++ // the reader keeps an entry without a name for it
+				kept[first]++
+			default:
+			}
+			if err := values(first, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for p.NextExpression() {
+		e := p.Expression()
+		if e.Kind != unstable.KeyValue && e.Kind != unstable.Table && e.Kind != unstable.ArrayTable {
+			continue
+		}
+		it := e.Key()
+		it.Next()
+		first := table
+		if e.Kind != unstable.KeyValue || !inTable {
+			first = string(it.Node().Data)
+		}
+		if e.Kind != unstable.KeyValue {
+			table, inTable = first, true
+			if e.Kind == unstable.ArrayTable {
+				steps += clearSteps*all + nameSteps*len(arrays)
+				name = name[:0]
+				for k := e.Key(); k.Next(); {
+					name = append(append(name, k.Node().Data...), 0)
+				}
+				if _, ok := arrays[string(name)]; !ok {
+					arrays[string(name)] = struct{}{}
+				}
+				if it.IsLast() {
+					all -= kept[first]
+					kept[first] = 0
+				}
+			}
+		}
+		if err := add(first, e.Key()); err != nil {
+			return steps, most, err
+		}
+		if e.Kind == unstable.KeyValue {
+			if err := values(first, e.Value()); err != nil {
+				return steps, most, err
+			}
+			if most = max(most, all); all > maxKept {
+				return steps, most, errKeys
+			}
+		}
+	}
+	return steps, most, p.Error()
+}
+
+// ReadYAML is yaml.Unmarshal for a file of a repository: it refuses one with too many keys before it is decoded.
+func ReadYAML(data []byte, v any) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || doc.Kind == 0 { // 0: an empty file
+		return err
+	}
+	return decodeYAML(&doc, new(int), v)
+}
+
+// decodeYAML is ReadYAML for one document of a file. steps goes on from one to the next.
+func decodeYAML(doc *yaml.Node, steps *int, v any) error {
+	if err := checkYAML(doc, steps, 0); err != nil {
+		return err
+	}
+	return doc.Decode(v)
+}
+
+// checkYAML is checkTOML for a document, whose reader compares the keys of one mapping with each other, each time that a
+// reference leads to it.
+func checkYAML(n *yaml.Node, steps *int, depth int) error {
+	if n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	*steps++
+	if n.Kind == yaml.MappingNode {
+		keys := len(n.Content) / 2
+		*steps += keys * keys / 2
+	}
+	if *steps > maxKeySteps {
+		return errKeys
+	}
+	if depth > maxYAMLDepth {
+		return errDepth
+	}
+	if n.Kind == yaml.MappingNode {
+		// The reader takes two keys for the same by these two, and names every such pair in its error.
+		type key struct {
+			kind  yaml.Kind
+			value string
+		}
+		seen := make(map[key]int, len(n.Content)/2)
+		for i := 0; i < len(n.Content); i += 2 {
+			k := n.Content[i]
+			if line, ok := seen[key{k.Kind, k.Value}]; ok {
+				return fmt.Errorf("line %d: a key that line %d has already", k.Line, line)
+			}
+			seen[key{k.Kind, k.Value}] = k.Line
+		}
+	}
+	for _, c := range n.Content {
+		if err := checkYAML(c, steps, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}

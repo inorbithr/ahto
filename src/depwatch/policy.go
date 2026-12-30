@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"strings"
 
-	"go.yaml.in/yaml/v4"
 	"golang.org/x/mod/semver"
 
 	"github.com/inorbithr/ahto/src/deps"
@@ -77,7 +76,7 @@ func ParsePolicy(source string, data []byte) (Policy, error) {
 			Ignore    []Ignore  `yaml:"ignore"`
 		} `yaml:"updates"`
 	}
-	if err := yaml.Unmarshal(data, &f); err != nil {
+	if err := deps.ReadYAML(data, &f); err != nil {
 		return Policy{}, fmt.Errorf("%s: %w", source, err)
 	}
 	p := Policy{Source: source, Cooldown: f.Cooldown, Ecosystems: map[string]Entry{}}

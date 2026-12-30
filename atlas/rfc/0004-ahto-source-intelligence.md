@@ -5375,3 +5375,42 @@ engine of the queries during it) and `TestOneRangeFirstFailure` (nothing of a fa
 their own error ends the run).
 
 **Hot path**: the parse after each sync with new commits.
+
+## Addition (2026-12-30): limits for one file of a repository
+
+Diagram: art-fdfd61cd0aae06bbe102 (artifacts/diagrams/limits-for-one-file-of-a-repository.json)
+
+A gateway reads files that other people wrote. So each reader has a limit for what one file may cost, and a file over it is one file
+that could not be read: it is listed with the reason, and the next one is read.
+
+Decided:
+
+| Reader | Limit | Over it |
+|---|---|---|
+| Tree-sitter (every language but Go) | work by the size of the file, as before; 130,000 levels | `syntax_error`, with the reason, no rows |
+| Go | 100,000 levels, of Go's own parser | `syntax_error` |
+| Lock files, project files, pins, policy, VEX | the size, asked from git before the content is read (`deps.MaxBytes`) | "not read", with both sizes |
+| TOML and YAML of a repository | the comparisons of keys, counted before the file is decoded (`deps.ReadTOML`, `deps.ReadYAML`); a key of 1,000 parts; 200,000 keys and lists held at one time; YAML 10,000 levels | the error of that file |
+| Values in a `Cargo.toml` or an audit list | 1,000 levels | taken for one that ahto cannot read |
+| All manifests of one commit, and all its files of pins and policy | 64 MB; 1,000,000 packages | each that is left out is named, by the order of the paths |
+| Text of an error in such a file | 400 bytes, 2,000 for the faults of a VEX file | cut at a character, the name in front stays |
+
+- One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.
+- 130,000 levels: the deepest file in the history of linux, node, go and ahto has 43,570, one of node's with as many errors; the deepest at
+  the heads of six repositories 10,415. The walk over a tree calls itself, and 130,000 levels take at most about 206 MB of the 512 MB stack
+  that a goroutine may have.
+- The size limits: the largest seen in 20 public repositories are a `uv.lock` of 3.5 MB, a `pnpm-lock.yaml` of 1.7 MB and, for all
+  manifests of one commit, 17.9 MB in 454 files (vercel/examples).
+- The count for TOML follows what go-toml 2.4.3 goes over: the keys it holds at each new key, all of them several times when the next element
+  of an array table starts, and the name of every array table so far. A test fails when the version of a reader changes, so that the count is
+  looked at again. The largest real file, a `uv.lock` of 3.5 MB (apache/airflow), takes 8 % of the steps and 1 % of what may be held.
+- A mapping in YAML with the same key twice is refused at the first one. The YAML reader refuses such a file too.
+
+Measured: the old and the new parser gave the same rows for every source file at the head of linux, rust, node, go, php-src and ahto,
+169,843 files, and none is over a limit. Reading a `Cargo.lock` of 700 KB takes 4.75 ms instead of 3.39 ms.
+
+**Tests**: `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables` in
+`src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether` in
+`src/source`. The ones that would end the test program without the limit run in a process of their own (`testwait.SmallStack`).
+
+**Hot path**: the parse of each file, and the reading of the manifests after a new commit.

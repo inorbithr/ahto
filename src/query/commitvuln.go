@@ -131,7 +131,7 @@ type gitRange struct {
 // is known (headVersion), the version ranges have the last word on a match (byVersion).
 // An advisory is one finding however many of its ranges hold commit; advisories of one
 // flaw fold by alias as dependency findings do.
-func (r *Repo) MatchCommits(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error)) ([]Finding, error) {
+func (r *Repo) MatchCommits(ctx context.Context, commit git.OID, read ReadBlob) ([]Finding, error) {
 	keys, err := r.repoKeys(ctx)
 	if err != nil {
 		return nil, err
