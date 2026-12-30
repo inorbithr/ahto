@@ -150,5 +150,6 @@ ahto parses.
 6.90 GB of source) it is 1.04 billion rows and 3.1 GB on disk, out of 4.84 GB for all the
 parsing tables, and it adds 18 to 28 s to a parse that takes 30 s without it (Apple M4 Pro,
 14 cores, measured 2026-11-23). `--no-syntax-nodes` on `crawl` or `parse` leaves it out for
-one run; `inspect --ast` and `GetSyntax` then parse the file again when asked.
+one run; `inspect --ast` and `GetSyntax` then parse the file again when asked, `GetSyntax`
+only up to `lake.parse.max_bytes`.
 `ahto storage status` shows its size.

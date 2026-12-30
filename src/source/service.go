@@ -2,9 +2,11 @@ package source
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -189,7 +191,7 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
 	}
 	if !out.GetBinary() {
-		out.Manifest = s.manifestCounts(ctx, req, out.GetCommit(), data)
+		out.Manifest = s.manifestCounts(ctx, req, out.GetCommit(), out.GetEntry().GetOid(), data)
 	}
 	return out, nil
 }
@@ -239,31 +241,60 @@ func oneHolder(st *state, name string, ids []string, err error, what string) (st
 		what, len(ids), strings.Join(names, ", "))
 }
 
+// keptCounts is manifestCounts' answer for one blob, with the project files its reader asked for.
+type keptCounts struct {
+	siblings [][2]string // name and blob id, "" when there is none
+	counts   *sourcev1.ManifestCounts
+}
+
 // manifestCounts counts the packages a manifest pins, with the parser ListDependencies
 // uses; nil when the file is not one ahto reads or does not parse. A model that counted a go.mod's
 // requires by eye got 22 for 21 in the history benchmark (Study 0009).
-func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileRequest, commit string, data []byte) *sourcev1.ManifestCounts {
+//
+// A blob is counted once for the same project files beside it, in one of the places for manifests. The text never waits
+// for a place: with none free the answer has no counts.
+func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileRequest, commit, oid string, data []byte) *sourcev1.ManifestCounts {
 	p := req.GetPath()
 	eco, ok := deps.Kind(p)
 	if !ok {
 		return nil
 	}
-	sib := func(name string) []byte { // a lockfile reads its project file to tell direct packages
+	sibling := func(name string) string {
 		f, err := s.file(ctx, &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: commit, Path: path.Join(path.Dir(p), name)}, nil, nil, true)
 		if err != nil || f.GetRawUrl() == "" {
-			return nil
+			return ""
 		}
-		b, err := s.blob(ctx, req.GetRepo(), git.OID(f.GetEntry().GetOid()))
-		if err != nil {
-			return nil
-		}
-		return b
+		return f.GetEntry().GetOid()
 	}
-	direct, indirect, err := deps.Counts(p, data, sib)
-	if err != nil {
+	key := "ManifestCounts\x00" + path.Base(p) + "\x00" + oid
+	if v, ok := s.kept.get(key); ok {
+		k := v.(*keptCounts)
+		if !slices.ContainsFunc(k.siblings, func(b [2]string) bool { return sibling(b[0]) != b[1] }) {
+			return k.counts
+		}
+	}
+	if takePlace(ctx, s.manifests, 0) != nil {
 		return nil
 	}
-	return &sourcev1.ManifestCounts{Ecosystem: eco, Direct: int32(direct), Indirect: int32(indirect)} //nolint:gosec // a manifest's lines
+	defer func() { <-s.manifests }()
+	k, whole := &keptCounts{}, true
+	direct, indirect, err := deps.Counts(p, data, func(name string) []byte { // a lockfile reads its project file to tell direct packages
+		id := sibling(name)
+		k.siblings = append(k.siblings, [2]string{name, id})
+		if id == "" {
+			return nil
+		}
+		b, err := s.blobUpTo(ctx, req.GetRepo(), git.OID(id), deps.MaxBytes(name))
+		whole = whole && (err == nil || errors.As(err, new(*git.TooLargeError)))
+		return b
+	})
+	if err == nil {
+		k.counts = &sourcev1.ManifestCounts{Ecosystem: eco, Direct: int32(direct), Indirect: int32(indirect)} //nolint:gosec // a manifest's lines
+	}
+	if whole && ctx.Err() == nil {
+		s.kept.add(key, k)
+	}
+	return k.counts
 }
 
 // file is the entry of a file with its owners and co-changes. What it answers depends on the

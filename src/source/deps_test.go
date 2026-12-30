@@ -154,6 +154,7 @@ func TestGetFileManifestCounts(t *testing.T) {
 	gittest.Commit(t, w, "web/package.json", `{"dependencies":{"lodash":"^4"}}`, "npm")
 	head := gittest.Commit(t, w, "web/package-lock.json",
 		`{"lockfileVersion":3,"packages":{"":{"dependencies":{"lodash":"^4"}},"node_modules/lodash":{"version":"4.17.20"},"node_modules/ms":{"version":"2.1.3"}}}`, "lock")
+	later := gittest.Commit(t, w, "web/package.json", `{"dependencies":{"lodash":"^4","ms":"^2"}}`, "npm: ms")
 	f := serve(t, w)
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -171,5 +172,35 @@ func TestGetFileManifestCounts(t *testing.T) {
 		if got := file.GetManifest(); !proto.Equal(got, c.want) {
 			t.Errorf("GetFile %s manifest = %v, want %v", c.path, got, c.want)
 		}
+	}
+
+	// The same lock file beside another project file is counted anew. The counts take a place for manifests: with none
+	// free the text comes at once without them, and with those that are kept.
+	lock := func(commit string) *sourcev1.GetFileResponse {
+		t.Helper()
+		start := time.Now()
+		file, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: commit, Path: "web/package-lock.json", Content: true})
+		if err != nil || file.GetText() == "" || time.Since(start) > 10*time.Second {
+			t.Fatalf("GetFile at %s: %d bytes in %v, %v", commit, len(file.GetText()), time.Since(start), err)
+		}
+		return file
+	}
+	for range cap(f.srv.manifests) {
+		f.srv.manifests <- struct{}{}
+	}
+	if got := lock(later).GetManifest(); got != nil {
+		t.Errorf("counted without a place: %v", got)
+	}
+	if got := lock(head).GetManifest(); got.GetDirect() != 1 || got.GetIndirect() != 1 {
+		t.Errorf("the kept counts: %v", got)
+	}
+	for range cap(f.srv.manifests) {
+		<-f.srv.manifests
+	}
+	if got := lock(later).GetManifest(); got.GetDirect() != 2 || got.GetIndirect() != 0 {
+		t.Errorf("counts beside the later package.json: %v", got)
+	}
+	if n := len(f.srv.manifests); n != 0 {
+		t.Errorf("%d places not given back", n)
 	}
 }

@@ -5394,6 +5394,8 @@ Decided:
 | Values in a `Cargo.toml` or an audit list | 1,000 levels | taken for one that ahto cannot read |
 | All manifests of one commit, and all its files of pins and policy | 64 MB; 1,000,000 packages | each that is left out is named, by the order of the paths |
 | Commits read for callers at one time | a few, for the manifests and for the code scan each, in every mode (`Server.place`). A kept or shared answer takes no place; the warm-up, one at a time already, and a dependency sync take none | after 30 s "try again in a moment" |
+| A syntax tree for one caller (`GetSyntax`) | files up to `lake.parse.max_bytes`, as in `ahto parse`; one tree is read or parsed at a time (`Server.place`), and a call that waited looks for a kept tree first | `FailedPrecondition` with the size and the setting; `ResourceExhausted` after 30 s without a turn |
+| Package counts beside a file's text (`GetFile`) | in one of the places for manifests, kept by the blob and by the project files beside it | the text comes at once, without the counts |
 | Text of an error in such a file | 400 bytes, 2,000 for the faults of a VEX file | cut at a character, the name in front stays |
 
 - One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.
