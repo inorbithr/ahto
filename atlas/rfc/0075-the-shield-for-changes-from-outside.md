@@ -49,10 +49,12 @@ A reviewer runs it on their own machine. It is not part of CI: there it could de
 that runs beside main's token.
 
 1. **Fetch as data.** The list of files and each old and new text through GitHub's API, into memory. No clone, no checkout, no file on disk. The list belongs to the pull
-   request and not to a commit, so the head is read before and after. Another head, more than 200 files, a text over 1 MiB, or a list shorter than GitHub's own count:
-   "cannot tell", which is "look closer".
-2. **Judge.** The texts go as one message into the function `outside`, a WASM module that ships in the program. It names no grant, and the command refuses a module
-   that does. A module that fails, runs out of time or gives an answer that does not parse is "cannot tell".
+   request and not to a commit, so the head is read before and after. Another head, or a list shorter than GitHub's own count: "cannot tell", which is "look closer".
+   More than 200 files, a text over 1 MiB or more than 8 MiB of texts in all: "stop", because the author chose the size.
+2. **Judge.** The texts go as one message into the function `outside`, a WASM module that the command builds from `main`'s own commit when it runs (corrected
+   2026-12-30: it was to ship in the program, but nothing in the repository ships a built module, and a committed one is a
+   binary nobody can read). It names no grant, and the command refuses a module that does. A module that does not build, fails,
+   runs out of time or gives an answer that does not parse is "cannot tell".
 3. **Who.** Outside the sandbox the command reads what GitHub shows to everybody: age of the account, first change here, pull requests opened that day and in how many projects.
    These can lift the card from "clear" to "look closer". The code has no way to lower it: the result is the highest of all signs.
 4. **Is the door shut.** The command reads GitHub's setting for runs of outside authors with the reviewer's own login. Anything but "all outside authors wait" is "stop".
@@ -60,7 +62,8 @@ that runs beside main's token.
    file name can be a sentence to that agent. So a path is printed only as far as it exists on main; the rest is its number in the list, its length and its ending if that is a known one.
    The title, the branch and the account's name are not printed at all; the pull request's number names them.
 
-Three levels: **clear** (no rule hit), **look closer**, **stop** (a kind of file or a sign that the owner must be told of by name). None of them opens the gate.
+Three levels: **clear** (no rule hit), **look closer**, **stop** (a kind of file or a sign that the owner must be told of by name, or a change past a limit of size).
+None of them opens the gate. The card judges what a change touches and what its new lines name, not what the changed code does.
 
 ### 3. The rules, first set
 
@@ -134,9 +137,87 @@ Expected from our own 100: about 27 stops by path alone. For outside changes, of
 line of the proof above, and one for a login that only holds the owner's, for an empty list of commits, and for a tool that fails while it compares.
 Run by hand, reading only, against this repository: the last 40 merged pull requests all pass (37 as ours, 3 with the yes they had for gate files); of the 6
 open ones it holds the one from a fork and the two of Dependabot and lets the 3 of ours through. A pull request with more than 250 commits is "cannot tell",
-because GitHub lists no more. Not shown yet: a real pull request from a fork that is held and then opened.
+because GitHub lists no more.
+
+Tested live on 2026-12-30 with a pull request from a fork of our own (#2161, one line in a docs file, closed, never merged): `gate-files`, main's copy, turned red
+within a minute with "This change comes from outside." and waits for the yes to the full head. It held by the head repository alone: the opener and the author
+of the commit are a code owner. An opener with write access is not held by GitHub's own setting for outside contributors; `ci` started without an approval, so
+there only `gate-files` stood. Not shown live: a fork's change opened by a yes, and an account without rights here.
 
 ## Read by the red team (2026-12-29)
 
 Yes to the direction, with six musts, all taken in above: authors of commits and not only the fork, Dependabot named, no merge into another branch, the reader is never the
 one who acts, no words of the change in the card, the head read twice. The table of rules may be public, because "clear" opens nothing.
+
+## Step 2, built (2026-12-30)
+
+Diagram: art-d3e63a6fca641734aea4 (artifacts/diagrams/ahto-check-outside-parts.json)
+
+`ahto check outside <number>` ([checks](../../docs/checks.md#changes-from-outside)). It exits 0 for `clear`, 3 for `look closer` (also every "cannot tell") and 4
+for `stop`. It is not in the released checks and no CI job runs it.
+
+| Part | Where | What it does |
+|---|---|---|
+| The command | `cli/check_outside.go`, `src/outside` | reads the pull request, asks who and whether the door is shut, prints the card |
+| GitHub | `src/forge/outside.go` | GET requests only, on the one client of `src/forge` |
+| The rules | `src/outside/rules`, `src/outside/module` | the table of section 3, as below; a WASM function `outside` with one message in, one out, and no grant |
+| Build | `src/function/wasmbuild` | builds the module; the functions' tests use it too, in place of their own copy |
+
+**The module is built from `main`'s own commit when the card is made.** The command asks GitHub for `main`'s commit, where it also reads the pull request's head, and
+takes the rules, the guest package, the manifest and `gate-files.sh`'s list from that commit's git objects into an empty temporary folder, which it removes after.
+The reason: `go build` takes every `.go` file of a folder, also one git ignores, and `go.work`, `GOFLAGS` and `go env` shape a build; so the folder is ours and so is
+the environment (`GOWORK=off`, `GOENV=off`, `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local`, `GOPROXY=off`). It takes Go, a checkout of ahto that holds that commit, and
+the modules in the module cache; anything missing is "cannot tell". `--local-rules` builds from the checkout, for work on the rules, and the card says so first.
+Until the rules are on `main`, only `--local-rules` answers anything but "cannot tell".
+
+What the rules look at, sign by sign (section 3 names the signs):
+
+| Sign | What is looked at |
+|---|---|
+| runs without being asked | the check files of `gate-files`; build, task and tool configuration that runs on its own (also every `*.config.{js,cjs,mjs,ts,mts,cts}`); editor and git hook folders; `package.json` scripts; by ending, what the go tool compiles or links beside a package (assembly, C, C++, Objective-C, their headers, Fortran, SWIG, `.syso`). In Go, by `go/parser` and `go/scanner`: `//go:embed`, `//go:generate`, `//go:linkname` and `#cgo` lines, `import "C"`, changed lines in `init`, `TestMain` or a package variable that calls something (a call is quiet only if its package is the named one by import path), and a file that does not parse |
+| what agents obey | instruction files, also in their local and override forms, and the folders and settings files of agents and editors; `atlas/roles/`, `CONTRIBUTING.md`, `CREDENTIALS.md` and `atlas/README.md`. The list is fixed |
+| the card itself | `src/outside/`, `src/internal/words/`, `src/function/guest/`, `src/function/wasmbuild/`, `cli/check_outside.go`, `src/forge/outside.go`: `stop` |
+| what is fetched | package lists, lock and registry files, `third_party/`, `vendor/`, toolchain files; `replace` lines; `tsconfig*.json`; checksums; every address on a line, compared with the old file's by host and first piece of the path. Any scheme counts before `://`, a web scheme also with one slash or none; in HTML, CSS, Markdown and script strings also without a scheme; Go strings are unquoted and simple script escapes undone first. A placeholder for the whole authority names no host. A line of code is compared with the old file's code, not its comments; a line of a doc with the whole old text. A text is read both as written and with escapes put in; a sign that ends a host before an `@` makes the address unknown. On GitHub's hosts the first piece is always the account, and a new path to a commit, a pull request's head, an attached file or a release download is at least `look closer`. Also `user@host:path`, an image's registry and first piece in Dockerfiles and YAML, and addresses in an `.svg` (`look closer`) |
+| run elsewhere, generated, git settings | by path (also `.dockerignore`); binary content |
+| characters and names | invisible, control and direction characters and variation selectors; letters that look like Latin ones; paths equal but for case; links, submodules, new executables |
+| new use of network, processes and the like | in Go, an import that the old file did not have, of a package that reaches the network, a process or the file system, or that loads source, archives or binaries; in every language a list of names, among them the ways a page takes text as markup, reads cookies or sends data; script and the like in an `.svg`; long encoded text |
+| build for some places | build tags, a Go file name that names a platform, code that asks for the system, the date or CI |
+| sign-in, trust, tokens, updates, access | words of the path |
+| docs | commands and fenced blocks (backticks or tildes), sentences that speak to an agent, a new address (`look closer`). `.mdx` is code, not a doc |
+| long lines, tests, title | as section 3; for Go a test is `_test.go` or `testdata`, for other languages also the usual names and `tests/`, and there a new address, checksum or encoded text is `look closer` |
+
+A renamed or copied file counts every line as added. For Go what is a comment is the scanner's answer; elsewhere a line is a comment only if it starts with the mark and no quote is open above it. A text that nests or chains deeper than 2,000 levels is not parsed: the card says `stop` and "cannot tell".
+
+Where it differs from sections 2 and 3, and what it does not do:
+
+- The old texts are read from the checkout's git objects (the commit where the change left `main`, which is `main`'s past), not through the API. The new texts and the
+  list of files come from GitHub, and the list is compared with the whole tree of the change's commit.
+- "More kinds of files than the title's area names" knows the areas `docs`, `test` and `ui` only.
+- A new address or checksum is not looked for in comments or in Go tests. Removed and moved lines are not judged, but for one kind: a line that was a comment, or in Go the text of a string, and is code
+  after the change counts as added, for every rule, also when the change touches only the marks around it.
+- Who opened it is asked only for a change whose head is in another repository.
+- The check binary CI runs (`src/check`) does not know the command.
+
+**Measured (2026-12-30, on a Mac laptop with other work running).** The module is about 6.5 MB. Held to 1 GiB and 2 minutes, a change at the limit of 8 MiB of texts is
+judged in 2 to 34 seconds, over 27 shapes of text, with many small Go files or a few large ones and with lines made to be slow for the reading of addresses; one Go
+file of 1 MiB takes 9 seconds. Measured again after the last change to the reading of addresses, the shapes made for it take 6 to 38 seconds. A change past a limit of size does not lose the rest: the paths and modes of every file GitHub lists (at most 3,000) are judged, and the
+texts that fit, smallest first.
+
+Levels on our own last 100 merged changes, with `--local-rules` (the rules are not on `main` yet):
+
+| Level | Changes |
+|---|---|
+| `stop` | 45, of them 42 by a path rule (expected about 27) |
+| `look closer` | 41 |
+| `clear` | 14 |
+
+The sign hit most often is `long-or-pushed-aside-line`, on 68 of the 100 and alone on 13: most such files are the diagram exports (`.svg`, `.json`) that our changes carry.
+Without that sign for those two endings, 32 would be `look closer` and 23 `clear`. The rule was left as section 3 has it. Two of the 100 are `stop` by
+`text-over-limit`.
+
+The words added to the path list on 2026-12-30 (access, policy, permission, grant, guard, gate, writegate, verify, invite, member, share, origin, cors, sandbox,
+secscan, and plurals) raise the sign on 24 of the 100 in place of 18 and change the level of one.
+
+What the rules miss is kept outside the repository.
+
+The diagram of the earlier packaging question and its two ways (commit the built module, or build it with the program) was replaced by this one.

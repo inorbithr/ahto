@@ -1,0 +1,153 @@
+{
+  "artifact": "art-d3e63a6fca641734aea4",
+  "edges": [
+    {
+      "from": "cmd",
+      "label": "asks for the card",
+      "state": "new",
+      "style": "call",
+      "to": "pkg"
+    },
+    {
+      "from": "pkg",
+      "label": "GET only",
+      "state": "new",
+      "style": "call",
+      "to": "forge"
+    },
+    {
+      "from": "pkg",
+      "label": "reads git objects",
+      "state": "new",
+      "style": "data",
+      "to": "main"
+    },
+    {
+      "from": "main",
+      "label": "holds",
+      "style": "data",
+      "to": "gate"
+    },
+    {
+      "from": "main",
+      "label": "export, then build",
+      "state": "new",
+      "style": "flow",
+      "to": "build"
+    },
+    {
+      "from": "build",
+      "label": "makes",
+      "state": "new",
+      "style": "flow",
+      "to": "mod"
+    },
+    {
+      "from": "pkg",
+      "label": "one message",
+      "state": "new",
+      "style": "call",
+      "to": "fn"
+    },
+    {
+      "from": "fn",
+      "label": "runs",
+      "state": "new",
+      "style": "call",
+      "to": "mod"
+    }
+  ],
+  "height": 506,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "cli/check_outside.go",
+      "h": 60,
+      "id": "cmd",
+      "kind": "app",
+      "name": "ahto check outside",
+      "state": "new",
+      "w": 210,
+      "x": 40,
+      "y": 40
+    },
+    {
+      "detail": "the change, read as data",
+      "h": 60,
+      "id": "forge",
+      "kind": "web",
+      "name": "src/forge",
+      "state": "changed",
+      "w": 210,
+      "x": 340,
+      "y": 40
+    },
+    {
+      "detail": "who, door, limits, card",
+      "h": 60,
+      "id": "pkg",
+      "kind": "app",
+      "name": "src/outside",
+      "state": "new",
+      "w": 210,
+      "x": 40,
+      "y": 170
+    },
+    {
+      "detail": "rules and check file list",
+      "h": 60,
+      "id": "main",
+      "kind": "db",
+      "name": "main's commit",
+      "state": "new",
+      "w": 210,
+      "x": 340,
+      "y": 170
+    },
+    {
+      "detail": "list of check files",
+      "h": 60,
+      "id": "gate",
+      "kind": "file",
+      "name": "gate-files.sh",
+      "w": 210,
+      "x": 640,
+      "y": 170
+    },
+    {
+      "detail": "clean go env",
+      "h": 60,
+      "id": "build",
+      "kind": "app",
+      "name": "function/wasmbuild",
+      "state": "new",
+      "w": 210,
+      "x": 340,
+      "y": 300
+    },
+    {
+      "detail": "WASM runtime, RFC 0007",
+      "h": 60,
+      "id": "fn",
+      "kind": "app",
+      "name": "src/function",
+      "w": 210,
+      "x": 40,
+      "y": 300
+    },
+    {
+      "detail": "rules of section 3, no grant",
+      "h": 60,
+      "id": "mod",
+      "kind": "file",
+      "name": "module outside",
+      "state": "new",
+      "w": 210,
+      "x": 40,
+      "y": 430
+    }
+  ],
+  "text": "ahto check outside (cli/check_outside.go) (new)\nsrc/forge (the change, read as data) (changed)\nsrc/outside (who, door, limits, card) (new)\nmain's commit (rules and check file list) (new)\ngate-files.sh (list of check files)\nfunction/wasmbuild (clean go env) (new)\nsrc/function (WASM runtime, RFC 0007)\nmodule outside (rules of section 3, no grant) (new)\nahto check outside → src/outside: asks for the card (new)\nsrc/outside → src/forge: GET only (new)\nsrc/outside → main's commit: reads git objects (new)\nmain's commit → gate-files.sh: holds\nmain's commit → function/wasmbuild: export, then build (new)\nfunction/wasmbuild → module outside: makes (new)\nsrc/outside → src/function: one message (new)\nsrc/function → module outside: runs (new)",
+  "title": "ahto check outside: parts",
+  "width": 866
+}
