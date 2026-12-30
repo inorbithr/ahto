@@ -7,8 +7,8 @@
 // The monitor service: checks kept as data, run by the gateway, with up and down history
 // (atlas/rfc/0057-monitors-checks-as-data-run-on-the-gateway-kept-as-a-rolling-series.md).
 //
-// A monitor is a small record: what to check (an HTTP URL or a TCP host and port) and how
-// often. The gateway checks on a timer with at most 8 checks in flight, keeps each result
+// A monitor is a small record: what to check (an HTTP URL, a TCP host and port or a gRPC
+// server) and how often. The gateway checks on a timer with at most 8 checks in flight, keeps each result
 // as an 8-byte sample in a fixed-size file per monitor (14 days), and says up or down. A
 // monitor is down after fail_after misses in a row and up again after one pass. A run keeps
 // the time, pass or fail, latency, the HTTP status class and an error class; never a body,
@@ -46,6 +46,9 @@ const (
 	MonitorKind_MONITOR_KIND_HTTP MonitorKind = 1
 	// A connect to host:port, closed at once.
 	MonitorKind_MONITOR_KIND_TCP MonitorKind = 2
+	// The standard gRPC health call, grpc.health.v1.Health/Check. It passes when the answer
+	// is SERVING.
+	MonitorKind_MONITOR_KIND_GRPC MonitorKind = 3
 )
 
 // Enum value maps for MonitorKind.
@@ -54,11 +57,13 @@ var (
 		0: "MONITOR_KIND_UNSPECIFIED",
 		1: "MONITOR_KIND_HTTP",
 		2: "MONITOR_KIND_TCP",
+		3: "MONITOR_KIND_GRPC",
 	}
 	MonitorKind_value = map[string]int32{
 		"MONITOR_KIND_UNSPECIFIED": 0,
 		"MONITOR_KIND_HTTP":        1,
 		"MONITOR_KIND_TCP":         2,
+		"MONITOR_KIND_GRPC":        3,
 	}
 )
 
@@ -156,7 +161,7 @@ const (
 	ErrorClass_ERROR_CLASS_REFUSED     ErrorClass = 2
 	ErrorClass_ERROR_CLASS_TIMEOUT     ErrorClass = 3
 	ErrorClass_ERROR_CLASS_TLS         ErrorClass = 4
-	// The HTTP status was not the expected one.
+	// The HTTP status was not the expected one, or the gRPC server did not say SERVING.
 	ErrorClass_ERROR_CLASS_STATUS ErrorClass = 5
 	// Slower than max_ms.
 	ErrorClass_ERROR_CLASS_SLOW ErrorClass = 6
@@ -277,9 +282,10 @@ type Monitor struct {
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// At most 64 characters, unique.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// HTTP or TCP.
+	// HTTP, TCP or gRPC.
 	Kind MonitorKind `protobuf:"varint,3,opt,name=kind,proto3,enum=ahto.monitor.v1.MonitorKind" json:"kind,omitempty"`
-	// http: a URL with no user, query or fragment; tcp: host:port. Empty for a caller who
+	// http: a URL with no user, query or fragment; tcp: host:port; grpc: grpc://host:port, or
+	// grpcs:// with TLS, and /name behind it to ask for one service. Empty for a caller who
 	// may not read settings on a public gateway.
 	Target string `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`
 	// 30 to 86400.
@@ -2207,11 +2213,12 @@ const file_ahto_monitor_v1_monitor_proto_rawDesc = "" +
 	"\x12GetSummaryResponse\x122\n" +
 	"\amonitor\x18\x01 \x01(\v2\x18.ahto.monitor.v1.MonitorR\amonitor\x121\n" +
 	"\awindows\x18\x02 \x03(\v2\x17.ahto.monitor.v1.WindowR\awindows\x12B\n" +
-	"\x0flast_failure_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rlastFailureAt*X\n" +
+	"\x0flast_failure_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rlastFailureAt*o\n" +
 	"\vMonitorKind\x12\x1c\n" +
 	"\x18MONITOR_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11MONITOR_KIND_HTTP\x10\x01\x12\x14\n" +
-	"\x10MONITOR_KIND_TCP\x10\x02*g\n" +
+	"\x10MONITOR_KIND_TCP\x10\x02\x12\x15\n" +
+	"\x11MONITOR_KIND_GRPC\x10\x03*g\n" +
 	"\x06Health\x12\x16\n" +
 	"\x12HEALTH_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tHEALTH_UP\x10\x01\x12\x0f\n" +

@@ -19,6 +19,7 @@ class MonitorKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     MONITOR_KIND_UNSPECIFIED: _ClassVar[MonitorKind]
     MONITOR_KIND_HTTP: _ClassVar[MonitorKind]
     MONITOR_KIND_TCP: _ClassVar[MonitorKind]
+    MONITOR_KIND_GRPC: _ClassVar[MonitorKind]
 
 class Health(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -48,6 +49,7 @@ class RunSource(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
 MONITOR_KIND_UNSPECIFIED: MonitorKind
 MONITOR_KIND_HTTP: MonitorKind
 MONITOR_KIND_TCP: MonitorKind
+MONITOR_KIND_GRPC: MonitorKind
 HEALTH_UNSPECIFIED: Health
 HEALTH_UP: Health
 HEALTH_DOWN: Health

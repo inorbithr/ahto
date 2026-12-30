@@ -61,6 +61,7 @@ type NetProber struct {
 	strict, open *http.Client
 	dialStrict   *net.Dialer
 	dialOpen     *net.Dialer
+	roots        *x509.CertPool // of a gRPC check; nil is the system's. Set by a test.
 }
 
 // NewNetProber returns the prober the gateway uses. Connections are never kept alive (a
@@ -94,7 +95,10 @@ func (p *NetProber) Probe(ctx context.Context, it *Item, private bool) Result {
 	if private {
 		d, c = p.dialOpen, p.open
 	}
-	if it.Kind == KindTCP {
+	switch it.Kind {
+	case KindGRPC:
+		return p.probeGRPC(ctx, it, d)
+	case KindTCP:
 		start := time.Now()
 		conn, err := d.DialContext(ctx, "tcp", it.Target)
 		lat := since(start)
