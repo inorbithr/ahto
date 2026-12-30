@@ -5407,7 +5407,9 @@ Decided:
 - A limit for the number of nodes was tried and left out: real files have up to 1.6 nodes for a byte, too near to 2, the most we made.
 - tree-sitter's tree is closed before the Go nodes are made, so the two are not held together.
 - Both limits follow the size of the file: who raises `lake.parse.max_bytes` above 4 MB also raises the memory one file may take.
-- On a Mac the parse of ordinary files takes 3 to 5 % longer than without the count (six languages, seven rounds in turns, 2026-12-30).
+- The size of a block differs between C libraries. So a file near this limit may have rows on one system and none on another, unlike one near
+  the limit of work. Real files are at a third of it at most.
+- The parse of ordinary files takes 1 to 2 % longer with the count on Linux and 3 to 5 % on a Mac (six languages, in turns, 2026-12-30).
 - The size limits: the largest seen in 20 public repositories are a `uv.lock` of 3.5 MB, a `pnpm-lock.yaml` of 1.7 MB and, for all
   manifests of one commit, 17.9 MB in 454 files (vercel/examples).
 - The count for TOML follows what go-toml 2.4.3 goes over: the keys it holds at each new key, all of them several times when the next element
