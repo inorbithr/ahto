@@ -154,3 +154,27 @@ func init() {
 		Rows[t] = row
 	}
 }
+
+// textLen is the bytes of the texts a row holds.
+func textLen(texts ...*string) (n int) {
+	for _, s := range texts {
+		if s != nil {
+			n += len(*s)
+		}
+	}
+	return n
+}
+
+// textBytes is the text of a row whose table can hold large texts, for TableWriter.
+func (r *SymbolRow) textBytes() int {
+	return len(r.Name) + textLen(r.Container, r.Signature, r.Doc)
+}
+func (r *ImportRow) textBytes() int { return len(r.Path) + len(r.Name) + textLen(r.Alias) }
+func (r *SymbolRefRow) textBytes() int {
+	return len(r.Name) + textLen(r.Qualifier, r.ImportPath)
+}
+func (r *CallRow) textBytes() int {
+	return len(r.Callee) + textLen(r.Qualifier, r.ImportPath, r.ReceiverType)
+}
+func (r *CommentRow) textBytes() int    { return len(r.TextRaw) + textLen(r.Text) }
+func (r *SyntaxNodeRow) textBytes() int { return len(r.NameRaw) + textLen(r.Name) }

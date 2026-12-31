@@ -18,7 +18,19 @@ type TableWriter[T any] struct {
 	opts  []parquet.Option
 	w     *parquet.Writer[T]
 	done  bool
+	group int64 // the rows of a full row group
+	rows  int64 // of the row group in work
+	text  int64 // that these rows hold
+	ended int   // the row groups of the open file that their text ended
 }
+
+// mostGroupText is how many bytes of text a row group holds before it is written out. The writer keeps each group in memory,
+// every different text more than once, until it is full. The groups of linux, node, go and ahto have 12.4 MB at most (2026-12-31), so this ends none of them.
+var mostGroupText int64 = 16 << 20
+
+// mostTextGroups is how many row groups of a file their text may end. The writer keeps the first and the last text of each
+// column of each group until the file is closed.
+const mostTextGroups = 4
 
 // NewTableWriter returns a writer of table for run r. opts go to every file it creates,
 // after the table's own metadata.
@@ -38,7 +50,7 @@ func (t *TableWriter[T]) Write(rows ...T) (int, error) {
 		if limit > 0 {
 			k = int(min(int64(k), limit-t.w.Rows()))
 		}
-		m, err := t.w.Write(rows[:k]...)
+		m, err := t.write(rows[:k])
 		n += m
 		if err != nil {
 			return n, err
@@ -69,16 +81,39 @@ func (t *TableWriter[T]) WriteGroupSeq(chunks iter.Seq[[]T]) error {
 			}
 			rolled = true
 		}
-		if _, err := t.w.Write(rows...); err != nil {
+		if _, err := t.write(rows); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// roll closes a file that has limit rows and opens a new one when none is open.
+// write appends rows to the open file, and ends the row group once it holds mostGroupText.
+func (t *TableWriter[T]) write(rows []T) (int, error) {
+	n, err := t.w.Write(rows...)
+	if err != nil || n == 0 {
+		return n, err
+	}
+	if _, ok := any(&rows[0]).(interface{ textBytes() int }); !ok {
+		return n, nil
+	}
+	if t.rows += int64(n); t.group > 0 && t.rows >= t.group {
+		t.rows, t.text = t.rows%t.group, 0 // the writer ended the group by its rows
+	}
+	for i := range rows[:n] {
+		t.text += int64(any(&rows[i]).(interface{ textBytes() int }).textBytes())
+	}
+	if t.text >= mostGroupText {
+		t.rows, t.text = 0, 0
+		t.ended++
+		return n, t.w.Flush()
+	}
+	return n, nil
+}
+
+// roll closes a file that has limit rows, or mostTextGroups, and opens a new one when none is open.
 func (t *TableWriter[T]) roll(limit int64) error {
-	if t.w != nil && limit > 0 && t.w.Rows() >= limit {
+	if t.w != nil && (limit > 0 && t.w.Rows() >= limit || t.ended >= mostTextGroups) {
 		if err := t.w.Close(); err != nil {
 			return fmt.Errorf("lake: %s: %w", t.table, err)
 		}
@@ -87,12 +122,13 @@ func (t *TableWriter[T]) roll(limit int64) error {
 	if t.w != nil {
 		return nil
 	}
+	t.rows, t.text, t.ended, t.group = 0, 0, 0, t.lake.Settings().Parquet.RowGroup(t.table)
 	name, err := t.run.Table(t.table)
 	if err != nil {
 		return err
 	}
 	t.w, err = parquet.Create[T](t.lake.Store(), name, append([]parquet.Option{
-		parquet.RowsPerGroup(t.lake.Settings().Parquet.RowGroup(t.table)),
+		parquet.RowsPerGroup(t.group),
 		parquet.KeyValue("ahto.table", t.table),
 		parquet.KeyValue("ahto.schema_version", strconv.Itoa(SchemaVersion)),
 		parquet.KeyValue("ahto.run_id", t.run.ID())}, t.opts...)...)

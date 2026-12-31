@@ -75,6 +75,9 @@ func (w *Writer[T]) Write(rows ...T) (int, error) {
 	return n, err
 }
 
+// Flush ends the row group in work: its rows go to the file.
+func (w *Writer[T]) Flush() error { return w.w.Flush() }
+
 // Rows is the number of rows written so far.
 func (w *Writer[T]) Rows() int64 { return w.rows }
 
