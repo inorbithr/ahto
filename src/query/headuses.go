@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/perf"
@@ -26,6 +28,12 @@ type headUses struct {
 	read map[string][]string
 	lake lakeVersion
 }
+
+// mostName is the longest name, in bytes, that the index holds as it is. All longer ones stand in it as longName, which is
+// itself longer than any name it holds: for them it says which files use some long name, not which one.
+const mostName = 1024
+
+var longName = strings.Repeat(" ", mostName+1)
 
 type lakeVersion struct {
 	id     string
@@ -432,7 +440,7 @@ func unique(s []string) []string {
 }
 
 // scanUses gives fn, for each of trees, the blobs with rows of table in files, the lake file of
-// the rows and, for a table of a Use, each name in them; only those of blobs when it is not nil.
+// the rows and, for a table of a Use, each name in them (longName for a long one); only those of blobs when it is not nil.
 // The files of a tree come from tree_files. With one tree, blobs are files of it, and tree_files is
 // not read: it does not have the tree of every commit (IndexNear).
 // With no files the table is read whole, as over several lakes, and the file is "".
@@ -450,7 +458,8 @@ func (e *Engine) scanUses(ctx context.Context, table string, files, trees, blobs
 	}
 	name := "NULL::VARCHAR"
 	if u, ok := useColumns[table]; ok {
-		name = "x." + u.col
+		n := strconv.Itoa(mostName)
+		name = "CASE WHEN strlen(x." + u.col + ") > " + n + " THEN repeat(' ', " + n + " + 1) ELSE x." + u.col + " END"
 	}
 	args, only := []any{trees}, ""
 	tf := "SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL"

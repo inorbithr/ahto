@@ -1743,6 +1743,29 @@ func TestMacroFilled(t *testing.T) {
 	}
 }
 
+// TestLongNames: the index of uses does not hold a name over 1,024 bytes, and the answers about one are right all the same.
+func TestLongNames(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	w, long := gittest.Init(t), strings.Repeat("Long", 400)
+	gittest.Commit(t, w, "a.go", "package a\n\nfunc "+long+"() {}\n", "declared")
+	gittest.Commit(t, w, "b.go", "package a\n\nfunc Caller() { "+long+"() }\n", "called")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	for tool, args := range map[string]map[string]string{
+		"explain_symbol": {"name": long, "section": "caller"},
+		"impact":         {"path": "a.go"},
+	} {
+		rows, err := runTool(t, f, tool, args)
+		if err != nil || !has(rows, map[string]string{"path": "b.go"}) {
+			t.Errorf("%s of a long name lacks its caller in b.go: %d rows, %v", tool, len(rows), err)
+		}
+	}
+}
+
 // TestRelevantTestsMacroAcrossFiles (issue 932): a macro defined in one file and invoked from
 // another gives the test names of the invoking file; a macro name defined in two files is not
 // guessed at and keeps the whole-file fallback; a macro with its own definition in the file
