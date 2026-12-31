@@ -5389,6 +5389,9 @@ Decided:
 |---|---|---|
 | Tree-sitter (every language but Go) | by the size of the file: work, as before; what tree-sitter holds, 80 MB + 256 bytes a byte (`parseHeld`). 130,000 levels | `syntax_error`, with the reason, no rows |
 | Go | 100,000 levels, of Go's own parser | `syntax_error` |
+| All the work on one source, every language (`parseTimely`) | one clock of 20 s for a source over 64 KB, from the moment it has its turn to its last row: the parse, the copy of the tree, the walks and the rows (`extractor.tick`). The work itself ends, not only the wait of the others | `syntax_error`, with the reason, no rows, also none of those already made. The status is kept, so the next run does not parse it again |
+| The rows of one source | 2,000 and one for every 4 bytes (`mostRows`); the text they keep 1 MB and 4 bytes a byte (`mostText`). For every size of file | the same |
+| A row group of a table in work | as before by its rows, and by 16 MB of text that its rows hold (`mostGroupText`); a file after four such groups (`mostTextGroups`) | the group goes to disk, the run goes on |
 | Lock files, project files, pins, policy, VEX | the size, asked from git before the content is read (`deps.MaxBytes`) | "not read", with both sizes |
 | TOML and YAML of a repository | the comparisons of keys, counted before the file is decoded (`deps.ReadTOML`, `deps.ReadYAML`); a key of 1,000 parts; 200,000 keys and lists held at one time and 1,500,000 marks in TOML; YAML 10,000 levels and, for one file, 750,000 marks and 50,000 visits behind references | the error of that file |
 | Values in a `Cargo.toml` or an audit list | 1,000 levels | taken for one that ahto cannot read |
@@ -5408,6 +5411,18 @@ Decided:
 | The text of a GraphQL query | 64 KB (`maxQuery`); its variables count to the body | `INVALID_ARGUMENT` |
 | Text of an error in such a file | 400 bytes, 2,000 for the faults of a VEX file | cut at a character, the name in front stays |
 
+- One clock and one count, not a limit for each walk: the rules of every language ask the same clock, and `Parse` gives the source up in one place. The longest time between two looks was 0.03 s for the worst sources of 4 MB we made;
+  Go's own parser, which nothing can stop, took 0.12 s at most (2026-12-31).
+- Of 171,487 real files in 13 languages the slowest took 0.6 s, and the nearest ones 49 % of the rows (`test/cmplxdivide1.go` of Go) and 33 %
+  of the text (`sqlite3.h`). All of them give the same rows as before, in the same time.
+- What is the same for many names of one declaration (the hash of a Go value, `static` in C, the modifiers in Java and PHP) is worked out once.
+- A caller waits for the turn of a source as long as its own request lives, and 30 s at most (`parse.ErrBusy`). A tree that was refused is
+  remembered with the answers, so the next caller is told so without another parse.
+- The Linux release has mimalloc, which keeps the pages of a freed tree for the thread that made it: 920 MB of a JavaScript file of 4 MB were
+  still held while ahto made its own copy. `giveBack` returns them right after the tree is closed, in under 10 ms, when tree-sitter held 32 MB
+  or more; also for a tree that was given up. The line "parse: workers" in the log says whether the build has it (`gives_trees_back`).
+- A row group stays in memory until it is full, with every different text more than once, so it ends by its text as well. The row groups of linux, node, go and ahto have 12.4 MB of text at most, so none of
+  them ends earlier.
 - One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.
 - 130,000 levels: the deepest file in the history of linux, node, go and ahto has 43,570, one of node's with as many errors; the deepest at
   the heads of six repositories 10,415.
@@ -5450,8 +5465,8 @@ Decided:
 Measured: the old and the new parser gave the same rows for every source file at the head of linux, rust, node, go, php-src and ahto,
 169,843 files, and none is over a limit. Reading a `Cargo.lock` of 700 KB takes 4.75 ms instead of 3.39 ms.
 
-**Tests**: `TestParseHeld`, `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables`,
-`TestLongNames`, `TestReferences`, `TestMerges`, `TestManyMarks`, `TestManyTOMLMarks`, `TestDevMarks`, `TestComposerEmptyPackages`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
+**Tests**: `TestParseTimeOfTheWalks`, `TestParseWait`, `TestParseMade`, `TestRunGivenUp`, `TestParseHeld`, `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables`,
+`TestLongNames`, `TestReferences`, `TestMerges`, `TestManyMarks`, `TestManyTOMLMarks`, `TestDevMarks`, `TestComposerEmptyPackages`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestTableWriterText` in `src/lake`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
 `TestPlaces` in `src/source`.
 
 **Hot path**: the parse of each file, and the reading of the manifests after a new commit.
