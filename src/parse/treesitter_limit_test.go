@@ -259,6 +259,11 @@ func TestParseStoppedAnywhere(t *testing.T) {
 // A source whose tokens the parser can read in several ways, or has to keep until the end, is given up at the limit for
 // its memory. The next file is read as ever.
 func TestParseHeld(t *testing.T) {
+	for n := 1 << 10; n <= 4<<20; n *= 2 { // the densest real files hold 125 to 130 bytes a byte
+		if held := parseHeld(n); held < 140*int64(n) || held > 600<<20 {
+			t.Errorf("a source of %d bytes may hold %d", n, held)
+		}
+	}
 	const size = 512 << 10 // each form would hold more than three times its limit
 	for _, c := range []struct{ lang, before, unit, after, honest string }{
 		{"C++", "", "a<", "", "int f() { return 1; }\n"}, {"C++", "int x = ", "(a)(", "", "int f() { return 1; }\n"},
@@ -416,8 +421,12 @@ func TestParseNestedDeep(t *testing.T) {
 				t.Fatalf("%d levels for 20, %d for 40", a, b)
 			}
 			n := (deepest - 100 - a) / each
-			if r, d := at(n); r.Status != lake.ParseOK || d < deepest-300 {
-				t.Errorf("%d levels: status %s (%s), %d levels read", deepest-100, r.Status, r.Error, d)
+			read := deepest - 100
+			if c.open == "a!(" {
+				read = 90000 // it holds the most of all forms, and reaches parseHeld at about 110,000
+			}
+			if r, d := at((read - a) / each); r.Status != lake.ParseOK || d < read-200 {
+				t.Errorf("%d levels: status %s (%s), %d levels read", read, r.Status, r.Error, d)
 			}
 			for _, n := range []int{n + 300, 8 * n} {
 				if r, _ := at(n); r.Status != lake.ParseSyntaxError || !strings.Contains(r.Error, "deeper") || len(r.Nodes)+len(r.Symbols) != 0 {

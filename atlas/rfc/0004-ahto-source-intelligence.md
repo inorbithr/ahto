@@ -5387,7 +5387,7 @@ Decided:
 
 | Reader | Limit | Over it |
 |---|---|---|
-| Tree-sitter (every language but Go) | by the size of the file: work, as before; what tree-sitter holds, 80 MB + 256 bytes a byte (`parseHeld`). 130,000 levels | `syntax_error`, with the reason, no rows |
+| Tree-sitter (every language but Go) | by the size of the file: work, as before; what tree-sitter holds, 80 MB + 128 bytes a byte (`parseHeld`). 130,000 levels | `syntax_error`, with the reason, no rows |
 | Go | 100,000 levels, of Go's own parser | `syntax_error` |
 | All the work on one source, every language (`parseTimely`) | one clock of 20 s, 5 s for a source of up to 64 KB and none for one of up to 4 KB, from the moment it has its turn to its last row: the parse, the copy of the tree, the walks and the rows (`extractor.tick`). The work itself ends, not only the wait of the others | `syntax_error`, with the reason, no rows, also none of those already made. The status is kept, so the next run does not parse it again |
 | The rows of one source | 2,000 and one for every 4 bytes (`mostRows`); the text they keep 1 MB and 4 bytes a byte (`mostText`). For every size of file | the same |
@@ -5439,19 +5439,23 @@ Decided:
   six workers kubernetes held 31 MB, linux 29, node 24, and kubernetes, node and elasticsearch in one run (87,505 sources) got the same number of
   files with the limit of 48 MB as without it. Elasticsearch alone, which held 52, gets 36 files instead of 22, in the same time.
 - One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.
-- 130,000 levels: the deepest file in the history of linux, node, go and ahto has 43,570, one of node's with as many errors; the deepest at
+- 130,000 levels (one of 18 forms we made, nested macro calls of Rust, reaches the limit of memory at about 110,000): the deepest file in the history of linux, node, go and ahto has 43,570, one of node's with as many errors; the deepest at
   the heads of six repositories 10,415.
 - What tree-sitter holds is counted in the functions it takes its memory from, with the size the C library gives for a block, anew for
   each parse and on its own thread. It is looked at with the work, at every 100 steps. Of 168,000 real files in 18 languages (six large
   repositories, 18 smaller ones for the languages those lack, and 974 files of minified and generated JavaScript) the nearest held 80 MB
-  for 719 kB, 32 % of its limit, and the most was 149 MB for 2.8 MB. Of Circom, FunC and Tact we found under 50 files over 20 kB; none
-  is over a fifth of the limit.
+  for 719 kB, and the most was 149 MB for 2.8 MB. Of Circom, FunC and Tact we found under 50 files over 20 kB; none is near the limit.
+- That limit was 256 bytes a byte first and is 128 since 2026-12-31: 592 MB for a file of 4 MB instead of 1,104, so that a machine with
+  4 GB keeps room for the rest of the gateway. 503 real files of 0.4 to 4 MB were parsed with both: minified bundles, compiled
+  asm.js, tables of numbers in C and JavaScript, large headers. All have the same rows. The nearest, SQLite compiled to asm.js, held
+  325 MB for 2.7 MB, 79 % of the limit (125 bytes a byte); the nearest that a sync reads at all, since it leaves out generated files, 36 %.
+  The version of the parser stays: the rows of a file do not change, and a file that was read before keeps them.
 - A limit for the number of nodes was tried and left out: real files have up to 1.6 nodes for a byte, too near to 2, the most we made.
 - tree-sitter's tree is closed before the Go nodes are made, so the two are not held together.
 - Both limits follow the size of the file: who raises `lake.parse.max_bytes` above 4 MB also raises the memory one file may take.
 - Once over a limit, a parse stays over it, also when the parser gives memory back while it ends: a file is read whole or not at all.
 - Five files made for the test hold 5 to 8 % more on a Mac than on Linux. So a file near this limit may have rows on one system and none on another, unlike
-  one near the limit of work. Real files are at a third of it at most.
+  one near the limit of work. The nearest real file is at 79 % of it.
 - The parse of ordinary files takes 1 to 2 % longer with the count on Linux and 3 to 5 % on a Mac (six languages, in turns, 2026-12-30).
 - The size limits: the largest seen in 20 public repositories are a `uv.lock` of 3.5 MB, a `pnpm-lock.yaml` of 1.7 MB and, for all
   manifests of one commit, 17.9 MB in 454 files (vercel/examples).

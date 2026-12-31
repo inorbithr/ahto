@@ -261,10 +261,12 @@ func init() {
 // count and not a time, so that one blob gives the same rows on every machine.
 var parseChecks = func(n int) uint64 { return 2000 + uint64(n)/8 } //nolint:gosec // G115: a length
 
-// parseHeld is how many bytes tree-sitter may hold for a source of n bytes. Of 168,000 real files in 18 languages the
-// nearest one, minified JavaScript, held 80 MB for 719 kB, under a third of this, and the most any file held was 149 MB for
-// 2.8 MB (2026-12-30). A parse worker is counted with 256 MB (lake.ParseWorkerBytes).
-var parseHeld = func(n int) int64 { return 80<<20 + 256*int64(n) }
+// parseHeld is how many bytes tree-sitter may hold for a source of n bytes: 592 MB for the 4 MB that lake.parse.max_bytes lets
+// in. The nearest of 503 real files of 0.4 to 4 MB, minified bundles, compiled asm.js and tables of numbers, held 325 MB for
+// 2.7 MB, 125 bytes a byte and 79 % of this; it has the rows it had with twice the limit, as they all do (2026-12-31). Of
+// 168,000 ordinary files the nearest held 80 MB for 719 kB, under half of this. A parse worker is counted with 256 MB
+// (lake.ParseWorkerBytes).
+var parseHeld = func(n int) int64 { return 80<<20 + 128*int64(n) }
 
 // treeHeld is how many bytes tree-sitter may hold for a tree of which the caller takes n named nodes: 96 MB for 300,000. Of
 // 152,000 real files none with up to 600,000 nodes, named or not, held more than 59 MB, and the one file that held more
