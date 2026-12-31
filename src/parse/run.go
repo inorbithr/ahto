@@ -606,7 +606,7 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 		workers, rule = small, "small run"
 	}
 	log.Info().Int("workers", workers).Int("procs", runtime.GOMAXPROCS(0)).Uint64("host_memory", lake.HostMemory()).
-		Int64("go_memory_limit", rtdebug.SetMemoryLimit(-1)).Str("chosen_by", rule).Int("source_files", len(todo)).
+		Int64("go_memory_limit", rtdebug.SetMemoryLimit(-1)).Bool("gives_trees_back", GivesBack()).Str("chosen_by", rule).Int("source_files", len(todo)).
 		Msg("parse: workers")
 	jobs := make(chan job, 4*workers)
 	inFlight := newBudget(set.MaxBytes)

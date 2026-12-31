@@ -72,12 +72,31 @@ typedef struct { const char *s; uint32_t n; uint64_t checks; const int32_t *stop
 // small blocks of their own, which are not counted.
 static __thread int64_t ahto_held;
 
+// ahto_top is the most ahto_held was since the parse began.
+static __thread int64_t ahto_top;
+
+// The Linux release links mimalloc over the C library's allocator, and mimalloc keeps the pages of a tree that was
+// freed for the thread that made it: 920 MB of a JavaScript file of 4 MB, still there while ahto makes its own copy
+// (2026-12-31). mi_collect gives them back in under 10 ms. The symbol is weak: other builds have no mimalloc.
+#ifdef __linux__
+extern void mi_collect(_Bool force) __attribute__((weak));
+static bool ahto_ts_collects(void) { return mi_collect != NULL; }
+static void ahto_ts_collect(int64_t least) {
+	if (ahto_top >= least && mi_collect != NULL) mi_collect(true);
+	ahto_top = 0;
+}
+#else
+static bool ahto_ts_collects(void) { return false; }
+static void ahto_ts_collect(int64_t least) { (void)least; }
+#endif
+
 static void *ahto_got(void *p, size_t n) {
 	if (p == NULL && n > 0) { // as tree-sitter's own functions do
 		fprintf(stderr, "tree-sitter failed to allocate %zu bytes", n);
 		abort();
 	}
 	if (p != NULL) ahto_held += (int64_t)ahto_size(p);
+	if (ahto_held > ahto_top) ahto_top = ahto_held;
 	return p;
 }
 static void *ahto_malloc(size_t n) { return ahto_got(malloc(n), n); }
@@ -131,7 +150,7 @@ static bool ahto_ts_progress(TSParseState *st) {
 // reads the source only during the call and the tree keeps no pointer to it.
 static TSTree *ahto_ts_parse(TSParser *p, const char *s, uint32_t n, uint64_t checks, int64_t most, const int32_t *stop) {
 	ahto_job j = {s, n, checks, stop, 0, 0, most};
-	ahto_held = 0;
+	ahto_held = ahto_top = 0;
 	TSInput in = {&j, ahto_ts_read, 0, NULL};
 	TSParseOptions o = {&j, ahto_ts_progress};
 	TSTree *t = ts_parser_parse_with_options(p, NULL, in, o);
@@ -251,6 +270,12 @@ var parseHeld = func(n int) int64 { return 80<<20 + 256*int64(n) }
 // 152,000 real files none with up to 600,000 nodes, named or not, held more than 59 MB, and the one file that held more
 // than 96 MB had 909,000 (2026-12-30).
 func treeHeld(n int) int64 { return 32<<20 + 224*int64(n) }
+
+// GivesBack is whether this build gives the memory of a large syntax tree back to the system as soon as it is freed.
+func GivesBack() bool { return bool(C.ahto_ts_collects()) }
+
+// giveBack does so for the parse that this thread made last, when tree-sitter held 32 MB or more for it.
+func giveBack() { C.ahto_ts_collect(32 << 20) }
 
 // parseSource parses src with p in one cgo call, or returns nil when it takes more than
 // parseChecks or parseHeld allows, more than treeHeld for a caller that takes most nodes (0: any number), or stop is set (parseClock). p must then be closed, not used again: stopped while it

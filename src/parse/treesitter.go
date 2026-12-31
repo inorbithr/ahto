@@ -307,9 +307,12 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	if p == nil {
 		return nil
 	}
+	runtime.LockOSThread() // for giveBack
+	defer runtime.UnlockOSThread()
 	tree := parseSource(p, in, o.MaxNodes, o.clock)
 	if tree == nil {
 		p.Close()
+		giveBack()
 		return stopped(o, t0)
 	}
 	g.put(p)
@@ -388,6 +391,7 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 func copyTree(g *grammar, tree *ts.Tree, hasErr bool, size int32, most int, stop *int32) *tsTree {
 	recs, buf := flatten(tree.RootNode(), hasErr, stop)
 	tree.Close()
+	giveBack()
 	defer putRecs(buf)
 	if recs == nil || most > 0 && moreNamed(recs, most) {
 		return nil
