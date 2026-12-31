@@ -73,8 +73,8 @@ is a Go module pinned to a tag.
 | `syntax_nodes` | node of the raw syntax tree; the `syntax_tree` view gives each node its index, parent and offsets |
 
 One parse has a limit of parser work that grows with the size of the file, far above what real code
-needs, and so have the rows made of a file. The work on a file over 64 KB ends after 20 seconds; the
-slowest of 171,000 real files took 0.6. The memory of the parser has such a limit too, so a larger `lake.parse.max_bytes` also lets one
+needs, and so have the rows made of a file. The work on one file ends after 20 seconds, on one of up
+to 64 KB after 5; the slowest of 171,000 real files took 0.6 and 0.05. The memory of the parser has such a limit too, so a larger `lake.parse.max_bytes` also lets one
 file take more memory. The code in a file may be nested 130,000 levels deep, three times the deepest
 file we found in the history of large public repositories. A file over a limit, such as some unfinished or damaged ones, is recorded as a syntax error with no rows, and
 the parse goes on with the next file.
