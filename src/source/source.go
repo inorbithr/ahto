@@ -113,6 +113,7 @@ type Server struct {
 	// GetFile, by the snapshot and the logins files they were read from (Server.file).
 	flights flights
 	kept    *lru
+	bigScan *lru // the last code scan too heavy for kept: scanned whole, linux takes 12 s
 	// clock is the time the upkeep of a posture is measured at; nil is time.Now (tests set it).
 	clock func() time.Time
 	// codeIndexes are the code indexes of Search (codeindex.go), by repository and commit,
@@ -247,7 +248,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
+		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, bigScan: newWholeLRU(1, bigScanBytes), kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries:   make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
 		manifests: make(chan struct{}, 2), codeScans: make(chan struct{}, 1), syntax: make(chan struct{}, 1), pasts: make(chan struct{}, 2), placeWait: 30 * time.Second, syntaxNodes: maxSyntaxNodes,
 		reads: semaphore.NewWeighted(wholeBytes), sends: semaphore.NewWeighted(wholeBytes), sendTime: sendTime,

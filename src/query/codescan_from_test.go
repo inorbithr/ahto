@@ -155,7 +155,7 @@ func TestCodeFilesHoldNoRoomForVendoredFiles(t *testing.T) {
 }
 
 // TestScanCodeStopsAtItsFindings checks that a scan of many files full of findings ends soon after the most it lists, and says so:
-// the check of the code is then never good.
+// the repository then needs attention and has no A.
 func TestScanCodeStopsAtItsFindings(t *testing.T) {
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "a.py", strings.Repeat("eval(a)\n", 50), "first")
@@ -179,9 +179,15 @@ func TestScanCodeStopsAtItsFindings(t *testing.T) {
 	if n := len(cs.Findings); !cs.Truncated || n < query.MaxCodeFindings || n > query.MaxCodeFindings*5/4 {
 		t.Errorf("%d findings, truncated %v; want about %d and true", n, cs.Truncated, query.MaxCodeFindings)
 	}
-	c := query.CodeCheckForTest((&query.Analysis{}).WithCode(cs))
-	if c.Level != query.LevelWatch || !strings.Contains(c.Why, "stopped at its bound") {
-		t.Errorf("the check of a scan that was cut: %+v", c)
+	a, facts := (&query.Analysis{}).WithCode(cs), query.PostureFacts{Feeds: query.FeedSynced}
+	p := query.PostureOf(a, facts)
+	if p.Grade != "unknown" || !strings.Contains(p.Reason, "stopped at its bound") || p.Status != query.StatusNeedsAttention || p.Driver != query.CheckCode {
+		t.Errorf("a scan that was cut: grade %s, %s, %s by %s", p.Grade, p.Reason, p.Status, p.Driver)
+	}
+	cs.Truncated = false
+	whole := query.PostureOf(a, facts)
+	if whole.Grade != "A" || !reflect.DeepEqual(whole.Checks[0], p.Checks[0]) {
+		t.Errorf("the same scan, whole: grade %s, %s, %+v; want A and %+v", whole.Grade, whole.Reason, whole.Checks[0], p.Checks[0])
 	}
 }
 

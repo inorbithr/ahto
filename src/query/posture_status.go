@@ -116,6 +116,12 @@ func PostureOf(a *Analysis, f PostureFacts) Posture {
 	p.Grade, p.Reason = a.Grade()
 	p.Grade, p.Reason = FeedGrade(p.Grade, p.Reason, f.Feeds, f.FeedsAt)
 	p.Checks = []PostureCheck{findingsCheck(a, p.Grade, p.Reason, f), codeCheck(a), maintenanceCheck(f.Upkeep), ownershipCheck(f.Upkeep), feedsCheck(f)}
+	if a.Code != nil && a.Code.Truncated { // after findingsCheck, whose words are about packages
+		p.Reason += "; the code scan stopped at its bound"
+		if p.Grade == "A" {
+			p.Grade = "unknown" // what was not read may hold a secret
+		}
+	}
 	counts := map[CheckLevel]int{}
 	for _, c := range p.Checks {
 		counts[c.Level]++

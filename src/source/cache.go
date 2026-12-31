@@ -25,6 +25,9 @@ const cacheEntries = 1024
 // sync that found nothing new, a crawl of another repository) reads none of them again.
 const keptEntries = 1024
 
+// bigScanBytes holds the largest code scan: query.MaxCodeFindings and what its workers still had.
+const bigScanBytes = 48 << 20
+
 // lru is a cache of answers that drops the least recently used, past n entries or past
 // bytes of memory together (bytes of 0 or less: no byte bound; answer_memory, RFC 0043).
 type lru struct{ c *lrucache.Cache[any] }

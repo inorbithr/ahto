@@ -459,3 +459,27 @@ func TestCodeScanKeepsTheHeadsFiles(t *testing.T) {
 		t.Error("the scan of an older commit took the place of the head's files")
 	}
 }
+
+// TestCodeScanTooHeavyForKept checks that a scan the cache of answers refuses is still made once.
+func TestCodeScanTooHeavyForKept(t *testing.T) {
+	f, _ := postureGradedFixture(t, map[string]string{"a.py": strings.Repeat("eval(a)\n", 50)})
+	f.srv.kept = newLRU(keptEntries, 100_000)
+	row := f.srv.peek().live[0]
+	head, err := f.srv.peek().repos[row.RepoID].Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func() *query.CodeScan {
+		cs, err := f.srv.Security().codeScan(t.Context(), row.RepoID, head, false, false, nil)
+		if err != nil || len(cs.Findings) != 50 {
+			t.Fatalf("%+v, %v", cs, err)
+		}
+		return cs
+	}
+	if one := scan(); one != scan() {
+		t.Error("the second question scanned again")
+	}
+	if full := sizeOf(&query.CodeScan{Findings: make([]query.Finding, query.MaxCodeFindings*5/4)}); full > bigScanBytes {
+		t.Errorf("the largest scan weighs %d bytes, more than its cache", full)
+	}
+}

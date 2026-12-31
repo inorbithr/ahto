@@ -150,7 +150,11 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 		return nil, err
 	}
 	key := "security.code\x00" + r.Row.RepoID + "\x00" + string(commit)
-	if v, ok := x.s.kept.get(key); ok {
+	v, ok := x.s.kept.get(key)
+	if !ok {
+		v, ok = x.s.bigScan.get(key)
+	}
+	if ok {
 		cs := v.(*query.CodeScan)
 		for _, f := range cs.Findings {
 			if emit == nil {
@@ -184,7 +188,12 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 			keptCode.Add(r.Row.RepoID, files)
 		}
 		return cs, nil
-	}, func(v any) { x.s.kept.add(key, v) })
+	}, func(v any) {
+		x.s.kept.add(key, v)
+		if _, ok := x.s.kept.get(key); !ok {
+			x.s.bigScan.add(key, v)
+		}
+	})
 	if !started {
 		st.users.Done()
 	}
@@ -192,7 +201,7 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 	if emit != nil {
 		follow = func(v any) error { return emit(v.(query.Finding)) }
 	}
-	v, err := f.wait(ctx, r.Row.DisplayName+" at "+string(commit)[:12], follow)
+	v, err = f.wait(ctx, r.Row.DisplayName+" at "+string(commit)[:12], follow)
 	if warmUp && !started && errors.Is(err, errReadBusy) {
 		return x.codeScan(ctx, repo, commit, cachedOnly, warmUp, emit)
 	}
