@@ -135,10 +135,11 @@ type Server struct {
 	//
 	// syntax is the place for a file's syntax tree that GetSyntax has to read or parse: a tree takes many times the size
 	// of its file, so an answer has at most syntaxNodes nodes.
-	// pasts is the places for calls that read the versions of files through the history: introduced_by and GetBlame.
-	manifests, codeScans, syntax, pasts chan struct{}
-	placeWait                           time.Duration
-	syntaxNodes                         int64
+	// pasts is the places for introduced_by, which reads the versions of files through the history, blames those for
+	// GetBlame. A search through a long history takes many times as long as a blame, which must not wait behind it.
+	manifests, codeScans, syntax, pasts, blames chan struct{}
+	placeWait                                   time.Duration
+	syntaxNodes                                 int64
 	// reads and sends are the budgets of bytes for large files that callers read whole (wholeFile). sendTime is how long a
 	// client of /raw may take for one.
 	reads, sends *semaphore.Weighted
@@ -250,7 +251,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, bigScan: newWholeLRU(1, bigScanBytes), kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries:   make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
-		manifests: make(chan struct{}, 2), codeScans: make(chan struct{}, 1), syntax: make(chan struct{}, 1), pasts: make(chan struct{}, 2), placeWait: 30 * time.Second, syntaxNodes: maxSyntaxNodes,
+		manifests: make(chan struct{}, 2), codeScans: make(chan struct{}, 1), syntax: make(chan struct{}, 1), pasts: make(chan struct{}, 2), blames: make(chan struct{}, 2), placeWait: 30 * time.Second, syntaxNodes: maxSyntaxNodes,
 		reads: semaphore.NewWeighted(wholeBytes), sends: semaphore.NewWeighted(wholeBytes), sendTime: sendTime,
 		turns: newTurns(s.Limits.QueryBytes(lake.HostMemory())), holdLimit: holdLimit, usesFirst: usesFirst}
 	srv.pulls.start(ctx)

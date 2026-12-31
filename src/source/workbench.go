@@ -353,7 +353,7 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 		if err != nil {
 			return nil, err
 		}
-		done, err := s.place(ctx, s.pasts, false)
+		done, err := s.place(ctx, s.blames, false)
 		if err != nil {
 			return nil, err
 		}

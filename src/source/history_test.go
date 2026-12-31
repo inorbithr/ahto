@@ -214,8 +214,8 @@ func TestHistoryBuiltins(t *testing.T) {
 	}
 }
 
-// TestHistoryReadsAreBounded: introduced_by counts the matches of a pattern without a list of them, it and GetBlame wait for a
-// place, and a .mailmap that is too large maps nothing. Not parallel: it counts what the process allocates.
+// TestHistoryReadsAreBounded: introduced_by counts the matches of a pattern without a list of them, it and GetBlame each wait for
+// a place of their own, and a .mailmap that is too large maps nothing. Not parallel: it counts what the process allocates.
 func TestHistoryReadsAreBounded(t *testing.T) {
 	w := gittest.Init(t)
 	const size = 4 << 20
@@ -244,6 +244,10 @@ func TestHistoryReadsAreBounded(t *testing.T) {
 		t.Errorf("a file of %d bytes took %d", size, took)
 	}
 	f.srv.placeWait = 10 * time.Millisecond
+	blame := func(path string) error {
+		_, err := f.srv.blame(t.Context(), &sourcev1.GetBlameRequest{Path: path})
+		return err
+	}
 	for range cap(f.srv.pasts) {
 		f.srv.pasts <- struct{}{}
 	}
@@ -251,7 +255,19 @@ func TestHistoryReadsAreBounded(t *testing.T) {
 	if _, err := runTool(t, f, "introduced_by", args); err == nil || !strings.Contains(err.Error(), "try again") {
 		t.Errorf("introduced_by without a place: %v", err)
 	}
-	if _, err := f.srv.blame(t.Context(), &sourcev1.GetBlameRequest{Path: "large.txt"}); !errors.Is(err, errReadBusy) {
+	if err := blame("large.txt"); err != nil {
+		t.Errorf("a blame while the places of introduced_by are taken: %v", err)
+	}
+	for range cap(f.srv.pasts) {
+		<-f.srv.pasts
+	}
+	for range cap(f.srv.blames) {
+		f.srv.blames <- struct{}{}
+	}
+	if err := blame("a.txt"); !errors.Is(err, errReadBusy) {
 		t.Errorf("blame without a place: %v", err)
+	}
+	if rows, err := runTool(t, f, "introduced_by", args); err != nil || len(rows) != 1 {
+		t.Errorf("introduced_by while the places of the blames are taken: %v, %v", rows, err)
 	}
 }
