@@ -63,6 +63,10 @@ func TestParseTime(t *testing.T) {
 func TestParseTimeOfTheWalks(t *testing.T) {
 	old, most, turns := parseTime, sourcesAtOnce, sourceTurns
 	t.Cleanup(func() { parseTime, sourcesAtOnce, sourceTurns = old, most, turns })
+	parseTime = 500 * time.Millisecond // a quarter of it for a small source
+	if r := Parse(Language, []byte("package a\n\nvar x = "+strings.Repeat("!", 60000)+"1\n"), Options{Nodes: true}); r.Status != lake.ParseSyntaxError || len(r.Nodes) != 0 || r.Duration > 3*time.Second {
+		t.Errorf("a small source: %s after %s, %d nodes", r.Status, r.Duration, len(r.Nodes))
+	}
 	const together = 128 << 10
 	other := []byte("package a\n" + strings.Repeat("var a = b\n", 7000))
 	for _, c := range []struct {

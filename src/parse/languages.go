@@ -141,12 +141,16 @@ func parseWait(ctx context.Context, wait time.Duration, lang string, src []byte,
 	return parseTimely(lang, src, o), nil
 }
 
-// parseTime ends the work on a source over parseTimed bytes that is slow within its other limits, from its parse to its last
-// row: error recovery can cost more with every token, and a walk more with every level. The largest real files take a
-// fraction of a second, so the time decides for no file that is only large.
+// parseTime ends the work on a source that is slow within its other limits, from its parse to its last row: error recovery
+// can cost more with every token, and a walk more with every level. One of up to parseSmall bytes has a quarter of it, one of
+// up to parseUntimed is never slow. Of 171,487 real files the slowest took 0.57 s, of those up to parseSmall 0.054 s
+// (2026-12-31), so the time decides for no file that is only large, also on a small machine that is busy.
 var parseTime = 20 * time.Second
 
-const parseTimed = 64 << 10
+const (
+	parseSmall   = 64 << 10
+	parseUntimed = 4 << 10
+)
 
 // overLimit is what extractor.tick and extractor.row panic with; parseTimely recovers it.
 type overLimit struct{}
@@ -156,11 +160,15 @@ type clock = *int32
 
 // startClock is the clock of a source of n bytes. The caller calls done at the end.
 func startClock(n int) (c clock, done func()) {
-	if n <= parseTimed {
+	if n <= parseUntimed {
 		return nil, func() {}
 	}
+	most := parseTime
+	if n <= parseSmall {
+		most /= 4
+	}
 	c = new(int32)
-	timer := time.AfterFunc(parseTime, func() { atomic.StoreInt32(c, 1) })
+	timer := time.AfterFunc(most, func() { atomic.StoreInt32(c, 1) })
 	return c, func() { timer.Stop() }
 }
 
