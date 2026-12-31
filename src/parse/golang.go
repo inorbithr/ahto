@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"bytes"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -335,6 +336,172 @@ func moreTokens(src []byte, most int) bool {
 		}
 	}
 	return true
+}
+
+// goLevels is a bound of how many levels deep the tree of src is, or most when it is more: a level takes a token, and what a
+// comma or semicolon ends is not around what follows it. So it counts the tokens since the last of them, for each open bracket,
+// and every else, as the if behind it has semicolons of its own and still stands inside.
+// It may be too high, never too low by more than the few tokens that stand before a bracket. It reads the bytes itself: with
+// go/scanner it took a quarter of a parse's time (2026-12-31).
+func goLevels(src []byte, most int) int {
+	type open struct {
+		by byte // the bracket that ends it
+		n  int  // the tokens in it since its last comma or semicolon
+	}
+	opens := append(make([]open, 0, 32), open{})
+	in, n, deepest := &opens[0], 0, 0
+	ends := false   // whether a line break behind the last token may be a semicolon
+	var word []byte // the last token, when it is a word
+	for i := 0; i < len(src); {
+		c := src[i]
+		switch goBytes[c] {
+		case goSpace:
+			i++
+			continue
+		case goWord:
+			from := i
+			for i++; i < len(src) && goBytes[src[i]] == goWord; i++ {
+			}
+			word, ends = src[from:i], true
+			if bytes.HasSuffix(word, []byte("else")) { // also right behind a number
+				n++ // for good: it is in no bracket's count
+			}
+			if c <= '9' { // a number, with others behind each i and with a name or a keyword behind the last
+				more := 1 + bytes.Count(word, []byte("i"))
+				in.n += more
+				n += more
+			}
+		case goLine:
+			i++
+			if ends && (word == nil || endsLine(word)) {
+				n -= in.n
+				in.n, ends = 0, false
+			}
+			continue
+		case goQuote:
+			i = quoted(src, i)
+			word, ends = nil, true
+		case goEnd: // , ;
+			i++
+			ends = false
+			n -= in.n
+			in.n = 0
+			continue
+		case goClose:
+			i++
+			word, ends = nil, true
+			if c == in.by { // the bracket stays a token of what it stands in
+				n -= in.n
+				opens = opens[:len(opens)-1]
+				in = &opens[len(opens)-1]
+				continue
+			}
+		case goOpen:
+			i++
+			ends = false
+			in.n++
+			n++
+			if deepest = max(deepest, n); deepest >= most {
+				return most
+			}
+			by := c + 2 // of [ and {
+			if c == '(' {
+				by = ')'
+			}
+			opens = append(opens, open{by: by})
+			in = &opens[len(opens)-1]
+			continue
+		default:
+			if c == '/' && i+1 < len(src) && (src[i+1] == '/' || src[i+1] == '*') {
+				i = comment(src, i)
+				continue
+			}
+			i++
+			ends = false
+		}
+		in.n++
+		n++
+		if deepest = max(deepest, n); deepest >= most {
+			return most
+		}
+	}
+	return deepest
+}
+
+// The kinds of byte that goLevels tells apart; any other is a token, also each byte of a letter that is not ASCII.
+const (
+	goSpace = iota + 1
+	goLine
+	goWord
+	goQuote
+	goEnd
+	goOpen
+	goClose
+)
+
+var goBytes = func() (k [256]uint8) {
+	for c := range k {
+		if c == '_' || '0' <= c && c <= '9' || 'a' <= c|0x20 && c|0x20 <= 'z' {
+			k[c] = goWord
+		}
+	}
+	for kind, all := range map[uint8]string{goSpace: " \t\r", goLine: "\n", goQuote: "\"'`", goEnd: ",;", goOpen: "([{", goClose: ")]}"} {
+		for i := range len(all) {
+			k[all[i]] = kind
+		}
+	}
+	return k
+}()
+
+// endsLine is whether the word b, a name, a keyword or a number, ends a line for sure: a number does when it is only digits.
+func endsLine(b []byte) bool {
+	if b[0] > '9' {
+		return !token.IsKeyword(string(b))
+	}
+	hex := len(b) > 2 && b[1] == 'x'
+	if hex {
+		b = b[2:]
+	}
+	for _, c := range b {
+		if c != '_' && (c < '0' || c > '9') && (!hex || c|0x20 < 'a' || c|0x20 > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// quoted is where the literal ends that starts at i: a string and a character end with their line at the latest.
+func quoted(src []byte, i int) int {
+	q := src[i]
+	if q == '`' {
+		if n := bytes.IndexByte(src[i+1:], q); n >= 0 {
+			return i + n + 2
+		}
+		return len(src)
+	}
+	for i++; i < len(src) && src[i] != '\n'; i++ {
+		switch src[i] {
+		case q:
+			return i + 1
+		case '\\':
+			if i+1 < len(src) && src[i+1] != '\n' {
+				i++
+			}
+		}
+	}
+	return i
+}
+
+// comment is where the comment ends that starts at i, before its line break.
+func comment(src []byte, i int) int {
+	end, more := "\n", 0
+	if src[i+1] == '*' {
+		end, more = "*/", 2
+	}
+	if n := bytes.Index(src[i+2:], []byte(end)); n >= 0 {
+		return i + 2 + n + more
+	}
+	return len(src)
 }
 
 // nodes walks the tree in preorder, as ast.Inspect visits it. Over most nodes (0: any number) it keeps none.

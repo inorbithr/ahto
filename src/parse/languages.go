@@ -3,7 +3,9 @@ package parse
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -100,6 +102,12 @@ func ParserOf(lang string) string {
 // of times its source while it is made, and every worker of a run holds one.
 const freeSource = 64 << 10
 
+// levelBytes is what one level of a nested Go source counts for its turn, as bytes of source: go/parser and the walks over its
+// tree call themselves for each level, with up to 1.4 KB of stack (2026-12-31). The deepest source that go/parser takes goes
+// alone with 4 GiB of memory. The other languages need a quarter of that, which is less than tree-sitter may hold for the same
+// source (parseHeld) and has given back by then.
+const levelBytes = 24
+
 var (
 	sourcesAtOnce = sourcesFor(lake.HostMemory())
 	sourceTurns   = semaphore.NewWeighted(sourcesAtOnce)
@@ -123,8 +131,12 @@ var ErrBusy = errors.New("parse: other large sources are being parsed")
 
 // parseWait is Parse for a caller that waits for its turn as long as ctx, and at most wait (0: any time).
 func parseWait(ctx context.Context, wait time.Duration, lang string, src []byte, o Options) (*Result, error) {
-	if len(src) > freeSource {
-		n, turn := min(int64(len(src)), sourcesAtOnce), ctx
+	n := int64(len(src))
+	if lang == Language && n*levelBytes > freeSource {
+		n = max(n, int64(goLevels(src, int(sourcesAtOnce/levelBytes)))*levelBytes)
+	}
+	if n > freeSource {
+		n, turn := min(n, sourcesAtOnce), ctx
 		if wait > 0 {
 			var cancel context.CancelFunc
 			turn, cancel = context.WithTimeout(ctx, wait)
@@ -138,7 +150,32 @@ func parseWait(ctx context.Context, wait time.Duration, lang string, src []byte,
 		}
 		defer sourceTurns.Release(n)
 	}
-	return parseTimely(lang, src, o), nil
+	return parseApart(lang, src, o), nil
+}
+
+// parseApart is parseTimely on a goroutine of its own, for a source that is not very small: the stack of a deep one ends with
+// it, before its turn is given back. A worker's own stack would stay as large through the files that follow; one of up to
+// parseUntimed bytes takes a few MB at most.
+func parseApart(lang string, src []byte, o Options) (res *Result) {
+	if len(src) <= parseUntimed {
+		return parseTimely(lang, src, o)
+	}
+	var failed any
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			if r := recover(); r != nil {
+				failed = fmt.Sprintf("%v\n%s", r, debug.Stack())
+			}
+		}()
+		res = parseTimely(lang, src, o)
+	}()
+	<-done
+	if failed != nil {
+		panic(failed) // where the caller of parseTimely would meet it
+	}
+	return res
 }
 
 // parseTime ends the work on a source that is slow within its other limits, from its parse to its last row: error recovery
