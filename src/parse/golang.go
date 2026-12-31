@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/inorbithr/ahto/src/internal/words"
@@ -341,37 +342,87 @@ func moreTokens(src []byte, most int) bool {
 // goLevels is an estimate of how many levels deep the tree of src is, or most when it is more: a level takes a token, and what a
 // comma or semicolon ends is not around what follows it. So it counts the tokens since the last of them, for each open bracket,
 // and for good what stays open past them: a statement or a type with a body of its own, also when its brace is missing, an else
-// and a label in front of another one.
+// and a label in front of another one. Behind an error go/parser may take a separator for what it misses and go one level down:
+// a name behind a dot, say. So nothing ends any more behind a separator or a bracket's end that no Go file has there, and a list
+// in front of a colon counts until its bracket ends, as a table's rows look the same.
 // It is mostly too high, and may be too low for a form it does not know; that file then counts by its bytes alone. It reads the
 // bytes itself, each once: with go/scanner it took a quarter of a parse's time (2026-12-31).
 func goLevels(src []byte, most int) int {
 	type open struct {
 		by byte // the bracket that ends it
 		n  int  // the tokens in it since its last comma or semicolon
+
+		list  bool // behind a colon, a name and a comma
+		lists int  // the colons behind such a list
 	}
 	opens := append(make([]open, 0, 32), open{})
 	in, n, deepest := &opens[0], 0, 0
-	ends := false   // whether a line break behind the last token may be a semicolon
-	var word []byte // the last token, when it is a word
-	label := 0      // 1 behind a colon, 2 behind a colon and a name
-	for i := 0; i < len(src); {
+	ends := false // whether a line break behind the last token may be a semicolon
+	// What the last token wants behind it: 0 nothing, 1 any other but the end of a line or a block (... and x.(type)), 2 any other,
+	// 3 an opening square bracket (map), 4 a string (the dot of an import).
+	wants := 0
+	after := byte(0) // the last token, when it is a separator, a colon or an opening bracket
+	broken := false  // whether a token stood where valid Go has none: then nothing ends any more
+	var word []byte  // the last token, when it is a word and ends is true
+	number := -1     // where the last number ended
+	label := 0       // 1 behind a colon, 2 behind a colon and a name
+	i := 0
+	if bytes.HasPrefix(src, []byte("\ufeff")) { // the scanner leaves it out
+		i = len("\ufeff")
+	}
+	for i < len(src) {
 		c := src[i]
-		switch goBytes[c] {
+		kind := goBytes[c]
+		if kind == goRune && nameEnd(src, i, true) > i {
+			kind = goWord
+		}
+		switch kind {
 		case goSpace:
 			i++
 			continue
 		case goWord:
 			from := i
-			for i++; i < len(src) && goBytes[src[i]] == goWord; i++ {
+			for ; i < len(src) && goBytes[src[i]] == goWord; i++ {
+			}
+			if i < len(src) && src[i] >= utf8.RuneSelf && c > '9' {
+				i = nameEnd(src, i, c >= utf8.RuneSelf)
 			}
 			word, ends = src[from:i], true
-			if staysOpen(word) {
+			broken = broken || wants > 2
+			key := word
+			if c <= '9' {
+				if key = nil; i == len(src) || src[i] < utf8.RuneSelf || nameEnd(src, i, true) == i {
+					key = keywordBehind(word)
+				}
+			}
+			wants, after = 0, 0
+			switch string(key) {
+			case "if", "for", "switch": // a semicolon may be next
 				n++ // for good: it is in no bracket's count
+			case "else", "interface", "select", "struct":
+				n++
+				wants = 2
+			case "func":
+				if n++; in.n > 0 { // in an expression or a type it takes twice the stack
+					n++
+				}
+				wants = 2
+			case "type":
+				wants = 1
+			case "map":
+				wants = 3
+			case "case", "chan", "const", "defer", "go", "goto", "import", "package", "range", "var":
+				wants = 2
 			}
-			if label == 1 {
-				label = 2
-			}
-			if c <= '9' { // a number, with others behind each i and with a name or a keyword behind the last
+			if c > '9' {
+				if label == 1 {
+					label = 2
+				}
+				if string(word) == "e" && number >= 0 && number == from-1 && src[number] == '.' {
+					number = i // 1.e
+				}
+			} else { // a number, with others behind each i and with a name or a keyword behind the last
+				number = i
 				more := 1 + bytes.Count(word, []byte("i"))
 				in.n += more
 				n += more
@@ -379,32 +430,42 @@ func goLevels(src []byte, most int) int {
 		case goLine:
 			i++
 			if ends && (word == nil || endsLine(word)) {
-				n -= in.n
-				in.n, label = 0, 0
+				label, in.list, after = 0, false, ';'
+				if !broken {
+					n -= in.n
+					in.n = 0
+				}
 			}
 			ends = false // of a word that ends no line the next break reads nothing again
 			continue
 		case goQuote:
 			i = quoted(src, i)
-			word, ends = nil, true
+			broken = broken || wants == 3
+			word, ends, wants, after = nil, true, 0, 0
 		case goEnd: // , ;
 			i++
-			ends, label = false, 0
-			n -= in.n
-			in.n = 0
+			in.list = c == ',' && (in.list || label == 2)
+			broken = broken || wants > 1 || wants == 1 && c == ';' || misplaced(c, after)
+			word, ends, wants, label, after = nil, false, 0, 0, c
+			if !broken {
+				n -= in.n
+				in.n = 0
+			}
 			continue
 		case goClose:
 			i++
-			word, ends = nil, true
-			if c == in.by { // the bracket stays a token of what it stands in
-				n -= in.n
+			broken = broken || wants > 1 || wants == 1 && c == '}' || misplaced(c, after) || c != in.by && len(opens) > 1
+			word, ends, wants, after = nil, true, 0, 0
+			if c == in.by && !broken { // the bracket stays a token of what it stands in
+				n -= in.n + in.lists
 				opens = opens[:len(opens)-1]
 				in = &opens[len(opens)-1]
 				continue
 			}
 		case goOpen:
 			i++
-			ends = false
+			broken = broken || wants > 3 || wants == 3 && c != '['
+			word, ends, wants, after = nil, false, 0, c
 			in.n++
 			n++
 			if deepest = max(deepest, n); deepest >= most {
@@ -424,14 +485,34 @@ func goLevels(src []byte, most int) int {
 			}
 			i++
 			ends = false
+			behind := wants
+			broken = broken || behind > 2 || kind == goRune || kind == goNone || misplaced(c, after)
+			wants = 2
+			if c == '.' && (after != 0 || behind > 0 && src[i-2] != '.') && (i == len(src) || src[i] != '.' && src[i]-'0' > 9) {
+				wants = 4 // no part of ... or of a number, so an import's
+			}
+			after = 0
+			switch {
+			case c == ':' || c == '.' && i-1 == number && wholeNumber(src[:number], word):
+				wants = 0
+			case c == '+' || c == '-' || c == '.':
+				if wants == 2 && behind == 2 && endsWhole(src[:i], number) {
+					wants = 0
+					if c == '.' {
+						wants = 1
+					}
+				}
+			}
 			switch {
 			case c == ':' && (i == len(src) || src[i] != '='):
+				broken = broken || behind > 0
 				if label == 2 {
 					n++ // for good
+				} else if in.list {
+					in.lists++
+					n++
 				}
-				label = 1
-			case c >= 0x80 && label > 0: // in a name
-				label = 2
+				label, in.list, after = 1, false, c
 			default:
 				label = 0
 			}
@@ -445,24 +526,82 @@ func goLevels(src []byte, most int) int {
 	return deepest
 }
 
-// The kinds of byte that goLevels tells apart; any other is a token, also each byte of a letter that is not ASCII.
+// misplaced is whether valid Go never has the token c right behind after, a separator, a colon or an opening bracket; 0 is any other.
+func misplaced(c, after byte) bool {
+	switch c {
+	case ',', '/', '%', '=', '>', '|':
+		return after != 0
+	case ';':
+		return after == ',' || after == '(' || after == '['
+	case ':':
+		return after != 0 && after != '['
+	case ')':
+		return after == ':'
+	case ']':
+		return after == ';'
+	}
+	return false
+}
+
+// nameEnd is where the name ends that goes on at i, or when begins that starts there, with a letter that is not ASCII. It is i
+// when there is none.
+func nameEnd(src []byte, i int, begins bool) int {
+	for i < len(src) {
+		size := 1
+		if goBytes[src[i]] != goWord || begins {
+			var r rune
+			if r, size = utf8.DecodeRune(src[i:]); r < utf8.RuneSelf || !unicode.IsLetter(r) && (begins || !unicode.IsDigit(r)) {
+				break
+			}
+		}
+		i, begins = i+size, false
+	}
+	return i
+}
+
+// wholeNumber is whether the word b that src ends with is a number of digits alone, which a dot behind it ends: 1.
+func wholeNumber(src, b []byte) bool {
+	at := len(src) - len(b)
+	return b[0] <= '9' && (at == 0 || src[at-1] != '.') && endsLine(b)
+}
+
+// endsWhole is whether src ends with ++, -- or ..., which need nothing behind them. The first of their bytes may be the number's
+// that ends at number, right in front of them.
+func endsWhole(src []byte, number int) bool {
+	n := 2
+	if src[len(src)-1] == '.' {
+		n = 3
+	}
+	at := len(src) - n
+	if at < 0 || at == number || at > 0 && n == 3 && src[at-1] == '.' {
+		return false
+	}
+	return src[at] == src[len(src)-1] && src[at+1] == src[at]
+}
+
+// The kinds of byte that goLevels tells apart. goNone is no part of Go outside a literal, nor is a goRune that begins no letter.
 const (
-	goSpace = iota + 1
+	goNone = iota
+	goSpace
 	goLine
 	goWord
 	goQuote
 	goEnd
 	goOpen
 	goClose
+	goSign
+	goRune
 )
 
 var goBytes = func() (k [256]uint8) {
 	for c := range k {
 		if c == '_' || '0' <= c && c <= '9' || 'a' <= c|0x20 && c|0x20 <= 'z' {
 			k[c] = goWord
+		} else if c >= utf8.RuneSelf {
+			k[c] = goRune
 		}
 	}
-	for kind, all := range map[uint8]string{goSpace: " \t\r", goLine: "\n", goQuote: "\"'`", goEnd: ",;", goOpen: "([{", goClose: ")]}"} {
+	for kind, all := range map[uint8]string{goSpace: " \t\r", goLine: "\n", goQuote: "\"'`", goEnd: ",;", goOpen: "([{", goClose: ")]}", goSign: "+-*/%&|^<>=!~.:"} {
 		for i := range len(all) {
 			k[all[i]] = kind
 		}
@@ -470,21 +609,16 @@ var goBytes = func() (k [256]uint8) {
 	return k
 }()
 
-// staysOpen is whether the word b begins what a semicolon in it does not end. In a number it looks for one right behind it.
-func staysOpen(b []byte) bool {
-	switch string(b) {
-	case "if", "else", "for", "switch", "select", "func", "struct", "interface":
-		return true
-	}
-	if b[0] > '9' || endsLine(b) { // a name, or only digits
-		return false
-	}
-	for _, k := range []string{"if", "else", "for", "switch", "select", "func", "struct", "interface"} {
-		if len(b) > len(k) && string(b[len(b)-len(k):]) == k {
-			return true
+// keywordBehind is the keyword right behind the number at the start of the word b, or nothing.
+func keywordBehind(b []byte) []byte {
+	if !endsLine(b) { // not only digits
+		for t := token.BREAK; t <= token.VAR; t++ {
+			if k := t.String(); len(b) > len(k) && string(b[len(b)-len(k):]) == k {
+				return b[len(b)-len(k):]
+			}
 		}
 	}
-	return false
+	return nil
 }
 
 // endsLine is whether the word b, a name, a keyword or a number, ends a line for sure: a number does when it is only digits.

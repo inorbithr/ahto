@@ -103,8 +103,8 @@ func ParserOf(lang string) string {
 const freeSource = 64 << 10
 
 // levelBytes is what one level of a nested Go source counts for its turn, as bytes of source: go/parser and the walks over its
-// tree call themselves for each level, with up to 1.4 KB of stack (2026-12-31). The deepest source that go/parser takes goes
-// alone with 4 GiB of memory. The other languages need a quarter of that, which is less than tree-sitter may hold for the same
+// tree call themselves for each level, with up to 1.4 KB of stack (2026-12-31). A source that is as deep as go/parser takes it
+// goes alone with 4 GiB of memory, as far as the estimate finds its levels. The other languages need a quarter of that, which is less than tree-sitter may hold for the same
 // source (parseHeld) and has given back by then.
 const levelBytes = 24
 
@@ -114,7 +114,8 @@ var (
 )
 
 // sourcesFor is sourcesAtOnce with so much memory: 2 MiB with 4 GiB or less, or when it is not known. From 8 GiB on it is no
-// less than the source that a run holds anyway (lake.parse.max_bytes), so nothing waits there.
+// less than the source that a run holds anyway (lake.parse.max_bytes), so nothing waits there but a Go source of very many
+// levels.
 func sourcesFor(memory uint64) int64 {
 	return max(2<<20, int64(min(memory, 1<<50)>>11)) //nolint:gosec // at most 1<<39
 }
@@ -154,7 +155,7 @@ func parseWait(ctx context.Context, wait time.Duration, lang string, src []byte,
 }
 
 // parseApart is parseTimely on a goroutine of its own, for a source that is not very small: the stack of a deep one ends with
-// it, before its turn is given back. A worker's own stack would stay as large through the files that follow; one of up to
+// it, a moment after its turn, or with the collection that runs then; the next one takes such a stack first. A worker's own stack would stay as large through the files that follow; one of up to
 // parseUntimed bytes takes a few MB at most.
 func parseApart(lang string, src []byte, o Options) (res *Result) {
 	if len(src) <= parseUntimed {
