@@ -127,3 +127,6 @@ func LongestUseForTest(r *Repo) (n int) {
 	}
 	return n
 }
+
+// CodeCheckForTest is the check of a's code scan.
+func CodeCheckForTest(a *Analysis) PostureCheck { return codeCheck(a) }

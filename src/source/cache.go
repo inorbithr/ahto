@@ -11,6 +11,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/digest"
 	lrucache "github.com/inorbithr/ahto/src/internal/lru"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // cacheEntries is how many answers a state keeps. The answers of GetTree, GetFile,
@@ -58,6 +59,8 @@ func sizeOf(v any) int64 {
 		return int64(len(v))
 	case sizer:
 		return v.cacheSize()
+	case *query.CodeScan:
+		return unknownSize + findingsSize(v.Findings)
 	case []any:
 		var n int64
 		for _, e := range v {

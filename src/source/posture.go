@@ -48,19 +48,21 @@ func (a *analysis) cacheSize() int64 {
 			n += int64(len(path)) + 16
 		}
 	}
-	findings := func(fs []query.Finding) int64 {
-		var m int64
-		for _, f := range fs {
-			m += 512 + int64(len(f.Package))
-			for _, path := range f.Paths {
-				m += int64(len(path)) + 16
-			}
-		}
-		return m
-	}
-	n += findings(a.Findings)
+	n += findingsSize(a.Findings)
 	if a.Code != nil {
-		n += findings(a.Code.Findings)
+		n += findingsSize(a.Code.Findings)
+	}
+	return n
+}
+
+// findingsSize estimates the memory of fs, for the kept cache.
+func findingsSize(fs []query.Finding) int64 {
+	var n int64
+	for _, f := range fs {
+		n += 600 + int64(len(f.Package))
+		for _, path := range f.Paths {
+			n += int64(len(path)) + 16
+		}
 	}
 	return n
 }
