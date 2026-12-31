@@ -338,11 +338,12 @@ func moreTokens(src []byte, most int) bool {
 	return true
 }
 
-// goLevels is a bound of how many levels deep the tree of src is, or most when it is more: a level takes a token, and what a
+// goLevels is an estimate of how many levels deep the tree of src is, or most when it is more: a level takes a token, and what a
 // comma or semicolon ends is not around what follows it. So it counts the tokens since the last of them, for each open bracket,
-// and every else, as the if behind it has semicolons of its own and still stands inside.
-// It may be too high, never too low by more than the few tokens that stand before a bracket. It reads the bytes itself: with
-// go/scanner it took a quarter of a parse's time (2026-12-31).
+// and for good what stays open past them: a statement or a type with a body of its own, also when its brace is missing, an else
+// and a label in front of another one.
+// It is mostly too high, and may be too low for a form it does not know; that file then counts by its bytes alone. It reads the
+// bytes itself, each once: with go/scanner it took a quarter of a parse's time (2026-12-31).
 func goLevels(src []byte, most int) int {
 	type open struct {
 		by byte // the bracket that ends it
@@ -352,6 +353,7 @@ func goLevels(src []byte, most int) int {
 	in, n, deepest := &opens[0], 0, 0
 	ends := false   // whether a line break behind the last token may be a semicolon
 	var word []byte // the last token, when it is a word
+	label := 0      // 1 behind a colon, 2 behind a colon and a name
 	for i := 0; i < len(src); {
 		c := src[i]
 		switch goBytes[c] {
@@ -363,8 +365,11 @@ func goLevels(src []byte, most int) int {
 			for i++; i < len(src) && goBytes[src[i]] == goWord; i++ {
 			}
 			word, ends = src[from:i], true
-			if bytes.HasSuffix(word, []byte("else")) { // also right behind a number
+			if staysOpen(word) {
 				n++ // for good: it is in no bracket's count
+			}
+			if label == 1 {
+				label = 2
 			}
 			if c <= '9' { // a number, with others behind each i and with a name or a keyword behind the last
 				more := 1 + bytes.Count(word, []byte("i"))
@@ -375,15 +380,16 @@ func goLevels(src []byte, most int) int {
 			i++
 			if ends && (word == nil || endsLine(word)) {
 				n -= in.n
-				in.n, ends = 0, false
+				in.n, label = 0, 0
 			}
+			ends = false // of a word that ends no line the next break reads nothing again
 			continue
 		case goQuote:
 			i = quoted(src, i)
 			word, ends = nil, true
 		case goEnd: // , ;
 			i++
-			ends = false
+			ends, label = false, 0
 			n -= in.n
 			in.n = 0
 			continue
@@ -418,6 +424,17 @@ func goLevels(src []byte, most int) int {
 			}
 			i++
 			ends = false
+			switch {
+			case c == ':' && (i == len(src) || src[i] != '='):
+				if label == 2 {
+					n++ // for good
+				}
+				label = 1
+			case c >= 0x80 && label > 0: // in a name
+				label = 2
+			default:
+				label = 0
+			}
 		}
 		in.n++
 		n++
@@ -452,6 +469,23 @@ var goBytes = func() (k [256]uint8) {
 	}
 	return k
 }()
+
+// staysOpen is whether the word b begins what a semicolon in it does not end. In a number it looks for one right behind it.
+func staysOpen(b []byte) bool {
+	switch string(b) {
+	case "if", "else", "for", "switch", "select", "func", "struct", "interface":
+		return true
+	}
+	if b[0] > '9' || endsLine(b) { // a name, or only digits
+		return false
+	}
+	for _, k := range []string{"if", "else", "for", "switch", "select", "func", "struct", "interface"} {
+		if len(b) > len(k) && string(b[len(b)-len(k):]) == k {
+			return true
+		}
+	}
+	return false
+}
 
 // endsLine is whether the word b, a name, a keyword or a number, ends a line for sure: a number does when it is only digits.
 func endsLine(b []byte) bool {

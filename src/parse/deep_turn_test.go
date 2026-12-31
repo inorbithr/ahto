@@ -2,6 +2,9 @@ package parse
 
 import (
 	"bytes"
+	"fmt"
+	"go/ast"
+	"go/parser"
 	"go/scanner"
 	"go/token"
 	"math/rand/v2"
@@ -34,14 +37,16 @@ func nested(n int) map[string][]byte {
 		"functions": form("var x = ", "func(){ _ = ", "1", "}"),
 		"structs":   form("type T ", "struct{ a ", "int", "}"),
 		"else":      form("func f() { ", "if a; b {} else ", "{} }", ""),
+		"labels":    form("func f() { ", "a: b: c: for a; b; c { ", "", "}"),
+		"no braces": form("func f() { ", "if a; b; for c; d; ", "", ""),
 	}
 }
 
-// The levels counted before the parse are no fewer than the tree has, and few for a source that is only long.
+// The levels counted before the parse are no fewer than these forms have, and a source that is only long counts by its bytes.
 func TestGoLevels(t *testing.T) {
 	const n = 3000
 	for form, src := range nested(n) {
-		if got := goLevels(src, 1<<20); got < n || got > 6*n {
+		if got := goLevels(src, 1<<20); got < n || got > 7*n {
 			t.Errorf("%s: %d levels counted, it has %d", form, got, n)
 		}
 		if got := goLevels(src, 100); got != 100 {
@@ -54,8 +59,47 @@ func TestGoLevels(t *testing.T) {
 		"brackets left": strings.Repeat(")\n", n),
 		"a comment":     "/* " + strings.Repeat("(", n) + " */",
 	} {
-		if got := goLevels([]byte("package a\n\n"+src+"\n"), 1<<20); got > 20 {
+		if got := goLevels([]byte("package a\n\n"+src+"\n"), 1<<20); got > max(20, len(src)/levelBytes) {
 			t.Errorf("%s: %d levels", form, got)
+		}
+	}
+}
+
+// Labels stand in each other however the statement behind them goes on.
+func TestGoLevelsOfLabels(t *testing.T) {
+	src := "package a\n\nfunc f() { " + strings.Repeat(strings.Repeat("a: ", 100)+"for a; b, c = d, e; f { ", 50)
+	if got := goLevels([]byte(src), 1<<20); got < 50*100 {
+		t.Errorf("%d levels counted, it has over %d", got, 50*100)
+	}
+}
+
+// The count reads each byte once: a source four times as long takes no more than a few times as long, whatever ends its lines.
+func TestGoLevelsReadsOnce(t *testing.T) {
+	kinds := map[string]func(n int) string{
+		"a word that ends no line": func(n int) string { return strings.Repeat("1", n) + "z" + strings.Repeat("\n", n) },
+		"open quotes":              func(n int) string { return strings.Repeat("\"\\\n'", n/2) },
+		"spaces":                   func(n int) string { return "a" + strings.Repeat(" \n", n) },
+		"open brackets":            func(n int) string { return strings.Repeat("([{", n/2) + strings.Repeat("\n)", n/2) },
+	}
+	pieces := []string{"//", "/*", "//\n/", "else ", "return ", "1else ", "a:", "0x1", "1i"}
+	for c := range 256 {
+		pieces = append(pieces, string([]byte{byte(c)}))
+	}
+	for _, p := range pieces { // many of each, with as many line breaks behind them
+		kinds[fmt.Sprintf("%q", p)] = func(n int) string { return strings.Repeat(p, n) + strings.Repeat("\n", n) }
+	}
+	for what, src := range kinds {
+		took := func(n int) time.Duration {
+			b, least := []byte(src(n)), time.Hour
+			for range 3 {
+				t0 := time.Now()
+				goLevels(b, 1<<30)
+				least = min(least, time.Since(t0))
+			}
+			return least
+		}
+		if one, four := took(32<<10), took(128<<10); four > 10*one+5*time.Millisecond {
+			t.Errorf("%s: %v, and %v for four times as much", what, one, four)
 		}
 	}
 }
@@ -121,8 +165,11 @@ func scannedLevels(src []byte) int {
 	s.Init(token.NewFileSet().AddFile("", -1, len(src)), src, nil, 0)
 	opens := append(make([]open, 0, 32), open{by: token.EOF})
 	n, deepest := 0, 0
+	var last [2]token.Token
 	for {
 		_, tok, _ := s.Scan()
+		label := tok == token.COLON && last[0] == token.COLON && last[1] == token.IDENT
+		last[0], last[1] = last[1], tok
 		in := &opens[len(opens)-1]
 		switch tok {
 		case token.EOF:
@@ -138,7 +185,11 @@ func scannedLevels(src []byte) int {
 		}
 		in.n++
 		n++
-		if tok == token.ELSE {
+		switch tok {
+		case token.IF, token.ELSE, token.FOR, token.SWITCH, token.SELECT, token.FUNC, token.STRUCT, token.INTERFACE:
+			n++
+		}
+		if label {
 			n++
 		}
 		deepest = max(deepest, n)
@@ -153,8 +204,27 @@ func scannedLevels(src []byte) int {
 	}
 }
 
-// What goLevels reads of its own is never less than go/scanner gives: over this package's files, each with pieces of itself
-// moved, doubled and cut, and over the bytes that begin and end a literal, a comment and a line.
+// treeDepth is how deep the tree is that go/parser makes of src, with errors or without.
+func treeDepth(src []byte) int {
+	f, _ := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution)
+	if f == nil {
+		return 0
+	}
+	depth, deepest := 0, 0
+	ast.Inspect(f, func(n ast.Node) bool {
+		if n == nil {
+			depth--
+		} else {
+			depth++
+			deepest = max(deepest, depth)
+		}
+		return true
+	})
+	return deepest
+}
+
+// What goLevels reads of its own is never less than go/scanner gives, nor than the tree is deep, but for the few nodes around a
+// statement: over this package's files, each with pieces of itself moved, doubled and cut. The first also over the bytes that begin and end a literal, a comment and a line.
 func TestGoLevelsAsScanned(t *testing.T) {
 	check := func(what string, src []byte) {
 		t.Helper()
@@ -173,6 +243,7 @@ func TestGoLevelsAsScanned(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(f, src)
+		const around = 8
 		src = src[:min(len(src), 8<<10)]
 		for range 20 {
 			b := bytes.Clone(src)
@@ -182,6 +253,9 @@ func TestGoLevelsAsScanned(t *testing.T) {
 				b = slices.Delete(b, to, min(to+rnd.IntN(200), len(b)))
 			}
 			check(f+", changed", b)
+			if got, want := goLevels(b, 1<<30), treeDepth(b); got+around < want {
+				t.Errorf("%s, changed: %d levels, the tree has %d", f, got, want)
+			}
 		}
 	}
 	const pieces = "\"'`/*\\\n\r ,;()[]{}.+a1\x00\xff"
