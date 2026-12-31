@@ -2,7 +2,9 @@ package source
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"go/token"
 	"maps"
 	"os"
 	"path/filepath"
@@ -1709,6 +1711,38 @@ func TestRelevantTestsMacroPerMacroAndNoPackage(t *testing.T) {
 	}
 }
 
+// TestMacroFilled measures what the template of a macro's test name is filled with: an argument that names the next one is
+// not filled itself, and a long template is not filled at all.
+func TestMacroFilled(t *testing.T) {
+	db, err := sql.Open("duckdb", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	r := strings.Repeat
+	for _, c := range []struct {
+		tpl  string
+		args []string
+		name string // empty: no identifier
+		most int
+	}{
+		{"test_{0}_{1}", []string{"add", "two"}, "test_add_two", 12},
+		{"test_{0}", []string{"add", "{1}"}, "test_add", 8}, // the template does not use the second
+		{"test_{0}", []string{"{1}", "add"}, "", 8},
+		{r("{0}", 20), []string{r("{1}", 10), r("{2}", 10), r("{3}", 10), "x"}, "", 20 * 30},
+		{r("{0}", 86), []string{"x"}, "", 0},
+	} {
+		var got string
+		q := "SELECT nm FROM (SELECT " + macroFilled + " AS nm FROM (SELECT ?::VARCHAR AS name) tp, (SELECT ?::VARCHAR AS name) mu)"
+		if err := db.QueryRowContext(t.Context(), q, c.tpl, strings.Join(c.args, "\x1f")).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) > c.most || c.name != "" && got != c.name || c.name == "" && token.IsIdentifier(got) {
+			t.Errorf("%.40s with %.60q: %d bytes, %.60q; want %q", c.tpl, c.args, len(got), got, c.name)
+		}
+	}
+}
+
 // TestRelevantTestsMacroAcrossFiles (issue 932): a macro defined in one file and invoked from
 // another gives the test names of the invoking file; a macro name defined in two files is not
 // guessed at and keeps the whole-file fallback; a macro with its own definition in the file
@@ -1718,12 +1752,14 @@ func TestRelevantTestsMacroAcrossFiles(t *testing.T) {
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "Cargo.toml", "[package]\nname = \"m\"\nversion = \"0.1.0\"\n", "crate")
 	gittest.Commit(t, w, "src/a.rs", "pub fn add(a: i32) -> i32 { a }\n\nmacro_rules! add_tests {\n    ($name:ident, $x:expr) => {\n        #[test]\n        fn $name() { assert_eq!(add($x), $x); }\n        #[test]\n        fn [<again_ $name>]() { assert_eq!(add($x), $x); }\n    };\n}\n", "a macro, defined here and invoked elsewhere")
-	gittest.Commit(t, w, "src/b.rs", "add_tests!(from_b, 1);\nadd_tests!(second_b, 2);\n", "invocations in another file")
+	gittest.Commit(t, w, "src/b.rs", "add_tests!(from_b, 1);\nadd_tests!(second_b, 2);\nadd_tests!(braced, {1});\n", "invocations in another file")
 	gittest.Commit(t, w, "src/d1.rs", "pub fn mul(a: i32) -> i32 { a }\n\nmacro_rules! dup_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { assert_eq!(mul(1), 1); }\n    };\n}\n", "a macro name defined twice")
 	gittest.Commit(t, w, "src/d2.rs", "macro_rules! dup_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { }\n    };\n}\n", "the same name in a second file")
 	gittest.Commit(t, w, "src/c.rs", "dup_tests!(zed);\n", "an invocation of the ambiguous name")
 	gittest.Commit(t, w, "src/e.rs", "pub fn sub(a: i32) -> i32 { a }\n\nmacro_rules! sub_tests {\n    ($n:ident) => {\n        #[test]\n        fn $n() { assert_eq!(sub(1), 1); }\n    };\n}\nsub_tests!(own_one);\n", "defined and invoked in one file")
 	gittest.Commit(t, w, "src/g.rs", "sub_tests!(other_file);\n", "invoked in another file")
+	gittest.Commit(t, w, "src/h.rs", "pub fn div(a: i32) -> i32 { a }\n\nmacro_rules! div_tests {\n    ($a:ident, $b:ident) => {\n        #[test]\n        fn $a() { assert_eq!(div(1), 1); }\n    };\n}\n", "a name that is none")
+	gittest.Commit(t, w, "src/i.rs", "div_tests!({1}, made);\n", "an argument that names the next one")
 	gittest.Git(t, w, "tag", "v1")
 	var s lake.Settings
 	s.SetDefaults()
@@ -1738,7 +1774,7 @@ func TestRelevantTestsMacroAcrossFiles(t *testing.T) {
 		return rows
 	}
 	rows := run("add")
-	for _, name := range []string{"from_b", "second_b", "again_from_b", "again_second_b"} {
+	for _, name := range []string{"from_b", "second_b", "braced", "again_from_b", "again_second_b", "again_braced"} {
 		if !has(rows, map[string]string{"path": "src/b.rs", "test": name, "command": "cargo test " + name}) {
 			t.Errorf("relevant_tests of add lacks the test %s of the invoking file: %v", name, rows)
 		}
@@ -1763,6 +1799,10 @@ func TestRelevantTestsMacroAcrossFiles(t *testing.T) {
 	}
 	if !has(rows, map[string]string{"path": "src/g.rs", "test": "other_file", "command": "cargo test other_file"}) {
 		t.Errorf("relevant_tests of sub lacks the test of the other file: %v", rows)
+	}
+	rows = run("div")
+	if !has(rows, map[string]string{"path": "src/h.rs", "command": "cargo test"}) || has(rows, map[string]string{"test": "made"}) {
+		t.Errorf("relevant_tests of div lacks the whole-file fallback, or names a test after another argument: %v", rows)
 	}
 }
 
