@@ -18,6 +18,7 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/internal/racetest"
 )
 
 // historyFixture is a repository whose history git log walks past the first parent: a
@@ -239,7 +240,7 @@ func TestHistoryReadsAreBounded(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0]["after"] != strconv.Itoa(size/8*7) {
 		t.Errorf("a pattern that matches each letter: %v, %v", rows, err)
 	}
-	if took := after.TotalAlloc - before.TotalAlloc; took > 16*size {
+	if took := after.TotalAlloc - before.TotalAlloc; took > 16*size && !racetest.Enabled { // under the race detector regexp allocates for a match
 		t.Errorf("a file of %d bytes took %d", size, took)
 	}
 	f.srv.placeWait = 10 * time.Millisecond
