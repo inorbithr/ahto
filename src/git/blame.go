@@ -50,7 +50,7 @@ type Blame struct {
 // ErrBlameTooLarge is a blame over maxBlame.
 var ErrBlameTooLarge = errors.New("git blame: more than an answer can carry")
 
-// maxBlame is the most a blame may hold, with 128 bytes for each hunk: 131,072 hunks. The gateway carries answers of up
+// maxBlame is the most a blame may hold, with 128 bytes and its path for each hunk: at most 131,072 hunks. The gateway carries answers of up
 // to 4 MiB (protocol.MaxBodyBytes) and a hunk takes over 40 bytes there, so a larger one reached no caller whole.
 const maxBlame = 16 << 20
 
@@ -168,7 +168,7 @@ func (p *blameParser) header(oid OID, val string) error {
 				break
 			}
 		}
-		if p.held += 128; p.held > maxBlame {
+		if p.held += 128 + len(path); p.held > maxBlame {
 			return ErrBlameTooLarge
 		}
 		p.out.Hunks = append(p.out.Hunks, BlameHunk{Commit: oid, Path: path, OrigLine: n[0], Line: n[1], Lines: n[2]})

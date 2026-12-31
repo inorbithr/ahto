@@ -129,7 +129,8 @@ func TestEnsureCommitGraph(t *testing.T) {
 	}
 }
 
-// TestBlameTooLarge: what a blame holds has a bound, by its hunks and by what the commits say. A line inside a hunk holds nothing.
+// TestBlameTooLarge: what a blame holds has a bound, by its hunks with their paths and by what the commits say. A line inside
+// a hunk holds nothing.
 func TestBlameTooLarge(t *testing.T) {
 	ids := []string{strings.Repeat("a", 40), strings.Repeat("b", 40)}
 	feed := func(p *blameParser, recs ...string) (err error) {
@@ -159,6 +160,20 @@ func TestBlameTooLarge(t *testing.T) {
 	}
 	if !errors.Is(err, ErrBlameTooLarge) || hunks < 100_000 || hunks > 140_000 {
 		t.Errorf("%d hunks: %v", hunks, err)
+	}
+	for _, c := range []struct {
+		path, hunks int
+		want        error
+	}{{40, 41_000, nil}, {1000, 41_000, ErrBlameTooLarge}} { // a large real file has 41,000 hunks
+		p = &blameParser{index: map[OID]int{}}
+		err = feed(p, ids[0]+" 1 1 1", "filename "+strings.Repeat("p", c.path), "\tx", ids[1]+" 2 2 1", "filename "+strings.Repeat("p", c.path), "\tx")
+		for i := 3; err == nil && i <= c.hunks; i++ {
+			n := strconv.Itoa(i)
+			err = feed(p, ids[i%2]+" "+n+" "+n+" 1", "\tx")
+		}
+		if !errors.Is(err, c.want) {
+			t.Errorf("%d hunks with a path of %d bytes: %v, want %v", c.hunks, c.path, err, c.want)
+		}
 	}
 	p = &blameParser{index: map[OID]int{}}
 	err = feed(p, ids[0]+" 1 1 1")
