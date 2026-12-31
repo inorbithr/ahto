@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/perf"
 )
@@ -458,8 +459,7 @@ func (e *Engine) scanUses(ctx context.Context, table string, files, trees, blobs
 	}
 	name := "NULL::VARCHAR"
 	if u, ok := useColumns[table]; ok {
-		n := strconv.Itoa(mostName)
-		name = "CASE WHEN strlen(x." + u.col + ") > " + n + " THEN repeat(' ', " + n + " + 1) ELSE x." + u.col + " END"
+		name = "CASE WHEN strlen(x." + u.col + ") > " + strconv.Itoa(mostName) + " THEN " + duckdb.QuoteText(longName) + " ELSE x." + u.col + " END"
 	}
 	args, only := []any{trees}, ""
 	tf := "SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL"
