@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -252,6 +253,53 @@ func TestCodeIndexLargeFile(t *testing.T) {
 	gittest.Commit(t, w, "large.txt", strings.Repeat("a line\n", size/7), "a large text")
 	if x, took := build(); !x.tooBig || took > size/2 {
 		t.Errorf("with a large text: too big %v, %d bytes taken", x.tooBig, took)
+	}
+}
+
+// TestCodeIndexOverTheLimitHoldsNothing: blobs over the limit together are counted before any text is held. Text over it takes no
+// memory and asks no room of other indexes; little text among many binary files gives the index it gives without a limit. Not parallel:
+// it counts what the process allocates.
+func TestCodeIndexOverTheLimitHoldsNothing(t *testing.T) {
+	r, _, _ := codeIndexFixture(t)
+	const size, limit = 1 << 20, 32 << 20
+	repo := func(sep string) (string, git.OID) {
+		w := gittest.Init(t)
+		for i := range limit/size + 8 {
+			text := fmt.Sprintf("%07d", i) + sep + strings.Repeat("a line\n", size/7)
+			if i%10 == 0 {
+				text = fmt.Sprintf("small text %d\n", i)
+			}
+			if err := os.WriteFile(filepath.Join(w, fmt.Sprintf("f%02d", i)), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		gittest.Git(t, w, "add", "-A")
+		gittest.Git(t, w, "commit", "-q", "-m", "many files")
+		return gittest.Bare(t, w), git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	}
+	build := func(dir string, head git.OID, limit int64) (x *codeIndex, took uint64, asked int64) {
+		t.Helper()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		x, err := buildCodeIndex(t.Context(), r, dir, head, limit, func(n int64) bool { asked = max(asked, n); return true })
+		runtime.ReadMemStats(&after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x, after.TotalAlloc - before.TotalAlloc, asked
+	}
+	dir, head := repo("\n")
+	if x, took, asked := build(dir, head, limit); !x.tooBig || took > limit/2 || asked != 0 {
+		t.Errorf("text over the limit: too big %v, %d bytes taken, room for %d asked", x.tooBig, took, asked)
+	}
+	dir, head = repo("\x00")
+	want, _, _ := build(dir, head, 0)
+	x, took, asked := build(dir, head, limit)
+	if len(want.files) != 4 || !reflect.DeepEqual(x, want) {
+		t.Errorf("small texts among binary files: %d files, too big %v; without a limit %d", len(x.files), x.tooBig, len(want.files))
+	}
+	if took > limit/2 || asked != int64(len(want.text)) {
+		t.Errorf("small texts among binary files: %d bytes taken, room for %d asked; the text has %d", took, asked, len(want.text))
 	}
 }
 

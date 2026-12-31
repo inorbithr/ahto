@@ -185,8 +185,8 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 	// is allocated once at its largest size, not grown by append, which holds the old and the
 	// new array together while it copies (#1088). Binary blobs are counted too (they are known
 	// only when read), so the text may end shorter and is then copied once to its size. The
-	// sum is capped at the limit and is not asked of reserve: a repository of assets would
-	// evict other indexes for room its text never takes. Each blob asks for the text it keeps.
+	// sum is not asked of reserve: a repository of assets would evict other indexes for room
+	// its text never takes. Each blob asks for the text it keeps.
 	var want int64
 	var large []git.OID // blobs over that size: only the start is read
 	if err := stream.Each(ctx, ids(), func(info git.ObjectInfo) bool {
@@ -208,8 +208,25 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 			return &codeIndex{tooBig: true}, nil
 		}
 	}
-	if limit > 0 {
-		want = min(want, limit)
+	// Blobs that are over the limit together may still hold little text. Their text is counted first, and nothing of it is held:
+	// an index that does not fit then never takes the memory of one that does. The price is a second read of such a head.
+	if limit > 0 && want > limit {
+		want = 0
+		err := stream.Each(ctx, ids(), isBlob, func(_ git.ObjectInfo, b []byte) error {
+			if bytes.IndexByte(b[:min(len(b), binarySniff)], 0) < 0 {
+				want += int64(len(b))
+			}
+			if want > limit {
+				return errIndexTooBig
+			}
+			return nil
+		})
+		if errors.Is(err, errIndexTooBig) {
+			return &codeIndex{tooBig: true}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	if want > 0 {
 		x.text = make([]byte, 0, want)
