@@ -370,10 +370,10 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 		t.walk(top, tctx{fn: -1, top: -1})
 		t.finish()
 		if !utf8.Valid(src) {
-			res.validUTF8()
+			x.validUTF8()
 		}
 	}
-	res.Error = strings.ToValidUTF8(res.Error, "�")
+	res.Error = errorText(res.Error)
 	res.Duration = time.Since(t0)
 	return res
 }
@@ -1051,7 +1051,7 @@ func pyDocstring(t *tsx, decl *tsn) *string {
 		return nil
 	}
 	if c := s.kid("string_content"); c != nil {
-		return lake.OptString(strings.TrimSpace(t.text(c)))
+		return t.x.optStr(strings.TrimSpace(t.text(c)))
 	}
 	return nil
 }

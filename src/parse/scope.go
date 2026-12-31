@@ -35,6 +35,9 @@ func (s *scope) declare(f *ast.File) {
 		if text != nil {
 			x.keep(len(*text))
 		}
+		if container != nil {
+			x.keep(len(*container)) // one text for all the fields of a type, but read for each row
+		}
 		start := from.Pos()
 		if doc != nil && doc.Pos() < start {
 			start = doc.Pos()

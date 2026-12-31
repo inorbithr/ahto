@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/lake"
 )
 
@@ -143,9 +144,9 @@ func Go(src []byte, o Options) *Result {
 		res.Status = lake.ParseSyntaxError
 		var list scanner.ErrorList
 		if errors.As(err, &list) && len(list) > 0 {
-			res.Errors, res.Error = len(list), list[0].Error()
+			res.Errors, res.Error = len(list), errorText(list[0].Error())
 		} else {
-			res.Errors, res.Error = 1, err.Error()
+			res.Errors, res.Error = 1, errorText(err.Error())
 		}
 	}
 	if f == nil {
@@ -164,19 +165,23 @@ func Go(src []byte, o Options) *Result {
 	if o.Tables {
 		x.tables(f)
 		if !utf8.Valid(src) {
-			res.validUTF8()
+			x.validUTF8()
 		}
 	}
-	res.Error = strings.ToValidUTF8(res.Error, "\uFFFD")
 	res.Duration = time.Since(t0)
 	return res
 }
 
+// errorText is the text of a syntax error for a row: go/parser puts the whole token it found into it.
+func errorText(s string) string { return strings.ToValidUTF8(words.Clip(s, 400), "\uFFFD") }
+
 // validUTF8 makes the names of a file that is not valid UTF-8 valid, as VARCHAR columns
 // need: each run of bad bytes becomes U+FFFD. Go source is UTF-8, so only a file with
 // syntax errors has such names; comments and syntax nodes keep their bytes in _raw columns.
-func (r *Result) validUTF8() {
+func (x *extractor) validUTF8() {
+	r := x.res
 	v := func(s *string) {
+		x.tick()
 		if s != nil {
 			*s = strings.ToValidUTF8(*s, "\uFFFD")
 		}

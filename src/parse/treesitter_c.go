@@ -278,7 +278,7 @@ func GivesBack() bool { return bool(C.ahto_ts_collects()) }
 func giveBack() { C.ahto_ts_collect(32 << 20) }
 
 // parseSource parses src with p in one cgo call, or returns nil when it takes more than
-// parseChecks or parseHeld allows, more than treeHeld for a caller that takes most nodes (0: any number), or stop is set (parseClock). p must then be closed, not used again: stopped while it
+// parseChecks or parseHeld allows, more than treeHeld for a caller that takes most nodes (0: any number), or stop is set (startClock). p must then be closed, not used again: stopped while it
 // balances the finished tree, tree-sitter v0.25 keeps that state through a reset, and the
 // next parse aborts the process. go-tree-sitter v0.25.0's Parser.Parse hands tree-sitter a read callback from C
 // into Go that copies the rest of the source into a Go string and again into C memory on

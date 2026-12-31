@@ -5,6 +5,7 @@ package parse
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,8 @@ func TestParseMade(t *testing.T) {
 		{"signatures in signatures", "C++", "struct S{" + rep("int m(struct{", 3000) + rep("}a);", 3000) + "};\n"},
 		{"calls of a macro with tests", "Rust", "macro_rules! m{()=>{" + rep("#[test]fn a(){}", 400) + "}}\n" + rep("m!();\n", 1000)},
 		{"names of an import", "Dart", "import 'a'" + rep(" if(a)'b'", 300) + " show a" + rep(",b", 1300) + ";\n"},
+		{"fields of one type", Language, "package a\n\ntype " + rep("T", 100<<10) + " struct {\n" + rep("a,", 25000) + "b int\n}\n\n// \xff\n"},
+		{"paths of one name", "Dart", "import 'a'" + rep(" if(a)'b'", 5000) + " show " + rep("b", 60<<10) + ";\n"},
 		{"names of a macro's test", "Rust", "macro_rules! m{($a:ident)=>{" + rep("#[test]fn [<"+rep("$a ", 20)+">](){}", 100) + "}}\n" + rep("m!("+rep("b", 200)+");\n", 30)},
 	} {
 		r := Parse(c.lang, []byte(c.src), Options{Nodes: true, Tables: true})
@@ -113,6 +116,33 @@ func TestParseMade(t *testing.T) {
 	src := "package a\n\nvar a" + rep(", b", 1<<18) + " = \"" + rep("x", 1<<20) + "\"\n"
 	if r := Parse(Language, []byte(src), Options{Tables: true}); r.Status != lake.ParseOK || len(r.Symbols) != 1<<18+1 || r.Symbols[0].BodyHash == nil {
 		t.Errorf("many names of one value: %s, %d symbols", r.Status, len(r.Symbols))
+	}
+}
+
+// A name that a macro would give is not built when no name is that long, and the text of an error is cut.
+func TestParseMadeNames(t *testing.T) {
+	rep := strings.Repeat
+	src := "macro_rules! m{($a:ident)=>{#[test]fn [<" + rep("$a ", 4000) + ">](){}}}\nm!(" + rep("b", 8<<10) + ");\n"
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; r.Status != lake.ParseOK || n > 16<<20 {
+		t.Errorf("a name of 32 MB: %s, %d bytes allocated for it", r.Status, n)
+	}
+	src, most := "use "+rep("a", 4000)+"::*;\nfn f(){"+rep("b();", 20000)+"}\n", 0
+	r = Parse("Rust", []byte(src), Options{Tables: true})
+	for _, c := range r.Calls {
+		if c.ImportPath != nil {
+			most += len(*c.ImportPath)
+		}
+	}
+	if r.Status != lake.ParseOK || len(r.Calls) != 20000 || most == 0 || int64(most) > mostText(len(src)) {
+		t.Errorf("calls under one glob: %s, %d calls, %d bytes of lists", r.Status, len(r.Calls), most)
+	}
+	r = Parse(Language, []byte("package a\n\nvar x int \""+rep("q", 100<<10)+"\"\n"), Options{Tables: true})
+	if r.Status != lake.ParseSyntaxError || r.Error == "" || len(r.Error) > 410 {
+		t.Errorf("an error about a long literal: %s, %d bytes of text", r.Status, len(r.Error))
 	}
 }
 

@@ -1668,13 +1668,22 @@ func (t *tsx) rustTestMacroCall(n *tsn, name string) {
 }
 
 // compose is the name the template tpl gives for the lead fragments and one repetition chunk,
-// or "" when a part is not known or the result is not an identifier.
+// or "" when a part is not known, or the result is not an identifier or over maxPath.
 func (t *tsx) compose(tpl nameTpl, m *testMacro, lead []string, chunk []*tsn) string {
 	var b strings.Builder
+	write := func(s string) bool { // each part can be a whole argument again
+		if b.Len()+len(s) > maxPath {
+			return false
+		}
+		b.WriteString(s)
+		return true
+	}
 	for _, p := range tpl {
 		t.x.tick()
 		if p.v == "" {
-			b.WriteString(p.lit)
+			if !write(p.lit) {
+				return ""
+			}
 			continue
 		}
 		at, found := m.at[p.v]
@@ -1685,12 +1694,13 @@ func (t *tsx) compose(tpl nameTpl, m *testMacro, lead []string, chunk []*tsn) st
 			if at.pos >= len(chunk) || !rustWord(chunk[at.pos]) && chunk[at.pos].kind != "integer_literal" {
 				return ""
 			}
-			b.WriteString(t.text(chunk[at.pos]))
-		default:
-			if at.pos >= len(lead) {
+			if !write(t.text(chunk[at.pos])) {
 				return ""
 			}
-			b.WriteString(lead[at.pos])
+		default:
+			if at.pos >= len(lead) || !write(lead[at.pos]) {
+				return ""
+			}
 		}
 	}
 	name := b.String()
@@ -2004,6 +2014,9 @@ func (m *testMacro) crossTpl(tpl nameTpl) string {
 			return ""
 		}
 		b.WriteString("{" + strconv.Itoa(at.pos) + "}")
+		if b.Len() > maxPath { // relevant_tests puts an argument at each of them
+			return ""
+		}
 	}
 	return b.String()
 }

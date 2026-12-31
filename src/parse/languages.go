@@ -164,7 +164,7 @@ func startClock(n int) (c clock, done func()) {
 	return c, func() { timer.Stop() }
 }
 
-// parseTimely parses src, and gives it up without a row once its time is over or its rows are more than mostMade.
+// parseTimely parses src, and gives it up without a row once its time is over or it has more rows or text than mostRows and mostText.
 func parseTimely(lang string, src []byte, o Options) (res *Result) {
 	t0 := time.Now()
 	var done func()

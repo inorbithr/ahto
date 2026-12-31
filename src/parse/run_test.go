@@ -186,12 +186,16 @@ func TestRunGivenUp(t *testing.T) {
 	src := gittest.Init(t)
 	gittest.Commit(t, src, "main.go", mainGo, "main")
 	gittest.Commit(t, src, "import.dart", "import 'a'"+strings.Repeat(" if(a)'b'", 300)+" show a"+strings.Repeat(",b", 1300)+";\n", "import")
+	gittest.Commit(t, src, "word.go", "package main\n\nvar x int \""+strings.Repeat("q", 100<<10)+"\"\n", "word")
 	l, _ := newLake(t, src, nil)
-	if st, err := parse.Run(t.Context(), l, parse.RunOptions{}); err != nil || st.Parsed != 2 || st.SyntaxErrors != 1 {
+	if st, err := parse.Run(t.Context(), l, parse.RunOptions{}); err != nil || st.Parsed != 3 || st.SyntaxErrors != 2 {
 		t.Fatalf("first run %+v %v", st, err)
 	}
 	if got := rows(t, l, "SELECT count(*) FROM parse_status WHERE status = 'syntax_error' AND nodes = 0 AND starts_with(error, 'more parser work')")[0][0]; got != int64(1) {
 		t.Errorf("%v rows for the source given up", got)
+	}
+	if got := rows(t, l, "SELECT count(*) FROM parse_status WHERE length(error) > 410")[0][0]; got != int64(0) {
+		t.Errorf("%v errors with a long text", got)
 	}
 	if st, err := parse.Run(t.Context(), l, parse.RunOptions{}); err != nil || st.Blobs != 0 {
 		t.Errorf("second run %+v %v", st, err)

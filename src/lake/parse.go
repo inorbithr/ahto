@@ -166,6 +166,7 @@ func textLen(texts ...*string) (n int) {
 }
 
 // textBytes is the text of a row whose table can hold large texts, for TableWriter.
+func (r *ParseStatusRow) textBytes() int { return textLen(r.Error) }
 func (r *SymbolRow) textBytes() int {
 	return len(r.Name) + textLen(r.Container, r.Signature, r.Doc)
 }
