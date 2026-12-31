@@ -3,6 +3,8 @@
 package parse
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +54,92 @@ func TestParseTime(t *testing.T) {
 	}
 	if r := Parse("Rust", src[:200], Options{Tables: true}); r.Status != lake.ParseOK || len(r.Symbols) != 10 {
 		t.Fatalf("a small source has no clock: status %s, %d symbols", r.Status, len(r.Symbols))
+	}
+}
+
+// The time is for all the work on a source, also for the walks after its parse. A source over it leaves no row and gives its
+// turn on. Not parallel: it holds the turns.
+func TestParseTimeOfTheWalks(t *testing.T) {
+	old, most, turns := parseTime, sourcesAtOnce, sourceTurns
+	t.Cleanup(func() { parseTime, sourcesAtOnce, sourceTurns = old, most, turns })
+	const together = 128 << 10
+	other := []byte("package a\n" + strings.Repeat("var a = b\n", 7000))
+	for _, c := range []struct {
+		name, lang, src string
+		o               Options
+	}{
+		{"go", Language, "package a\n\nfunc f() { _ = a" + strings.Repeat("+a", 60000) + " }\n", Options{Nodes: true}},
+		{"dart", "Dart", strings.Repeat("List<", 40000), Options{Tables: true}},
+	} {
+		parseTime, sourcesAtOnce, sourceTurns = 150*time.Millisecond, together, semaphore.NewWeighted(together)
+		slow := make(chan *Result, 1)
+		t0 := time.Now()
+		go func() { slow <- Parse(c.lang, []byte(c.src), c.o) }()
+		for sourceTurns.TryAcquire(together) { // until the slow source holds the turn
+			sourceTurns.Release(together)
+			time.Sleep(time.Millisecond)
+		}
+		next := Parse(Language, other, Options{})
+		waited := time.Since(t0)
+		r := <-slow
+		if r.Status != lake.ParseSyntaxError || !strings.HasPrefix(r.Error, "more parser work") ||
+			len(r.Nodes)+len(r.Symbols)+len(r.Refs)+len(r.Calls)+len(r.Comments) != 0 {
+			t.Errorf("%s %+v: %s %q after %s, %d nodes, %d refs, %d calls", c.name, c.o, r.Status, r.Error, r.Duration, len(r.Nodes), len(r.Refs), len(r.Calls))
+		}
+		if next.Status != lake.ParseOK || waited > 3*time.Second {
+			t.Errorf("%s: the next source, %s, waited %s", c.name, next.Status, waited)
+		}
+	}
+}
+
+// Sources of a few kB that ask for a row, or a copy of their text, for each of many others are given up, without a row.
+func TestParseMade(t *testing.T) {
+	t.Parallel()
+	rep := strings.Repeat
+	for _, c := range []struct{ name, lang, src string }{
+		{"signatures in signatures", "TypeScript", "interface I{" + rep("m(a:{", 4000) + rep("});", 4000) + "}\n"},
+		{"signatures in signatures", "C++", "struct S{" + rep("int m(struct{", 3000) + rep("}a);", 3000) + "};\n"},
+		{"calls of a macro with tests", "Rust", "macro_rules! m{()=>{" + rep("#[test]fn a(){}", 400) + "}}\n" + rep("m!();\n", 1000)},
+		{"names of an import", "Dart", "import 'a'" + rep(" if(a)'b'", 300) + " show a" + rep(",b", 1300) + ";\n"},
+		{"names of a macro's test", "Rust", "macro_rules! m{($a:ident)=>{" + rep("#[test]fn [<"+rep("$a ", 20)+">](){}", 100) + "}}\n" + rep("m!("+rep("b", 200)+");\n", 30)},
+	} {
+		r := Parse(c.lang, []byte(c.src), Options{Nodes: true, Tables: true})
+		if r.Status != lake.ParseSyntaxError || !strings.HasPrefix(r.Error, "more parser work") ||
+			len(r.Nodes)+len(r.Symbols)+len(r.Imports)+len(r.Refs)+len(r.Calls)+len(r.Comments) != 0 {
+			t.Errorf("%s, %s, %d bytes: %s %q, %d symbols, %d imports", c.lang, c.name, len(c.src), r.Status, r.Error, len(r.Symbols), len(r.Imports))
+		}
+	}
+	// The value of many names is hashed once.
+	src := "package a\n\nvar a" + rep(", b", 1<<18) + " = \"" + rep("x", 1<<20) + "\"\n"
+	if r := Parse(Language, []byte(src), Options{Tables: true}); r.Status != lake.ParseOK || len(r.Symbols) != 1<<18+1 || r.Symbols[0].BodyHash == nil {
+		t.Errorf("many names of one value: %s, %d symbols", r.Status, len(r.Symbols))
+	}
+}
+
+// A caller gets its turn, or leaves: with its context, or after the time it waits.
+func TestParseWait(t *testing.T) {
+	most, turns := sourcesAtOnce, sourceTurns
+	t.Cleanup(func() { sourcesAtOnce, sourceTurns = most, turns })
+	const together = 128 << 10
+	sourcesAtOnce, sourceTurns = together, semaphore.NewWeighted(together)
+	src := []byte("package a\n" + strings.Repeat("var a = b\n", 7000))
+	if !sourceTurns.TryAcquire(together) {
+		t.Fatal("a source is in work")
+	}
+	if r, err := parseWait(t.Context(), 20*time.Millisecond, Language, src, Options{}); r != nil || !errors.Is(err, ErrBusy) {
+		t.Errorf("after its time: %v, want %v", err, ErrBusy)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	if r, err := parseWait(ctx, time.Minute, Language, src, Options{}); r != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("a caller that left: %v, want %v", err, context.Canceled)
+	}
+	sourceTurns.Release(together)
+	if r, err := parseWait(t.Context(), time.Minute, Language, src, Options{}); err != nil || r.Status != lake.ParseOK {
+		t.Errorf("with a turn: %v", err)
+	}
+	if !sourceTurns.TryAcquire(together) {
+		t.Error("a turn was not given back")
 	}
 }
 
@@ -274,7 +362,7 @@ func TestParseNestedDeep(t *testing.T) {
 		{"Rust", "", "fn a() {", "", "}", "\n"},
 		{"Rust", "use ", "a::{", "b", "}", ";\n"},
 		{"Rust", "fn a() {", "a!(", "b", ")", "}\n"},
-		{"Python", "x = ", "f(", "1", ")", "\n"},
+		{"Python", "x = ", "func(", "1", ")", "\n"},
 		{"Java", "", "class A {", "", "}", "\n"},
 	} {
 		t.Run(c.lang+" "+c.open, func(t *testing.T) {

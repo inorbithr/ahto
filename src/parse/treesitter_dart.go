@@ -500,6 +500,7 @@ func (t *tsx) dartTypeRef(n *tsn, c tctx) {
 		var first *tsn
 		after := false
 		for _, k := range p.kids {
+			t.x.tick()
 			switch {
 			case k == n:
 				after = true

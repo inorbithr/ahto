@@ -210,8 +210,6 @@ import "C"
 import (
 	"math"
 	"sync"
-	"sync/atomic"
-	"time"
 	"unsafe"
 
 	ts "github.com/tree-sitter/go-tree-sitter"
@@ -253,24 +251,6 @@ var parseHeld = func(n int) int64 { return 80<<20 + 256*int64(n) }
 // 152,000 real files none with up to 600,000 nodes, named or not, held more than 59 MB, and the one file that held more
 // than 96 MB had 909,000 (2026-12-30).
 func treeHeld(n int) int64 { return 32<<20 + 224*int64(n) }
-
-// parseTime ends the parse of a source over parseTimed bytes, with the copy of its tree, that
-// is slow within its checks: error recovery can cost more with every token. The largest real files take a fraction of a
-// second, so the time decides for no file that is only large.
-var parseTime = 20 * time.Second
-
-const parseTimed = 64 << 10
-
-// parseClock is the clock of one parse of n bytes: stop is set after parseTime, and nil for a
-// source too small to need it. The caller calls done at the end.
-func parseClock(n int) (stop *int32, done func()) {
-	if n <= parseTimed {
-		return nil, func() {}
-	}
-	stop = new(int32)
-	timer := time.AfterFunc(parseTime, func() { atomic.StoreInt32(stop, 1) })
-	return stop, func() { timer.Stop() }
-}
 
 // parseSource parses src with p in one cgo call, or returns nil when it takes more than
 // parseChecks or parseHeld allows, more than treeHeld for a caller that takes most nodes (0: any number), or stop is set (parseClock). p must then be closed, not used again: stopped while it

@@ -3,6 +3,7 @@ package parse
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
@@ -31,8 +32,9 @@ func (e *TooManyNodesError) Error() string {
 
 // Load is the syntax tree of blob: from syntax_tree when the lake holds its nodes, else
 // parsed as lang from the bytes read gives. A tree of more than most nodes is a *TooManyNodesError (0: any
-// number): one that is stored is not read then, and one that is parsed is given up early (Options.MaxNodes).
-func Load(ctx context.Context, e *query.Engine, blob, lang string, most int64, read func() ([]byte, error)) (*Syntax, error) {
+// number): one that is stored is not read then, and one that is parsed is given up early (Options.MaxNodes). A blob that gets
+// no turn to be parsed within wait (0: any time) is ErrBusy.
+func Load(ctx context.Context, e *query.Engine, blob, lang string, most int64, wait time.Duration, read func() ([]byte, error)) (*Syntax, error) {
 	st, err := e.SQL(ctx, `SELECT status, error, parser, nodes FROM parse_status
 WHERE blob_oid = ? AND status IN ('ok', 'syntax_error') AND nodes > 0 LIMIT 1`, blob)
 	if err != nil {
@@ -75,7 +77,10 @@ FROM syntax_tree WHERE blob_oid = ? ORDER BY node_idx`, blob)
 	if err != nil {
 		return nil, err
 	}
-	r := Parse(lang, src, Options{Nodes: true, MaxNodes: int(most)})
+	r, err := parseWait(ctx, wait, lang, src, Options{Nodes: true, MaxNodes: int(most)})
+	if err != nil {
+		return nil, err
+	}
 	if r == nil {
 		return nil, fmt.Errorf("parse: %s is not a language this build parses", lang)
 	}

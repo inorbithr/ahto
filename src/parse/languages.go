@@ -2,9 +2,12 @@ package parse
 
 import (
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"golang.org/x/sync/semaphore"
 
@@ -111,11 +114,70 @@ func sourcesFor(memory uint64) int64 {
 // Parse parses src as lang. Go goes through go/parser, the other languages through their
 // tree-sitter grammar. A language this build does not parse gives nil.
 func Parse(lang string, src []byte, o Options) *Result {
+	res, _ := parseWait(context.Background(), 0, lang, src, o) // it fails only with its context
+	return res
+}
+
+// ErrBusy is that a source got no turn to be parsed within the time its caller waits.
+var ErrBusy = errors.New("parse: other large sources are being parsed")
+
+// parseWait is Parse for a caller that waits for its turn as long as ctx, and at most wait (0: any time).
+func parseWait(ctx context.Context, wait time.Duration, lang string, src []byte, o Options) (*Result, error) {
 	if len(src) > freeSource {
-		n := min(int64(len(src)), sourcesAtOnce)
-		_ = sourceTurns.Acquire(context.Background(), n) // it fails only with its context
+		n, turn := min(int64(len(src)), sourcesAtOnce), ctx
+		if wait > 0 {
+			var cancel context.CancelFunc
+			turn, cancel = context.WithTimeout(ctx, wait)
+			defer cancel()
+		}
+		if err := sourceTurns.Acquire(turn, n); err != nil {
+			if ctx.Err() == nil {
+				err = ErrBusy
+			}
+			return nil, err
+		}
 		defer sourceTurns.Release(n)
 	}
+	return parseTimely(lang, src, o), nil
+}
+
+// parseTime ends the work on a source over parseTimed bytes that is slow within its other limits, from its parse to its last
+// row: error recovery can cost more with every token, and a walk more with every level. The largest real files take a
+// fraction of a second, so the time decides for no file that is only large.
+var parseTime = 20 * time.Second
+
+const parseTimed = 64 << 10
+
+// overLimit is what extractor.tick and extractor.row panic with; parseTimely recovers it.
+type overLimit struct{}
+
+// clock is set once parseTime is over. It is nil for a source too small to need it.
+type clock = *int32
+
+// startClock is the clock of a source of n bytes. The caller calls done at the end.
+func startClock(n int) (c clock, done func()) {
+	if n <= parseTimed {
+		return nil, func() {}
+	}
+	c = new(int32)
+	timer := time.AfterFunc(parseTime, func() { atomic.StoreInt32(c, 1) })
+	return c, func() { timer.Stop() }
+}
+
+// parseTimely parses src, and gives it up without a row once its time is over or its rows are more than mostMade.
+func parseTimely(lang string, src []byte, o Options) (res *Result) {
+	t0 := time.Now()
+	var done func()
+	o.clock, done = startClock(len(src))
+	defer func() {
+		done()
+		if r := recover(); r != nil {
+			if _, ok := r.(overLimit); !ok {
+				panic(r)
+			}
+			res = stopped(o, t0)
+		}
+	}()
 	if lang == Language {
 		return Go(src, o)
 	}
@@ -123,4 +185,10 @@ func Parse(lang string, src []byte, o Options) *Result {
 		return nil
 	}
 	return treeSitter(lang, src, o)
+}
+
+// stopped is the result of a source that was given up: no rows, also none of those already made.
+func stopped(o Options, t0 time.Time) *Result {
+	return &Result{Status: lake.ParseSyntaxError, Errors: 1, TooLarge: o.MaxNodes > 0, Duration: time.Since(t0),
+		Error: "more parser work or memory than the limit for its size, or nested deeper than the limit"}
 }

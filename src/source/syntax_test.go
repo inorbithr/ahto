@@ -96,7 +96,7 @@ func TestGetSyntax(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	_, err = parse.Load(t.Context(), s.engine, gittest.Git(t, w, "rev-parse", "v1:demo.go"), "Go", 3, nil)
+	_, err = parse.Load(t.Context(), s.engine, gittest.Git(t, w, "rev-parse", "v1:demo.go"), "Go", 3, 0, nil)
 	if many := (*parse.TooManyNodesError)(nil); !errors.As(err, &many) || many.Nodes != int64(len(parse.Go([]byte(v1), parse.Options{Nodes: true}).Nodes)) {
 		t.Errorf("a stored tree over the number of nodes: %v", err)
 	}
@@ -111,6 +111,7 @@ func TestGetSyntaxOneAtATime(t *testing.T) {
 	gittest.Commit(t, w, "most.go", most, "most")
 	gittest.Commit(t, w, "over.go", most+"\n", "over")
 	gittest.Commit(t, w, "demo.go", "package demo\n\nfunc F() int { return 1 }\n", "demo")
+	gittest.Commit(t, w, "many.go", "package demo\n\nfunc G() int { return 2 }\n", "many")
 	gittest.Git(t, w, "tag", "v1")
 	srv := serve(t, w).srv
 	srv.settings.Parse.MaxBytes = int64(len(most))
@@ -125,9 +126,12 @@ func TestGetSyntaxOneAtATime(t *testing.T) {
 	}
 
 	srv.syntaxNodes = 3
-	if _, err := get("demo.go"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "more than 3") {
-		t.Errorf("a tree over the number of nodes: %v", err)
+	many := func(what string) {
+		if _, err := get("many.go"); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "more than 3") {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
+	many("a tree over the number of nodes")
 	srv.syntaxNodes = maxSyntaxNodes
 
 	srv.placeWait = 50 * time.Millisecond
@@ -138,6 +142,7 @@ func TestGetSyntaxOneAtATime(t *testing.T) {
 	if _, err := get("most.go"); err != nil {
 		t.Errorf("a kept tree: %v", err)
 	}
+	many("a kept refusal")
 	srv.placeWait = time.Minute
 	var wg sync.WaitGroup
 	var done atomic.Int32

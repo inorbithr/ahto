@@ -52,20 +52,27 @@ func (s *Server) GetSyntax(ctx context.Context, req *sourcev1.GetSyntaxRequest) 
 			tree, ok = st.cache.get(key) // the call before this one may have read it
 		}
 		if !ok {
-			syn, err := parse.Load(ctx, st.engine, o.OID, lang, s.syntaxNodes, func() ([]byte, error) {
+			syn, err := parse.Load(ctx, st.engine, o.OID, lang, s.syntaxNodes, s.placeWait, func() ([]byte, error) {
 				return s.blobUpTo(ctx, r.Row.RepoID, git.OID(o.OID), s.settings.Parse.MaxBytes)
 			})
 			if tooLarge := (*git.TooLargeError)(nil); errors.As(err, &tooLarge) {
 				return nil, status.Errorf(codes.FailedPrecondition, "%s has %d bytes; ahto parses files of at most %d (lake.parse.max_bytes)", o.Path, tooLarge.Size, tooLarge.Most)
 			}
 			if many := (*parse.TooManyNodesError)(nil); errors.As(err, &many) {
+				st.cache.add(key, many) // the next caller is told so without another parse
 				return nil, status.Errorf(codes.FailedPrecondition, "%s: %v", o.Path, many)
+			}
+			if errors.Is(err, parse.ErrBusy) {
+				err = errReadBusy
 			}
 			if err != nil {
 				return nil, err
 			}
 			tree = syntaxTree(o.OID, lang, syn)
 			st.cache.add(key, tree)
+		}
+		if many, ok := tree.(*parse.TooManyNodesError); ok {
+			return nil, status.Errorf(codes.FailedPrecondition, "%s: %v", o.Path, many)
 		}
 		t := tree.(*sourcev1.GetSyntaxResponse)
 		return &sourcev1.GetSyntaxResponse{

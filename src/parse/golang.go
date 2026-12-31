@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -116,6 +117,7 @@ type Options struct {
 	// MaxNodes is the most nodes the caller takes, 0 for any number. A larger tree is given up as early as it shows:
 	// Result.TooLarge, before it is held whole.
 	MaxNodes int
+	clock    clock // set by parseTimely
 }
 
 // MaxSource is the largest source Go parses, whatever lake.parse.max_bytes says: every
@@ -155,7 +157,7 @@ func Go(src []byte, o Options) *Result {
 		res.Duration = time.Since(t0)
 		return res
 	}
-	x := &extractor{src: src, base: tf.Base(), size: tf.Size(), lines: tf.Lines(), res: res}
+	x := &extractor{src: src, base: tf.Base(), size: tf.Size(), lines: tf.Lines(), res: res, clock: o.clock}
 	if o.Nodes {
 		x.nodes(f, o.MaxNodes)
 	}
@@ -207,6 +209,9 @@ func (r *Result) validUTF8() {
 }
 
 type extractor struct {
+	clock clock
+	rows  int64 // see row
+	kept  int64 // see keep
 	src   []byte
 	base  int
 	size  int
@@ -238,15 +243,49 @@ func (s *slab[T]) ptr(v T) *T {
 	return p
 }
 
-func (x *extractor) i32p(v int32) *int32   { return x.i32s.ptr(v) }
-func (x *extractor) strp(v string) *string { return x.strs.ptr(v) }
+// tick ends the work once the time of the source is over. Every loop calls it that a source can make long.
+func (x *extractor) tick() {
+	if x.clock != nil && atomic.LoadInt32(x.clock) != 0 {
+		panic(overLimit{})
+	}
+}
+
+// row counts one more row with n bytes of text, before it is made, and ends the work over mostRows or mostText.
+func (x *extractor) row(n int) {
+	if x.rows++; x.rows > mostRows(len(x.src)) {
+		panic(overLimit{})
+	}
+	x.keep(n)
+}
+
+// keep counts n bytes of text that a row keeps.
+func (x *extractor) keep(n int) {
+	if x.kept += int64(n); x.kept > mostText(len(x.src)) {
+		panic(overLimit{})
+	}
+	x.tick()
+}
+
+// mostRows and mostText are how many rows a source of n bytes may give, its syntax tree aside, and how many bytes of text
+// they may keep. Of 171,000 real files in 13 languages the nearest ones took 49 % of the rows (test/cmplxdivide1.go of Go)
+// and 33 % of the text (sqlite3.h) (2026-12-31).
+var (
+	mostRows = func(n int) int64 { return 2000 + int64(n)/4 }
+	mostText = func(n int) int64 { return maxFileGlobText + 4*int64(n) }
+)
+
+func (x *extractor) i32p(v int32) *int32 { return x.i32s.ptr(v) }
+func (x *extractor) strp(v string) *string {
+	x.keep(len(v))
+	return x.strs.ptr(v)
+}
 
 // optStr is v from the slab, or nil when it is empty, as lake.OptString.
 func (x *extractor) optStr(v string) *string {
 	if v == "" {
 		return nil
 	}
-	return x.strs.ptr(v)
+	return x.strp(v)
 }
 
 // i32 narrows a count or an offset within one blob. Go parses at most MaxSource bytes,
@@ -298,6 +337,7 @@ func (x *extractor) nodes(f *ast.File, most int) {
 	var stack []int32
 	out := make([]Node, 0, len(x.src)/7)
 	ast.Inspect(f, func(n ast.Node) bool {
+		x.tick()
 		if n == nil {
 			stack = stack[:len(stack)-1]
 			return true
@@ -362,6 +402,7 @@ func (x *extractor) comments(f *ast.File, docs map[*ast.CommentGroup]int32) {
 	for _, g := range f.Comments {
 		sym, isDoc := docs[g]
 		for _, c := range g.List {
+			x.row(0)
 			a, b := x.off(c.Pos()), x.off(c.End())
 			row := lake.CommentRow{
 				Idx: i32(len(x.res.Comments)), Kind: "line", StartByte: a, EndByte: b,

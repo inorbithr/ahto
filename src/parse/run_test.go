@@ -169,7 +169,7 @@ func load(t *testing.T, l *lake.Lake, blob string, src []byte) *parse.Syntax {
 		t.Fatal(err)
 	}
 	defer func() { _ = e.Close() }()
-	syn, err := parse.Load(t.Context(), e, blob, parse.Language, 0, func() ([]byte, error) {
+	syn, err := parse.Load(t.Context(), e, blob, parse.Language, 0, 0, func() ([]byte, error) {
 		if src == nil {
 			return nil, errors.New("read")
 		}
@@ -179,6 +179,23 @@ func load(t *testing.T, l *lake.Lake, blob string, src []byte) *parse.Syntax {
 		t.Fatal(err)
 	}
 	return syn
+}
+
+// TestRunGivenUp: a source that Parse gives up keeps its status, so the next run does not parse it again.
+func TestRunGivenUp(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "main.go", mainGo, "main")
+	gittest.Commit(t, src, "import.dart", "import 'a'"+strings.Repeat(" if(a)'b'", 300)+" show a"+strings.Repeat(",b", 1300)+";\n", "import")
+	l, _ := newLake(t, src, nil)
+	if st, err := parse.Run(t.Context(), l, parse.RunOptions{}); err != nil || st.Parsed != 2 || st.SyntaxErrors != 1 {
+		t.Fatalf("first run %+v %v", st, err)
+	}
+	if got := rows(t, l, "SELECT count(*) FROM parse_status WHERE status = 'syntax_error' AND nodes = 0 AND starts_with(error, 'more parser work')")[0][0]; got != int64(1) {
+		t.Errorf("%v rows for the source given up", got)
+	}
+	if st, err := parse.Run(t.Context(), l, parse.RunOptions{}); err != nil || st.Blobs != 0 {
+		t.Errorf("second run %+v %v", st, err)
+	}
 }
 
 // A blob an older parse.Version parsed is parsed again by the next run, and --rebuild

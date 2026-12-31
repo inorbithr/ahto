@@ -29,7 +29,12 @@ type scope struct {
 // declare writes the symbols and imports of f and fills pkg, imports and docs.
 func (s *scope) declare(f *ast.File) {
 	x := s.x
-	add := func(kind, name string, container *string, from ast.Node, nameAt token.Pos, doc *ast.CommentGroup, body []byte) int32 {
+	add := func(kind, name string, container *string, from ast.Node, nameAt token.Pos, doc *ast.CommentGroup, hash *string) int32 {
+		text := docText(doc)
+		x.row(len(name))
+		if text != nil {
+			x.keep(len(*text))
+		}
 		start := from.Pos()
 		if doc != nil && doc.Pos() < start {
 			start = doc.Pos()
@@ -41,7 +46,7 @@ func (s *scope) declare(f *ast.File) {
 			Idx: idx, Kind: kind, Name: name, Container: container,
 			StartByte: a, EndByte: b, StartLine: x.line(a), EndLine: x.line(max(a, b-1)),
 			NameStartByte: x.off(nameAt), NameLine: x.line(x.off(nameAt)), Exported: unicode.IsUpper(r),
-			BodyHash: x.bodyHash(body), Doc: docText(doc),
+			BodyHash: hash, Doc: text,
 		})
 		if doc != nil {
 			s.docs[doc] = idx
@@ -62,7 +67,7 @@ func (s *scope) declare(f *ast.File) {
 			if d.Body != nil {
 				body = x.text(d.Body.Pos(), d.Body.End())
 			}
-			idx := add(kind, d.Name.Name, container, d, d.Name.Pos(), d.Doc, body)
+			idx := add(kind, d.Name.Name, container, d, d.Name.Pos(), d.Doc, x.bodyHash(body))
 			from := d.Type.Params.Pos()
 			if d.Type.TypeParams != nil {
 				from = d.Type.TypeParams.Pos()
@@ -93,7 +98,7 @@ func (s *scope) declare(f *ast.File) {
 					case *ast.InterfaceType:
 						kind = "interface"
 					}
-					idx := add(kind, sp.Name.Name, nil, from, sp.Name.Pos(), doc, x.text(sp.Type.Pos(), sp.Type.End()))
+					idx := add(kind, sp.Name.Name, nil, from, sp.Name.Pos(), doc, x.bodyHash(x.text(sp.Type.Pos(), sp.Type.End())))
 					if sp.Name.Name != "_" {
 						s.pkg[sp.Name.Name] = idx
 					}
@@ -111,11 +116,12 @@ func (s *scope) declare(f *ast.File) {
 					if len(sp.Values) > 0 {
 						body = x.text(sp.Values[0].Pos(), sp.Values[len(sp.Values)-1].End())
 					}
+					hash := x.bodyHash(body)
 					for i, n := range sp.Names {
 						if i > 0 {
 							doc = nil // one doc comment, on the first name
 						}
-						idx := add(kind, n.Name, nil, from, n.Pos(), doc, body)
+						idx := add(kind, n.Name, nil, from, n.Pos(), doc, hash)
 						if n.Name != "_" {
 							s.pkg[n.Name] = idx
 						}
@@ -127,7 +133,7 @@ func (s *scope) declare(f *ast.File) {
 }
 
 // members adds the fields of a struct type and the methods of an interface type.
-func (s *scope) members(sp *ast.TypeSpec, add func(string, string, *string, ast.Node, token.Pos, *ast.CommentGroup, []byte) int32) {
+func (s *scope) members(sp *ast.TypeSpec, add func(string, string, *string, ast.Node, token.Pos, *ast.CommentGroup, *string) int32) {
 	container := &sp.Name.Name
 	var list *ast.FieldList
 	kind := "field"
@@ -141,11 +147,11 @@ func (s *scope) members(sp *ast.TypeSpec, add func(string, string, *string, ast.
 		return
 	}
 	for _, fld := range list.List {
-		body := s.x.text(fld.Type.Pos(), fld.Type.End())
+		hash := s.x.bodyHash(s.x.text(fld.Type.Pos(), fld.Type.End()))
 		if len(fld.Names) == 0 {
 			if kind == "field" { // an embedded field is named by its type
 				if n := recvName(fld.Type); n != "" {
-					add(kind, n, container, fld, fld.Type.Pos(), fld.Doc, body)
+					add(kind, n, container, fld, fld.Type.Pos(), fld.Doc, hash)
 				}
 			}
 			continue
@@ -159,7 +165,7 @@ func (s *scope) members(sp *ast.TypeSpec, add func(string, string, *string, ast.
 			if i > 0 {
 				doc = nil
 			}
-			add(k, n.Name, container, fld, n.Pos(), doc, body)
+			add(k, n.Name, container, fld, n.Pos(), doc, hash)
 		}
 	}
 }
@@ -181,6 +187,7 @@ func (s *scope) importSpec(sp *ast.ImportSpec) {
 	}
 	row.StartByte, row.EndByte = x.off(from), x.off(sp.End())
 	row.StartLine = x.line(row.StartByte)
+	x.row(len(row.Path))
 	x.res.Imports = append(x.res.Imports, row)
 	if row.Name != "_" && row.Name != "." {
 		s.imports[row.Name] = path
@@ -221,6 +228,7 @@ func (s *scope) define(id *ast.Ident) {
 
 func (s *scope) local(name string) bool {
 	for i := len(s.locals) - 1; i >= 0; i-- {
+		s.x.tick()
 		if s.locals[i][name] {
 			return true
 		}
@@ -390,6 +398,7 @@ func (s *scope) fields(l *ast.FieldList) {
 
 func (s *scope) expr(e ast.Expr) {
 	x := s.x
+	x.tick()
 	switch e := e.(type) {
 	case nil:
 	case *ast.Ident:
@@ -511,6 +520,7 @@ func (s *scope) ref(name string, at ast.Node, end token.Pos, qualifier *string, 
 			r.Resolution, r.TargetSymbolIdx = "same_file", s.x.i32p(idx)
 		}
 	}
+	x.row(len(r.Name))
 	x.res.Refs = append(x.res.Refs, r)
 }
 
@@ -521,6 +531,7 @@ func (s *scope) call(e *ast.CallExpr) {
 		Idx: i32(len(x.res.Calls)), Resolution: "none", CallerIdx: s.caller, Args: i32(len(e.Args)),
 		StartByte: a, EndByte: x.off(e.End()), StartLine: x.line(a),
 	}
+	x.row(len(c.Callee))
 	x.res.Calls = append(x.res.Calls, c)
 	row := &x.res.Calls[len(x.res.Calls)-1]
 
@@ -632,6 +643,7 @@ func (s *scope) stmts(l []ast.Stmt) {
 }
 
 func (s *scope) stmt(st ast.Stmt) {
+	s.x.tick()
 	switch st := st.(type) {
 	case nil:
 	case *ast.BlockStmt:
