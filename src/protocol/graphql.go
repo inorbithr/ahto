@@ -49,15 +49,18 @@ func (g *Gateway) buildGraphQL(t *table) {
 			Args:        b.args(rpc.Method.Input()),
 			Description: rpc.Comment,
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				args, err := json.Marshal(p.Args)
-				if err != nil {
-					return nil, gqlError{FromError(invalid(err))}
-				}
-				req, err := Decode(rpc, args)
-				if err != nil {
-					return nil, gqlError{FromError(err)}
-				}
-				raw, err := inRoom(p.Context, func() ([]byte, error) { return g.Call(p.Context, SurfaceGraphQL, rpc, req) })
+				raw, err := inRoom(p.Context, func() ([]byte, error) {
+					args, err := json.Marshal(p.Args)
+					if err != nil {
+						return nil, invalid(err)
+					}
+					roomOf(p.Context).left.Add(-int64(len(args))) // many fields can take one large variable
+					req, err := Decode(rpc, args)
+					if err != nil {
+						return nil, err
+					}
+					return g.Call(p.Context, SurfaceGraphQL, rpc, req)
+				})
 				if err != nil {
 					return nil, gqlError{FromError(err)}
 				}
@@ -78,7 +81,7 @@ func (g *Gateway) buildGraphQL(t *table) {
 		// GraphQL needs a Query type with a field.
 		query["_"] = &graphql.Field{Type: graphql.Boolean, Description: "No rpc is a query."}
 	}
-	cfg := graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: query})}
+	cfg := graphql.SchemaConfig{Extensions: []graphql.Extension{answerSize{}}, Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: query})}
 	if len(mutation) > 0 {
 		cfg.Mutation = graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: mutation})
 	}
@@ -119,12 +122,11 @@ func (g *Gateway) graphqlHandler() http.Handler {
 			writeProblem(w, FromError(status.Errorf(codes.InvalidArgument, "the query has %d bytes, at most %d are read; large values go into variables", len(req.Query), maxQuery)))
 			return
 		}
-		res := graphql.Do(graphql.Params{
+		res := doGraphQL(r.Context(), graphql.Params{
 			Schema:         *schema,
 			RequestString:  req.Query,
 			VariableValues: req.Variables,
 			OperationName:  req.OperationName,
-			Context:        withRoom(r.Context(), maxGraphQL),
 		})
 		out, err := json.Marshal(res)
 		if err != nil {
@@ -139,7 +141,7 @@ func (g *Gateway) graphqlHandler() http.Handler {
 // fields took 0.26 s, twice the text four times that. The query a client asks for the schema with has 2 KB.
 const maxQuery = 64 << 10
 
-// maxGraphQL is the bytes of all answers of one GraphQL request together, before the fields are picked. It is less than
+// maxGraphQL is the bytes of all arguments and answers of the calls of one GraphQL request together, before the fields are picked. It is less than
 // maxCollected: each is held as Go values, several times its JSON. A variable for the test.
 var maxGraphQL = 8 << 20
 

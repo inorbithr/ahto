@@ -5404,6 +5404,7 @@ Decided:
 | `.mailmap`; the settings git reads out of a `.gitmodules` | 4 MB; 16 MB | maps nothing; no submodule rows. The crawl goes on, as with one that git cannot read |
 | A commit, tree or tag in a crawl | 128 MB (`largestObject`) | the crawl of that repository ends with the object and its size |
 | A stream collected into one answer (MCP, JSON-RPC, GraphQL), and all answers of one request | 32 MB, and `protocol.streams.max_items` as before (`maxCollected`). The calls of a JSON-RPC batch share the 32 MB; the fields of a GraphQL request share 8 MB (`maxGraphQL`), for they are held as Go values | `truncated`, reason `max_bytes`; a call that begins after the size is used up: `RESOURCE_EXHAUSTED` |
+| The answer of a GraphQL request | 50 calls (`MaxBatch`), and 16 MB written: 64 bytes a field and its text, an object more under a long query (`maxWritten`, `src/protocol/graphsize.go`). One value can be asked for under many names, and the types of the schema lead to each other; the usual query for the schema takes 3 MB | `RESOURCE_EXHAUSTED`: the call after the 50th, the whole request over the size |
 | The text of a GraphQL query | 64 KB (`maxQuery`); its variables count to the body | `INVALID_ARGUMENT` |
 | Text of an error in such a file | 400 bytes, 2,000 for the faults of a VEX file | cut at a character, the name in front stays |
 

@@ -632,7 +632,7 @@ protocol:
     deny: ["orders.OrderService.Purge"]
 
   streams:                      # how much of a stream MCP, JSON-RPC and GraphQL collect
-    max_items: 100              # and at most 32 MB, for all calls of a batch together; GraphQL 8 MB
+    max_items: 100              # and at most 32 MB, for all calls of a batch together; GraphQL 8 MB, 50 calls
     timeout: 10s
 
   surfaces:                     # turn one off, or move it

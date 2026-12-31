@@ -24,7 +24,7 @@ const (
 	BackendError   = -32000
 )
 
-// MaxBatch is the largest JSON-RPC batch.
+// MaxBatch is the largest JSON-RPC batch, and the most calls of one GraphQL request.
 const MaxBatch = 50
 
 // DiscoverMethod is the JSON-RPC method that answers the OpenRPC document.

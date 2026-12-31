@@ -735,3 +735,41 @@ func TestMountRefusesUnauthorizedSurface(t *testing.T) {
 		}
 	}
 }
+
+// TestGraphQLAnswerSize: what a request writes has a size, however it comes to be large. Not parallel: it lowers the sizes.
+func TestGraphQLAnswerSize(t *testing.T) {
+	most, room := maxWritten, maxGraphQL
+	maxWritten, maxGraphQL = 100_000, 150_000
+	t.Cleanup(func() { maxWritten, maxGraphQL = most, room })
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo"), find(t)}})
+	names := func(n int, field string) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "a%d: %s ", i, field)
+		}
+		return b.String()
+	}
+	deep := "name"
+	for range 6 {
+		deep = "name fields { type { " + deep + " } }"
+	}
+	text := strings.Repeat("m", 20_000)
+	for name, c := range map[string]struct{ query, want string }{
+		"one name":             {"query($m: String) { base_ping(message: $m) { " + names(1, "message") + "} }", `"a0":"mmm`},
+		"many names":           {"query($m: String) { base_ping(message: $m) { " + names(8, "message") + "} }", "too large"},
+		"one argument, often":  {"query($m: String) { " + names(5, "base_ping(message: $m) { __typename }") + "}", "too large together"},
+		"many calls":           {"{ " + names(MaxBatch+1, "base_ping { message }") + "}", "a request makes at most 50 calls"},
+		"the schema":           {"{ __schema { queryType { name fields { name } } } }", `"name":"base_ping"`},
+		"the schema, often":    {"{ " + names(200, "__schema { ...S }") + "} fragment S on __Schema { types { name kind } }", "too large"},
+		"the schema, deep":     {"{ __schema { types { " + deep + " } } }", "too large"},
+		"many skipped, a list": {"{ __schema { types { kind " + names(2000, "name @skip(if: true)") + "} } }", "too large"},
+	} {
+		body, _ := json.Marshal(map[string]any{"query": c.query, "variables": map[string]string{"m": text}})
+		start := time.Now()
+		code, out := do(t, "POST", url+"/graphql", string(body))
+		if code != http.StatusOK || !strings.Contains(out, c.want) || len(out) > 200_000 || (c.want == "too large") != strings.Contains(out, `{"data":null,"errors":[{"message":"the answer of this request is too large;`) {
+			t.Errorf("%s: %d, %d bytes: %.300s", name, code, len(out), out)
+		}
+		t.Logf("%s: %d bytes in %v", name, len(out), time.Since(start))
+	}
+}

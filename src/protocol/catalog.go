@@ -51,7 +51,10 @@ var maxCollected = 32 << 20
 
 // room is what the answers of one request may still take, for a surface where a request makes many calls. Call collects no
 // more of a stream than is left.
-type room struct{ left atomic.Int64 }
+type room struct {
+	left  atomic.Int64
+	calls atomic.Int64 // begun so far, at most MaxBatch
+}
 
 type roomKey struct{}
 
@@ -70,11 +73,17 @@ func roomOf(ctx context.Context) *room {
 // errNoRoom refuses a call whose request has its answers full. The call does not run.
 var errNoRoom = status.Error(codes.ResourceExhausted, "the answers of this request are too large together; ask for less in one request")
 
-// inRoom runs call unless the room of ctx is used up, and takes the size of its answer from it.
+// errManyCalls refuses the calls of a request after the first MaxBatch.
+var errManyCalls = status.Errorf(codes.ResourceExhausted, "a request makes at most %d calls", MaxBatch)
+
+// inRoom runs call unless the room of ctx is used up or had MaxBatch calls, and takes the size of its answer from it.
 func inRoom(ctx context.Context, call func() ([]byte, error)) ([]byte, error) {
 	r := roomOf(ctx)
 	if r == nil {
 		return call()
+	}
+	if r.calls.Add(1) > MaxBatch {
+		return nil, errManyCalls
 	}
 	if r.left.Load() <= 0 {
 		return nil, errNoRoom
