@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"iter"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
@@ -18,19 +19,20 @@ type TableWriter[T any] struct {
 	opts  []parquet.Option
 	w     *parquet.Writer[T]
 	done  bool
-	group int64 // the rows of a full row group
-	rows  int64 // of the row group in work
-	text  int64 // that these rows hold
-	ended int   // the row groups of the open file that their text ended
+	group int64        // the rows of a full row group
+	rows  int64        // of the row group in work
+	text  int64        // that these rows hold
+	large int64        // the most text of one of them
+	kept  int64        // the first and the last texts of the finished groups, held until the file is closed
+	held  atomic.Int64 // text and kept, for Text
+	ended bool         // the text of a row group ended it, so the file ends too
+	wrote bool
 }
 
 // mostGroupText is how many bytes of text a row group holds before it is written out. The writer keeps each group in memory,
-// every different text more than once, until it is full. The groups of linux, node, go and ahto have 12.4 MB at most (2026-12-31), so this ends none of them.
-var mostGroupText int64 = 16 << 20
-
-// mostTextGroups is how many row groups of a file their text may end. The writer keeps the first and the last text of each
-// column of each group until the file is closed.
-const mostTextGroups = 4
+// a different text more than once, until it is full. The groups of linux, node, go, ahto, kubernetes and elasticsearch have
+// 18.4 MB at most (2026-12-31), so this ends none of them.
+var mostGroupText int64 = 24 << 20
 
 // NewTableWriter returns a writer of table for run r. opts go to every file it creates,
 // after the table's own metadata.
@@ -94,35 +96,60 @@ func (t *TableWriter[T]) write(rows []T) (int, error) {
 	if err != nil || n == 0 {
 		return n, err
 	}
+	t.wrote = true
 	if _, ok := any(&rows[0]).(interface{ textBytes() int }); !ok {
 		return n, nil
 	}
 	if t.rows += int64(n); t.group > 0 && t.rows >= t.group {
-		t.rows, t.text = t.rows%t.group, 0 // the writer ended the group by its rows
+		t.rows %= t.group // the writer ended the group by its rows
+		t.finished()
 	}
 	for i := range rows[:n] {
-		t.text += int64(any(&rows[i]).(interface{ textBytes() int }).textBytes())
+		m := int64(any(&rows[i]).(interface{ textBytes() int }).textBytes())
+		t.text, t.large = t.text+m, max(t.large, m)
 	}
 	if t.text >= mostGroupText {
-		t.rows, t.text = 0, 0
-		t.ended++
-		return n, t.w.Flush()
+		t.rows, t.ended = 0, true
+		t.finished()
+		err = t.w.Flush()
 	}
-	return n, nil
+	t.held.Store(t.text + t.kept)
+	return n, err
 }
 
-// roll closes a file that has limit rows, or mostTextGroups, and opens a new one when none is open.
+// finished counts the row group in work as done: of its texts the first and the last stay until the file is closed.
+func (t *TableWriter[T]) finished() { t.kept, t.text, t.large = t.kept+2*t.large, 0, 0 }
+
+// Text is about how many bytes of text the open file holds in memory. It may be asked while another goroutine writes.
+func (t *TableWriter[T]) Text() int64 { return t.held.Load() }
+
+// End closes the open file, if any; the next row opens a new one.
+func (t *TableWriter[T]) End() error {
+	if t.w == nil {
+		return nil
+	}
+	w := t.w
+	t.w = nil
+	t.rows, t.text, t.large, t.kept, t.ended = 0, 0, 0, 0, false
+	t.held.Store(0)
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("lake: %s: %w", t.table, err)
+	}
+	return nil
+}
+
+// roll closes a file that has limit rows, or a row group that its text ended (the writer keeps the first and the last text of
+// each column of a group until the file is closed), and opens a new one when none is open.
 func (t *TableWriter[T]) roll(limit int64) error {
-	if t.w != nil && (limit > 0 && t.w.Rows() >= limit || t.ended >= mostTextGroups) {
-		if err := t.w.Close(); err != nil {
-			return fmt.Errorf("lake: %s: %w", t.table, err)
+	if t.w != nil && (limit > 0 && t.w.Rows() >= limit || t.ended) {
+		if err := t.End(); err != nil {
+			return err
 		}
-		t.w = nil
 	}
 	if t.w != nil {
 		return nil
 	}
-	t.rows, t.text, t.ended, t.group = 0, 0, 0, t.lake.Settings().Parquet.RowGroup(t.table)
+	t.group = t.lake.Settings().Parquet.RowGroup(t.table)
 	name, err := t.run.Table(t.table)
 	if err != nil {
 		return err
@@ -139,7 +166,7 @@ func (t *TableWriter[T]) roll(limit int64) error {
 }
 
 // Empty is whether no row was written: a file is opened with its first row.
-func (t *TableWriter[T]) Empty() bool { return t.w == nil }
+func (t *TableWriter[T]) Empty() bool { return !t.wrote }
 
 // Close finishes the open file, if any.
 func (t *TableWriter[T]) Close() error {

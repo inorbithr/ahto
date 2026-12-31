@@ -21,7 +21,7 @@ func TestTableWriterText(t *testing.T) {
 		rows, bytes         int
 		files, groups, most int
 	}{
-		{"large text", 50, 256 << 10, 4, 13, mostTextGroups},
+		{"large text", 50, 256 << 10, 13, 13, 1},
 		{"little text", 5000, 100, 1, 1, 1},
 	} {
 		var s Settings
