@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -771,5 +772,39 @@ func TestGraphQLAnswerSize(t *testing.T) {
 			t.Errorf("%s: %d, %d bytes: %.300s", name, code, len(out), out)
 		}
 		t.Logf("%s: %d bytes in %v", name, len(out), time.Since(start))
+	}
+}
+
+// TestGraphQLEndsClean: a request that is ended for its size leaves nothing running. Not parallel: it counts goroutines and
+// lowers the size.
+func TestGraphQLEndsClean(t *testing.T) {
+	most := maxWritten
+	maxWritten = 10_000
+	t.Cleanup(func() { maxWritten = most })
+	_, url := serve(t, Settings{})
+	ask := func() {
+		body, _ := json.Marshal(map[string]string{"query": "{ __schema { types { name fields { name type { name fields { name } } } } } }"})
+		if _, out := do(t, "POST", url+"/graphql", string(body)); !strings.Contains(out, "too large") {
+			t.Fatalf("%.300s", out)
+		}
+	}
+	for range 20 {
+		ask()
+	}
+	before := runtime.NumGoroutine()
+	for range 500 {
+		ask()
+	}
+	after := runtime.NumGoroutine()
+	for range 50 { // the last ones may still end
+		if after <= before+5 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+		after = runtime.NumGoroutine()
+	}
+	t.Logf("%d goroutines before, %d after 500 requests", before, after)
+	if after > before+5 {
+		t.Errorf("%d goroutines before, %d after 500 requests", before, after)
 	}
 }
