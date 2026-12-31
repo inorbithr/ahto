@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sync/atomic"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -47,6 +48,41 @@ func (g *Gateway) toolHint(rpc *transcode.Rpc, req proto.Message, err error) err
 // maxCollected is the bytes after which a collected answer ends: it is held whole, and each of its items may have
 // MaxBodyBytes. A variable for the test.
 var maxCollected = 32 << 20
+
+// room is what the answers of one request may still take, for a surface where a request makes many calls. Call collects no
+// more of a stream than is left.
+type room struct{ left atomic.Int64 }
+
+type roomKey struct{}
+
+// withRoom gives the calls of a request n bytes together.
+func withRoom(ctx context.Context, n int) context.Context {
+	r := &room{}
+	r.left.Store(int64(n))
+	return context.WithValue(ctx, roomKey{}, r)
+}
+
+func roomOf(ctx context.Context) *room {
+	r, _ := ctx.Value(roomKey{}).(*room)
+	return r
+}
+
+// errNoRoom refuses a call whose request has its answers full. The call does not run.
+var errNoRoom = status.Error(codes.ResourceExhausted, "the answers of this request are too large together; ask for less in one request")
+
+// inRoom runs call unless the room of ctx is used up, and takes the size of its answer from it.
+func inRoom(ctx context.Context, call func() ([]byte, error)) ([]byte, error) {
+	r := roomOf(ctx)
+	if r == nil {
+		return call()
+	}
+	if r.left.Load() <= 0 {
+		return nil, errNoRoom
+	}
+	out, err := call()
+	r.left.Add(-int64(len(out)))
+	return out, err
+}
 
 // Collected is the answer of Call for a server stream.
 type Collected struct {
@@ -100,13 +136,16 @@ func (g *Gateway) Call(ctx context.Context, surface string, rpc *transcode.Rpc, 
 	}
 	defer stream.Close()
 
-	res, size := Collected{Items: []json.RawMessage{}}, 0
+	res, size, most := Collected{Items: []json.RawMessage{}}, 0, maxCollected
+	if r := roomOf(ctx); r != nil {
+		most = min(most, int(r.left.Load()))
+	}
 	for {
 		if len(res.Items) == limits.MaxItems {
 			res.Truncated, res.Reason = true, "max_items"
 			break
 		}
-		if size >= maxCollected {
+		if size >= most {
 			res.Truncated, res.Reason = true, "max_bytes"
 			break
 		}

@@ -5403,7 +5403,8 @@ Decided:
 | Versions of files read through the history (`introduced_by`, `GetBlame`) | two calls at a time (`Server.pasts`). Matches of a pattern are counted without a list of them. A blame may hold 16 MB, 131,072 hunks: more than an answer carries | `RESOURCE_EXHAUSTED`: "try again" after 30 s; for the blame its size |
 | `.mailmap`; the settings git reads out of a `.gitmodules` | 4 MB; 16 MB | maps nothing; no submodule rows. The crawl goes on, as with one that git cannot read |
 | A commit, tree or tag in a crawl | 128 MB (`largestObject`) | the crawl of that repository ends with the object and its size |
-| A stream collected into one answer (MCP, JSON-RPC, GraphQL) | 32 MB, and `protocol.streams.max_items` as before (`maxCollected`) | `truncated`, reason `max_bytes` |
+| A stream collected into one answer (MCP, JSON-RPC, GraphQL), and all answers of one request | 32 MB, and `protocol.streams.max_items` as before (`maxCollected`). The calls of a JSON-RPC batch share the 32 MB; the fields of a GraphQL request share 8 MB (`maxGraphQL`), for they are held as Go values | `truncated`, reason `max_bytes`; a call that begins after the size is used up: `RESOURCE_EXHAUSTED` |
+| The text of a GraphQL query | 64 KB (`maxQuery`); its variables count to the body | `INVALID_ARGUMENT` |
 | Text of an error in such a file | 400 bytes, 2,000 for the faults of a VEX file | cut at a character, the name in front stays |
 
 - One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.

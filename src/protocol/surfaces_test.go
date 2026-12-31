@@ -349,6 +349,14 @@ func TestGraphQL(t *testing.T) {
 			t.Errorf("%s: %s", q, out)
 		}
 	}
+	// The text of a query has a largest size, its variables have that of the body.
+	for n, want := range map[int]int{maxQuery: http.StatusOK, maxQuery + 1: http.StatusBadRequest} {
+		q := "query($m: String) { base_ping(message: $m) { message } }"
+		body, _ := json.Marshal(map[string]any{"query": q + strings.Repeat(" ", n-len(q)), "variables": map[string]string{"m": strings.Repeat("m", 100_000)}})
+		if code, out := do(t, "POST", url+"/graphql", string(body)); code != want {
+			t.Errorf("a query of %d bytes: %d %.200s", n, code, out)
+		}
+	}
 	// A link cannot run a mutation.
 	if code, body := do(t, "GET", url+"/graphql?query={base_ping{message}}", ""); code != 405 {
 		t.Errorf("GET: %d %s", code, body)

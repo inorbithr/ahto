@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sync/semaphore"
 
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -291,6 +294,23 @@ func TestGrepLongLine(t *testing.T) {
 			if !h.GetCut() || len(h.GetRanges()) == 0 {
 				t.Errorf("%q, line %d: cut %v, %d ranges", words, l.Line, h.GetCut(), len(h.GetRanges()))
 			}
+		}
+	}
+}
+
+// TestGrepOverTheBudget: a search in a file larger than the budget for copies waits for all of it, not for ever. Not parallel: it
+// makes the budget smaller.
+func TestGrepOverTheBudget(t *testing.T) {
+	size, budget := lowerBytes, lowered
+	lowerBytes, lowered = freeRead, semaphore.NewWeighted(freeRead)
+	t.Cleanup(func() { lowerBytes, lowered = size, budget })
+	text := []byte(strings.Repeat("a line\n", freeRead/3) + "the needle\n")
+	x := &codeIndex{text: text, files: []indexedFile{{path: "a.txt", size: len(text), bloom: newIndexBuilder(0).bloom(text)}, {path: "b.txt", size: len(text), bloom: newIndexBuilder(0).bloom(text)}}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, most := range []int{1, 10, 10} { // the first ends inside the second file: what it took is given back
+		if lines, more, ok := x.grep(ctx, []string{"needle"}, "", most); !ok || len(lines) != min(most, 2) || more != (most == 1) {
+			t.Errorf("at most %d: %d lines, more %v, ok %v, %v", most, len(lines), more, ok, ctx.Err())
 		}
 	}
 }

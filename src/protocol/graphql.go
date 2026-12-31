@@ -57,7 +57,7 @@ func (g *Gateway) buildGraphQL(t *table) {
 				if err != nil {
 					return nil, gqlError{FromError(err)}
 				}
-				raw, err := g.Call(p.Context, SurfaceGraphQL, rpc, req)
+				raw, err := inRoom(p.Context, func() ([]byte, error) { return g.Call(p.Context, SurfaceGraphQL, rpc, req) })
 				if err != nil {
 					return nil, gqlError{FromError(err)}
 				}
@@ -115,12 +115,16 @@ func (g *Gateway) graphqlHandler() http.Handler {
 			writeProblem(w, FromError(invalid(err)))
 			return
 		}
+		if len(req.Query) > maxQuery {
+			writeProblem(w, FromError(status.Errorf(codes.InvalidArgument, "the query has %d bytes, at most %d are read; large values go into variables", len(req.Query), maxQuery)))
+			return
+		}
 		res := graphql.Do(graphql.Params{
 			Schema:         *schema,
 			RequestString:  req.Query,
 			VariableValues: req.Variables,
 			OperationName:  req.OperationName,
-			Context:        r.Context(),
+			Context:        withRoom(r.Context(), maxGraphQL),
 		})
 		out, err := json.Marshal(res)
 		if err != nil {
@@ -130,6 +134,14 @@ func (g *Gateway) graphqlHandler() http.Handler {
 		WriteJSON(w, http.StatusOK, out)
 	})
 }
+
+// maxQuery is the largest text of a GraphQL query. The library compares every two of its fields before it runs one: 88 KB of
+// fields took 0.26 s, twice the text four times that. The query a client asks for the schema with has 2 KB.
+const maxQuery = 64 << 10
+
+// maxGraphQL is the bytes of all answers of one GraphQL request together, before the fields are picked. It is less than
+// maxCollected: each is held as Go values, several times its JSON. A variable for the test.
+var maxGraphQL = 8 << 20
 
 // gqlError carries the code of a Problem in the "extensions" of a GraphQL error.
 type gqlError struct{ p Problem }

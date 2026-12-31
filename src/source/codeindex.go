@@ -33,7 +33,11 @@ const codeIndexEntries = 256
 const binarySniff = 8000
 
 // lowered is the budget of bytes for the copies of files over freeRead that searches make (codeIndex.grep).
-var lowered = semaphore.NewWeighted(wholeBytes)
+// A larger file takes all of it. Variables for the test.
+var (
+	lowerBytes int64 = wholeBytes
+	lowered          = semaphore.NewWeighted(lowerBytes)
+)
 
 // errIndexTooBig stops a build whose text outgrows the search memory.
 var errIndexTooBig = errors.New("code index: the head's text is larger than search_memory")
@@ -396,8 +400,9 @@ files:
 			return lines, true, true
 		}
 		orig := x.text[f.off : f.off+f.size]
+		copied := min(int64(f.size), lowerBytes)
 		if f.size > freeRead { // large copies share a budget over all callers, and are not kept for the next file
-			if lowered.Acquire(ctx, int64(f.size)) != nil {
+			if lowered.Acquire(ctx, copied) != nil {
 				return lines, true, true
 			}
 			low = make([]byte, 0, f.size)
@@ -434,7 +439,7 @@ files:
 				from = start
 				if len(lines) == max {
 					if f.size > freeRead {
-						lowered.Release(int64(f.size))
+						lowered.Release(copied)
 					}
 					return lines, true, true
 				}
@@ -443,7 +448,7 @@ files:
 			at = end + 1
 		}
 		if f.size > freeRead {
-			lowered.Release(int64(f.size))
+			lowered.Release(copied)
 			low = nil
 		}
 	}
