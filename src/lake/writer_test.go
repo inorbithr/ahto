@@ -10,7 +10,7 @@ import (
 	pq "github.com/parquet-go/parquet-go"
 )
 
-// TestTableWriterText: a row group ends once its rows hold mostGroupText, and a file after mostTextGroups of them, so that a
+// TestTableWriterText: a row group ends once its rows hold mostGroupText, and its file with it, so that a
 // few rows of large text do not stay in memory. Rows of little text fill their group. Not parallel: it sets mostGroupText.
 func TestTableWriterText(t *testing.T) {
 	old := mostGroupText
@@ -75,6 +75,17 @@ func TestTableWriterText(t *testing.T) {
 		}
 		if err := l.Close(); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// Each column without bounds is one of its table: a name that is none would be ignored.
+func TestTextColumns(t *testing.T) {
+	for table, columns := range textColumns {
+		for _, c := range columns {
+			if _, ok := pq.SchemaOf(Rows[table]).Lookup(c); !ok {
+				t.Errorf("%s has no column %s", table, c)
+			}
 		}
 	}
 }

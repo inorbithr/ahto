@@ -1,6 +1,8 @@
 package parse
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -68,6 +70,50 @@ func TestTablesTrim(t *testing.T) {
 		files, err := filepath.Glob(filepath.Join(s.Dir, r.Dir(), table, "*.parquet"))
 		if err != nil || len(files) != want {
 			t.Errorf("%s: %d files, %v; want %d", table, len(files), err, want)
+		}
+	}
+	if err := r.Abort(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Large texts take little more room on the disk than their compressed pages: neither a page header nor the footer holds one.
+func TestTablesSize(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	r, err := l.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const files, size = 6, 1 << 20
+	out := newTables(l, r, 1)
+	for i := range files {
+		b := string(rune('a' + i))
+		text := lake.Ptr(strings.Repeat(b, size))
+		_, err1 := out.status.write([]lake.ParseStatusRow{{BlobOID: b, Error: text}})
+		_, err2 := out.symbols.write([]lake.SymbolRow{{BlobOID: b, Name: *text, Container: text, Doc: text, Signature: text}})
+		_, err3 := out.comments.write([]lake.CommentRow{{BlobOID: b, Text: text, TextRaw: []byte(*text)}})
+		_, err4 := out.imports.write([]lake.ImportRow{{BlobOID: b, Path: *text, Name: *text, Alias: text}})
+		if err := errors.Join(err1, err2, err3, err4); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := out.close(); err != nil {
+		t.Fatal(err)
+	}
+	for table, most := range map[string]int64{lake.TableParseStatus: size / 4, lake.TableSymbols: size / 4, lake.TableComments: size / 4, lake.TableImports: size / 4} {
+		names, err := filepath.Glob(filepath.Join(s.Dir, r.Dir(), table, "*.parquet"))
+		if err != nil || len(names) != 1 {
+			t.Fatal(names, err)
+		}
+		if i, err := os.Stat(names[0]); err != nil || i.Size() > most {
+			t.Errorf("%s: %d bytes, %v; want at most %d", table, i.Size(), err, most)
 		}
 	}
 	if err := r.Abort(); err != nil {

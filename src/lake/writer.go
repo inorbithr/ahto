@@ -34,6 +34,23 @@ type TableWriter[T any] struct {
 // 18.4 MB at most (2026-12-31), so this ends none of them.
 var mostGroupText int64 = 24 << 20
 
+// textColumns are the columns of a table that can hold a text as large as a file, a message or a name in one. Their files are in
+// the order of the blobs, so the bounds of a name would skip next to nothing.
+var textColumns = map[string][]string{
+	TableParseStatus:  {"error"},
+	TableSymbols:      {"name", "container", "signature", "doc"},
+	TableImports:      {"path", "alias", "name"},
+	TableSymbolRefs:   {"name", "qualifier", "import_path"},
+	TableCalls:        {"callee", "qualifier", "import_path", "receiver_type"},
+	TableComments:     {"text", "text_raw"},
+	TableSyntaxNodes:  {"name", "name_raw"},
+	TableCommits:      {"message", "message_raw", "author_raw", "committer_raw", "extra_headers"},
+	TableTags:         {"message", "message_raw", "name_raw", "tagger_raw"},
+	TableRefs:         {"name_raw"},
+	TableTreeEntries:  {"name_raw"},
+	TableBlobContents: {"text"},
+}
+
 // NewTableWriter returns a writer of table for run r. opts go to every file it creates,
 // after the table's own metadata.
 func NewTableWriter[T any](l *Lake, r *Run, table string, opts ...parquet.Option) *TableWriter[T] {
@@ -156,6 +173,7 @@ func (t *TableWriter[T]) roll(limit int64) error {
 	}
 	t.w, err = parquet.Create[T](t.lake.Store(), name, append([]parquet.Option{
 		parquet.RowsPerGroup(t.group),
+		parquet.NoBounds(textColumns[t.table]...),
 		parquet.KeyValue("ahto.table", t.table),
 		parquet.KeyValue("ahto.schema_version", strconv.Itoa(SchemaVersion)),
 		parquet.KeyValue("ahto.run_id", t.run.ID())}, t.opts...)...)

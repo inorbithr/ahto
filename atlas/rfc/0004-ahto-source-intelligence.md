@@ -5430,6 +5430,11 @@ Decided:
   18.4 MB of text at most, so none of them ends earlier.
 - The first and the last text of each finished group stay in memory until the file is closed, so they count too, and a group that its text ended
   ends the file.
+- parquet-go writes the smallest and the largest value of a column in full and not compressed: twice each into every page header and once each into
+  the footer for each row group. Smaller groups would make a large text take more room on the disk, not less, so no page header has them
+  (`parquet.Create`), and the footer has none for a column that can hold a large text (`textColumns`). DuckDB prunes by the footer alone, and the
+  files are in the order of the blobs, so the bounds of a name skipped next to nothing: on kubernetes in 34 files of symbols and 161 of calls,
+  `explain_symbol` takes 68 ms before and after, a query by name 17 ms. The lakes of kubernetes and elasticsearch have the same size, 84 and 296 MB.
 - After each source a worker adds up what all open files hold. There is no counter to give back, so a run that fails leaves nothing behind. With
   six workers kubernetes held 31 MB, linux 29, node 24, and kubernetes, node and elasticsearch in one run (87,505 sources) got the same number of
   files with the limit of 48 MB as without it. Elasticsearch alone, which held 52, gets 36 files instead of 22, in the same time.
