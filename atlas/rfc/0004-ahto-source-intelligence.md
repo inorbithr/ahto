@@ -5389,7 +5389,7 @@ Decided:
 |---|---|---|
 | Tree-sitter (every language but Go) | by the size of the file: work, as before; what tree-sitter holds, 80 MB + 256 bytes a byte (`parseHeld`). 130,000 levels | `syntax_error`, with the reason, no rows |
 | Go | 100,000 levels, of Go's own parser | `syntax_error` |
-| All the work on one source, every language (`parseTimely`) | one clock of 20 s, 5 s for a source of up to 64 KB, from the moment it has its turn to its last row: the parse, the copy of the tree, the walks and the rows (`extractor.tick`). The work itself ends, not only the wait of the others | `syntax_error`, with the reason, no rows, also none of those already made. The status is kept, so the next run does not parse it again |
+| All the work on one source, every language (`parseTimely`) | one clock of 20 s, 5 s for a source of up to 64 KB and none for one of up to 4 KB, from the moment it has its turn to its last row: the parse, the copy of the tree, the walks and the rows (`extractor.tick`). The work itself ends, not only the wait of the others | `syntax_error`, with the reason, no rows, also none of those already made. The status is kept, so the next run does not parse it again |
 | The rows of one source | 2,000 and one for every 4 bytes (`mostRows`); the text they keep 1 MB and 4 bytes a byte (`mostText`). For every size of file | the same |
 | A row group of a table in work | as before by its rows, and by 24 MB of text that its rows hold (`mostGroupText`); its file ends with it | the group goes to disk, the run goes on |
 | The open files of all tables of a run | 48 MB of text together (`mostRunText`) | the files that hold 1 MB or more are ended (`tables.trim`), those in use by another worker aside |
@@ -5409,6 +5409,7 @@ Decided:
 | A commit, tree or tag in a crawl | 128 MB (`largestObject`) | the crawl of that repository ends with the object and its size |
 | A stream collected into one answer (MCP, JSON-RPC, GraphQL), and all answers of one request | 32 MB, and `protocol.streams.max_items` as before (`maxCollected`). The calls of a JSON-RPC batch share the 32 MB; the fields of a GraphQL request share 8 MB (`maxGraphQL`), for they are held as Go values | `truncated`, reason `max_bytes`; a call that begins after the size is used up: `RESOURCE_EXHAUSTED` |
 | The answer of a GraphQL request | 50 calls (`MaxBatch`), and 16 MB written: 64 bytes a field and its text, an object more under a long query (`maxWritten`, `src/protocol/graphsize.go`). One value can be asked for under many names, and the types of the schema lead to each other; the usual query for the schema takes 3 MB | `RESOURCE_EXHAUSTED`: the call after the 50th, the whole request over the size |
+| The name of a Rust test that a macro in another file writes (`macroFilled`) | a template of 256 bytes, and an argument is put in as it is, never filled itself | the name is empty, so the whole file counts, as for a name that cannot be read |
 | The text of a GraphQL query | 64 KB (`maxQuery`); its variables count to the body | `INVALID_ARGUMENT` |
 | Text of an error in such a file | 400 bytes, 2,000 for the faults of a VEX file | cut at a character, the name in front stays |
 
@@ -5430,8 +5431,8 @@ Decided:
 - The first and the last text of each finished group stay in memory until the file is closed, so they count too, and a group that its text ended
   ends the file.
 - After each source a worker adds up what all open files hold. There is no counter to give back, so a run that fails leaves nothing behind. With
-  six workers kubernetes held 31 MB, linux 29, node 24, and kubernetes, node and elasticsearch in one run got the same number of files as without
-  the limit at 64 MB. At 48 MB elasticsearch alone, which held 52, gets 36 files instead of 22, in the same time.
+  six workers kubernetes held 31 MB, linux 29, node 24, and kubernetes, node and elasticsearch in one run (87,505 sources) got the same number of
+  files with the limit of 48 MB as without it. Elasticsearch alone, which held 52, gets 36 files instead of 22, in the same time.
 - One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.
 - 130,000 levels: the deepest file in the history of linux, node, go and ahto has 43,570, one of node's with as many errors; the deepest at
   the heads of six repositories 10,415.
