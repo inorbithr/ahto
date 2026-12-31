@@ -352,6 +352,21 @@ func nextOf(low []byte, at int, keys [][]byte, next []int) int {
 	return best
 }
 
+// answers is whether grep answers these words as git grep does; there may be no index yet (nil), or none that fits.
+func (x *codeIndex) answers(words []string) bool {
+	if x == nil || x.tooBig {
+		return false
+	}
+	for _, w := range words {
+		for a := range strings.SplitSeq(w, query.Alt) {
+			if _, ok := lowerWord(a); !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // grep finds the lines that hold every word (one of its alternatives, see query.Alt),
 // ignoring ASCII case, in the files at or under path, in path and line order: the first max
 // of them, and whether there are more. ok is false when the index cannot answer the same as

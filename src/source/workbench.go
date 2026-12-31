@@ -622,6 +622,9 @@ var errBusy = status.Error(codes.ResourceExhausted, "too many queries are runnin
 // errFileBusy refuses a caller's read of a large file that got no turn (Server.wholeFile).
 var errFileBusy = status.Error(codes.ResourceExhausted, "ahto is reading or sending other large files; try again in a moment")
 
+// errGrepBusy refuses a search that got no turn for git grep within Server.placeWait.
+var errGrepBusy = status.Error(codes.ResourceExhausted, "ahto is searching code without an index for other callers; try again in a moment")
+
 // errReadBusy refuses a caller's read of a commit that got no place within Server.placeWait.
 var errReadBusy = status.Error(codes.ResourceExhausted, "ahto is reading other commits for other callers; try again in a moment")
 
