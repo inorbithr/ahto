@@ -1,0 +1,86 @@
+{
+  "artifact": "art-37d908306a6c54fda8c8",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "agent",
+      "id": "client",
+      "label": "Client"
+    },
+    {
+      "icon": "gateway",
+      "id": "gateway",
+      "label": "Gateway"
+    },
+    {
+      "icon": "queue",
+      "id": "job",
+      "label": "Sync job"
+    },
+    {
+      "icon": "db",
+      "id": "lake",
+      "label": "Lake"
+    }
+  ],
+  "steps": [
+    {
+      "from": "client",
+      "text": "list without a lake",
+      "to": "gateway"
+    },
+    {
+      "from": "gateway",
+      "mark": "changed",
+      "reply": true,
+      "text": "an empty list, not unavailable",
+      "to": "client"
+    },
+    {
+      "from": "client",
+      "text": "add a repository",
+      "to": "gateway"
+    },
+    {
+      "from": "gateway",
+      "text": "queue it",
+      "to": "job"
+    },
+    {
+      "from": "job",
+      "text": "write commits and symbols",
+      "to": "lake"
+    },
+    {
+      "from": "job",
+      "mark": "new",
+      "text": "Published: open the new state",
+      "to": "gateway"
+    },
+    {
+      "from": "gateway",
+      "text": "read the new manifest",
+      "to": "lake"
+    },
+    {
+      "from": "job",
+      "reply": true,
+      "text": "done",
+      "to": "client"
+    },
+    {
+      "from": "client",
+      "text": "list",
+      "to": "gateway"
+    },
+    {
+      "from": "gateway",
+      "mark": "changed",
+      "reply": true,
+      "text": "the repository is in it",
+      "to": "client"
+    }
+  ],
+  "text": "1. Client → Gateway: list without a lake\n2. Gateway → Client (reply): an empty list, not unavailable (changed)\n3. Client → Gateway: add a repository\n4. Gateway → Sync job: queue it\n5. Sync job → Lake: write commits and symbols\n6. Sync job → Gateway: Published: open the new state (new)\n7. Gateway → Lake: read the new manifest\n8. Sync job → Client (reply): done\n9. Client → Gateway: list\n10. Gateway → Client (reply): the repository is in it (changed)",
+  "title": "A finished sync job can be read"
+}

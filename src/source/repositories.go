@@ -3,6 +3,7 @@ package source
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -53,6 +54,10 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	}
 	st, release, err := s.acquire(ctx)
 	if err != nil {
+		// No lake yet is no repository, not a gateway that cannot answer. One that is there and cannot be read stays an error.
+		if cur := s.peek(); cur != nil && errors.Is(cur.err, lake.ErrNoLake) {
+			return &sourcev1.ListRepositoriesResponse{}, nil
+		}
 		return nil, err
 	}
 	defer release()

@@ -50,9 +50,6 @@ func (s *Server) SyncRepository(ctx context.Context, req *sourcev1.SyncRepositor
 	}
 	if w := min(time.Duration(req.GetWaitSeconds())*time.Second, maxSyncWait); w > 0 {
 		j = s.waitJob(ctx, j, w)
-		if j.State == syncer.StateDone {
-			_ = s.refresh(ctx)
-		}
 	}
 	return &sourcev1.SyncRepositoryResponse{Job: syncJob(j)}, nil
 }
