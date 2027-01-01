@@ -226,6 +226,16 @@ func (f *fakeGatewaySource) RunQuery(ctx context.Context, req *sourcev1.RunQuery
 	return resp, nil
 }
 
+// The sum of an integer column is a HUGEINT. It is printed with all its digits, as a local read prints it.
+func TestGatewayRowHugeint(t *testing.T) {
+	const most = "170141183460469231731687303715884105727"
+	row := gatewayRow([]any{18824615789.0, "9007199254740993", most, 18824615789.0},
+		[]string{"HUGEINT", "HUGEINT", "HUGEINT", "DOUBLE"})
+	if want := []any{int64(18824615789), int64(9007199254740993), most, 18824615789.0}; !slices.Equal(row, want) {
+		t.Errorf("row %#v, want %#v", row, want)
+	}
+}
+
 // `ahto query sql --gateway` sends the statement to the gateway's RunQuery and prints the
 // rows as the local path does, in every output format; the gateway decides who may read:
 // a caller without rights gets its error. --limit and --timeout reach the request, and

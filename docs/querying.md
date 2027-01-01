@@ -255,9 +255,9 @@ runs away ends itself with a clear error and the gateway stays up.
 
 The gateway's answer names the DuckDB type of each column (`types`, as `GetSchema` names
 them), and the command prints each value by its type as a local read does: a BIGINT of
-1234567890123456 prints whole, a DOUBLE of 1e15 prints `1e+15`. A gateway of an earlier
-release sends no types; then a whole number below 1e15 prints as an integer, and a larger
-one as a float.
+1234567890123456 and a sum of integers (HUGEINT) print whole, a DOUBLE of 1e15 prints
+`1e+15`. A gateway of an earlier release sends no types; then a whole number below 1e15
+prints as an integer, and a larger one as a float.
 
 ## The query service
 
