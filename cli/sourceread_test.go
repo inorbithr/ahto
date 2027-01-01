@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/git/gittest"
 )
@@ -93,6 +96,31 @@ func TestSearchFindsCommitsAndCode(t *testing.T) {
 	}
 	if _, err := runCLI(t, "", "--lake", t.TempDir(), "search", "--kind", "nope", "x"); err == nil {
 		t.Error("search --kind nope was accepted")
+	}
+}
+
+// A repository that cannot be read leaves the search of all of them partial: the text
+// answer names it, and a whole answer says nothing.
+func TestSearchTextSaysPartial(t *testing.T) {
+	duckdbtest.NeedArrow(t)
+	ahto, lakeDir, _ := lakeCLI(t)
+	other := historyFixture(t)
+	ahto("crawl", other)
+	search := []string{"--lake", lakeDir, "search", "--kind", "code", "ü"} // outside ASCII: git grep answers, from the mirror
+	if _, errOut, err := runCLI2(t, "", search...); err != nil || errOut != "" {
+		t.Fatalf("whole search: stderr %q, %v", errOut, err)
+	}
+	if err := os.RemoveAll(filepath.Join(lakeDir, "git")); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut, err := runCLI2(t, "", search...)
+	if want := "note: the search of code did not get through: "; err != nil || !strings.HasPrefix(errOut, want) || strings.Count(errOut, "\n") != 1 {
+		t.Errorf("partial search: stderr %q, %v", errOut, err)
+	}
+	// A long list is the first three and a count.
+	long := []*sourcev1.SearchGroup{{Kind: sourcev1.SearchKind_SEARCH_KIND_CODE, Partial: true, PartialRepos: []string{"a", "b", "c", "d", "e"}}}
+	if got, want := partialNote(long), "note: the search of code did not get through: a, b, c and 2 more"; got != want {
+		t.Errorf("long list: %q, want %q", got, want)
 	}
 }
 

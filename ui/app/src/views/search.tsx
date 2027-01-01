@@ -13,7 +13,7 @@ import { call, useLoad } from "../api.ts";
 import type { Spec } from "../openapi.ts";
 import { lakeContext, mergedAuthors, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
 import { Avatar, KeyHint, Seg, useDebounced, useHashQuery, useMedia } from "../parts.tsx";
-import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, searchPlaceholder, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
+import { aboutPerson, countsText, lineAround, looksLikeSql, partialNote, pathScore, questionsFor, score, searchPlaceholder, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useRepos } from "./code.tsx";
 import { CHIP, useLake } from "./lake.tsx";
@@ -185,6 +185,7 @@ export function useSearch(text: string, scope: SearchScope) {
         counts: [] as Count[],
         at,
         error: null as string | null,
+        note: "",
       };
     }
 
@@ -314,7 +315,9 @@ export function useSearch(text: string, scope: SearchScope) {
       ? [files$, countOf(SearchKind.SYMBOL, "symbol"), countOf(SearchKind.COMMIT, "commit"), countOf(SearchKind.CODE, "line")].filter((c) => c.n > 0)
       : [];
     const error = (here ? repoFiles.error : lake.error) ?? searched.error ?? null;
-    return { hits, searching, counts, at, error };
+    // Only for the words as typed and answered: a partial answer is not the next one's.
+    const note = t && !searching && !searched.error ? partialNote(answer?.groups ?? [], SearchKind.CODE, shortName) : "";
+    return { hits, searching, counts, at, error, note };
   }, [t, q, here, scope.pages, lake.data, lake.error, repos.data, repoFiles.data, repoFiles.loading, repoFiles.error, repoPeople.data, lakeFiles.data, lakeFiles.loading, fallback, answer, docs.data, searched.loading, searched.error]);
 }
 
@@ -324,7 +327,8 @@ function footerOf(text: string, s: ReturnType<typeof useSearch>, here?: At) {
   const counted = countsText(s.counts);
   const parts = [
     s.error ?? "",
-    s.searching ? "Searching…" : t && !s.hits.length ? "Nothing matches" : "",
+    s.searching ? "Searching…" : t && !s.hits.length && !s.note ? "Nothing matches" : "",
+    s.note,
     t && !looksLikeSql(t) && counted ? `${counted}${here ? "" : " across the lake"}` : "",
     "↑↓ move · ↵ open · esc close",
   ];
@@ -437,7 +441,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
             <div className="bg-background absolute inset-x-0 top-[calc(100%+6px)] z-30 overflow-hidden rounded-xl border shadow-lg" onPointerDown={(e) => e.preventDefault()}>
               {s.hits.length ? (
                 <Hits id={id} hits={s.hits} at={at} setAt={setAt} q={text} className="max-h-[min(60vh,440px)]" />
-              ) : (
+              ) : s.note ? null : (
                 <p className="text-muted-foreground px-3 py-3 text-[13px]">{s.searching ? "Searching…" : `Nothing in the lake matches “${text.trim()}”.`}</p>
               )}
               <p className="text-muted-foreground border-t px-3 py-1.5 font-mono text-[10.5px]">{footerOf(text, s)}</p>

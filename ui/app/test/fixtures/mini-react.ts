@@ -81,6 +81,7 @@ export function useEffect(fn: () => void | (() => void), deps?: unknown[]) {
   else if (!same(s.effect.deps, deps)) Object.assign(s.effect, { fn, deps, ran: false });
 }
 export const useLayoutEffect = useEffect;
+export const useId = () => useRef("mini").current;
 export function useMemo<T>(fn: () => T, deps: unknown[]): T {
   const s = slot();
   if (!same(s.deps, deps)) (s.v = fn()), (s.deps = deps);
@@ -95,11 +96,11 @@ export function useSyncExternalStore<T>(subscribe: (l: () => void) => () => void
 }
 
 // What the rest of the app's modules import from react at load time; only the hooks above are replaced.
-export const { Component, PureComponent, Children, Fragment, StrictMode, Suspense, cloneElement, createElement, createRef, forwardRef, isValidElement, lazy, memo, startTransition, use, useDeferredValue, useId, useImperativeHandle, useInsertionEffect, useReducer, useTransition, version } = Real;
+export const { Component, PureComponent, Children, Fragment, StrictMode, Suspense, cloneElement, createElement, createRef, forwardRef, isValidElement, lazy, memo, startTransition, use, useDeferredValue, useImperativeHandle, useInsertionEffect, useReducer, useTransition, version } = Real;
 export const createContext = Real.createContext;
 export const useContext = <T>(c: Parameters<typeof Real.useContext<T>>[0]) => (c as unknown as { _currentValue: T })._currentValue;
 
-export default { ...Real, useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, useSyncExternalStore };
+export default { ...Real, useId, useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, useSyncExternalStore };
 
 /** Runs `fn(props)` as a component; `out` is what it returns now. `settle` lets queued renders and promises run. */
 export function mount<P, R>(fn: (props: P) => R, props: P) {

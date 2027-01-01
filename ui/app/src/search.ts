@@ -13,6 +13,16 @@ export const searchPlaceholder = (narrow: boolean) => (narrow ? "Search the lake
 /** Typing that is SQL: it starts with SELECT or WITH, as RunQuery accepts. */
 export const looksLikeSql = (s: string) => /^\s*(select|with)\s/i.test(s);
 
+/** The line that says a search did not get through, "" for a whole answer: the first three repositories and a
+ *  count of the rest. `code` is the kind of the lines of code (SearchKind.CODE). */
+export function partialNote(groups: readonly { kind: number; partial: boolean; partialRepos: string[] }[], code: number, name = (r: string) => r): string {
+  const cut = groups.filter((g) => g.partial);
+  const repos = [...new Set(cut.flatMap((g) => g.partialRepos))].sort().map(name);
+  if (!repos.length) return "";
+  const more = repos.length > 3 ? ` and ${repos.length - 3} more` : "";
+  return `The search${cut.every((g) => g.kind === code) ? " of code" : ""} did not get through: ${repos.slice(0, 3).join(", ")}${more}`;
+}
+
 const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}_.-]+/u).filter(Boolean);
 
 /** How well `name` matches `q`, 0 for not at all: the whole name (100), its start (80), the start of one of its

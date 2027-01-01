@@ -1,0 +1,90 @@
+{
+  "artifact": "art-c3745b234a366a4e344d",
+  "edges": [
+    {
+      "from": "search",
+      "label": "fills",
+      "style": "data",
+      "to": "group"
+    },
+    {
+      "from": "group",
+      "label": "answer",
+      "style": "flow",
+      "to": "ts"
+    },
+    {
+      "from": "ts",
+      "label": "note",
+      "state": "new",
+      "style": "flow",
+      "to": "view"
+    },
+    {
+      "from": "group",
+      "label": "answer",
+      "style": "flow",
+      "to": "cli"
+    }
+  ],
+  "height": 268,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "a kind runs out of time in a repository",
+      "h": 64,
+      "id": "search",
+      "kind": "gateway",
+      "name": "search.go",
+      "w": 180,
+      "x": 20,
+      "y": 100
+    },
+    {
+      "detail": "partial, partial_repos",
+      "h": 64,
+      "id": "group",
+      "kind": "file",
+      "name": "SearchGroup",
+      "w": 180,
+      "x": 260,
+      "y": 100
+    },
+    {
+      "detail": "partialNote: 3 names and a count",
+      "h": 64,
+      "id": "ts",
+      "kind": "file",
+      "name": "search.ts",
+      "state": "new",
+      "w": 180,
+      "x": 500,
+      "y": 40
+    },
+    {
+      "detail": "footer names them; 'Nothing matches' only for a whole answer",
+      "h": 72,
+      "id": "view",
+      "kind": "web",
+      "name": "search.tsx",
+      "state": "changed",
+      "w": 240,
+      "x": 740,
+      "y": 40
+    },
+    {
+      "detail": "one note line on stderr (not for json)",
+      "h": 72,
+      "id": "cli",
+      "kind": "app",
+      "name": "ahto search",
+      "state": "changed",
+      "w": 240,
+      "x": 500,
+      "y": 180
+    }
+  ],
+  "text": "search.go (a kind runs out of time in a repository)\nSearchGroup (partial, partial_repos)\nsearch.ts (partialNote: 3 names and a count) (new)\nsearch.tsx (footer names them; 'Nothing matches' only for a whole answer) (changed)\nahto search (one note line on stderr (not for json)) (changed)\nsearch.go → SearchGroup: fills\nSearchGroup → search.ts: answer\nsearch.ts → search.tsx: note (new)\nSearchGroup → ahto search: answer",
+  "title": "ahto: a partial search says so (page and CLI)",
+  "width": 996
+}

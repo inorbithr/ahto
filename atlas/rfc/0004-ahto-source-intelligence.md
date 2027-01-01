@@ -5490,3 +5490,30 @@ Measured: the old and the new parser gave the same rows for every source file at
 `TestPlaces` in `src/source`.
 
 **Hot path**: the parse of each file, and the reading of the manifests after a new commit.
+
+## Addition (2027-01-01): a partial search says so to the reader
+
+Diagram: art-c3745b234a366a4e344d (artifacts/diagrams/a-partial-search-says-so.json)
+
+### Asked
+
+A reader of a search must not take a search that stopped early for one that found nothing.
+
+### Found
+
+`partial` and `partial_repos` of a search group (`src/source/search.go:263-273`) were dropped by the page's search field
+(`ui/app/src/views/search.tsx:441`, "Nothing in the lake matches", with a code search limited to 150 ms,
+`ui/app/src/source.ts:469`) and by `ahto search` as text (`cli/sourceread.go:250`). Study 0158.
+
+### Decided
+
+Both readers name the repositories, the first three and a count. The page says nothing matches only for a whole answer.
+The command writes its line on the error output for every format but `json`. No change to the server or the API.
+
+### Built
+
+`partialNote` in `ui/app/src/search.ts`, shown by `ui/app/src/views/search.tsx`; `partialNote` in `cli/sourceread.go`.
+
+### Tests
+
+`TestSearchTextSaysPartial`, `ui/app/test/search-partial.test.ts`.

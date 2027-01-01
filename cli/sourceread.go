@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -247,8 +248,41 @@ func search(ctx context.Context, cmd *ucli.Command) error {
 				docs = append(docs, m)
 			}
 		}
-		return printRecords(cmd, docs, out, t)
+		if err := printRecords(cmd, docs, out, t); err != nil {
+			return err
+		}
+		// json carries partial itself; the other formats show hits only.
+		if note := partialNote(out.GetGroups()); note != "" && cmd.String("output") != "json" {
+			_, _ = fmt.Fprintln(cmd.ErrWriter, note)
+		}
+		return nil
 	})
+}
+
+// partialNote names the repositories a search did not get through, the first three and a
+// count, and is "" for a whole answer.
+func partialNote(groups []*sourcev1.SearchGroup) string {
+	what := "the search of code"
+	var repos []string
+	for _, g := range groups {
+		if !g.GetPartial() {
+			continue
+		}
+		if g.GetKind() != sourcev1.SearchKind_SEARCH_KIND_CODE {
+			what = "the search"
+		}
+		repos = append(repos, g.GetPartialRepos()...)
+	}
+	if len(repos) == 0 {
+		return ""
+	}
+	slices.Sort(repos)
+	repos = slices.Compact(repos)
+	list := strings.Join(repos[:min(3, len(repos))], ", ")
+	if n := len(repos) - 3; n > 0 {
+		list += fmt.Sprintf(" and %d more", n)
+	}
+	return fmt.Sprintf("note: %s did not get through: %s", what, list)
 }
 
 // hitLine is one search hit as a line of text.
