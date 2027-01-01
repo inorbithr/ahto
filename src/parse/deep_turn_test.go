@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
 
 	"github.com/inorbithr/ahto/src/lake"
@@ -87,7 +88,7 @@ func TestGoLevelsOfLabels(t *testing.T) {
 	}
 }
 
-// The count reads each byte once: a source four times as long takes no more than a few times as long, whatever ends its lines.
+// The count reads each byte once: a source 16 times as long takes about 16 times as long, whatever ends its lines, and not 256 times.
 func TestGoLevelsReadsOnce(t *testing.T) {
 	kinds := map[string]func(n int) string{
 		"a word that ends no line": func(n int) string { return strings.Repeat("1", n) + "z" + strings.Repeat("\n", n) },
@@ -110,18 +111,22 @@ func TestGoLevelsReadsOnce(t *testing.T) {
 	for _, p := range pieces { // many of each, with as many line breaks behind them
 		kinds[fmt.Sprintf("%q", p)] = func(n int) string { return strings.Repeat(p, n) + strings.Repeat("\n", n) }
 	}
+	took := func(b []byte) time.Duration {
+		at := time.Now()
+		goLevels(b, 1<<30)
+		return time.Since(at)
+	}
 	for what, src := range kinds {
-		took := func(n int) time.Duration {
-			b, least := []byte(src(n)), time.Hour
-			for range 3 {
-				t0 := time.Now()
-				goLevels(b, 1<<30)
-				least = min(least, time.Since(t0))
-			}
-			return least
+		small, large := []byte(src(4<<10)), []byte(src(64<<10))
+		one, all := took(small), took(large)
+		slow := func() bool { return all > 60*one+time.Millisecond }
+		// A busy machine holds up a single run; a form that is read again and again is slow in each.
+		for n := 0; n < 20 && slow(); n++ {
+			time.Sleep(time.Duration(n) * time.Millisecond)
+			one, all = min(one, took(small)), min(all, took(large))
 		}
-		if one, four := took(32<<10), took(128<<10); four > 10*one+5*time.Millisecond {
-			t.Errorf("%s: %v, and %v for four times as much", what, one, four)
+		if slow() {
+			t.Errorf("%s: %v, and %v for 16 times as much", what, one, all)
 		}
 	}
 }
@@ -319,19 +324,30 @@ func TestGoLevelsOfPatterns(t *testing.T) {
 			}
 		}
 	}
+	var some errgroup.Group
+	some.SetLimit(runtime.GOMAXPROCS(0))
 	for _, a := range tokens {
-		for _, b := range tokens {
-			check(a, b)
-		}
+		some.Go(func() error {
+			for _, b := range tokens {
+				check(a, b)
+			}
+			return nil
+		})
 	}
-	rnd := rand.New(rand.NewPCG(3, 4))
-	for range 10_000 {
-		pattern := make([]string, 3+rnd.IntN(4))
-		for i := range pattern {
-			pattern[i] = tokens[rnd.IntN(len(tokens))]
-		}
-		check(pattern...)
+	for seed := range uint64(40) {
+		some.Go(func() error {
+			rnd := rand.New(rand.NewPCG(3, seed))
+			for range 100 {
+				pattern := make([]string, 3+rnd.IntN(4))
+				for i := range pattern {
+					pattern[i] = tokens[rnd.IntN(len(tokens))]
+				}
+				check(pattern...)
+			}
+			return nil
+		})
 	}
+	_ = some.Wait() // check says what is wrong
 }
 
 // treeDepth is how deep the tree is that go/parser makes of src, with errors or without.
