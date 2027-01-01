@@ -225,6 +225,53 @@ func TestStreamLimits(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(text(t, res)), &got) != nil || len(got.Items) != 2 || !got.Truncated {
 		t.Errorf("mcp: %+v, %v", res, err)
 	}
+	// The bytes of the items have a limit too. The test is not parallel: it lowers it.
+	before := maxCollected
+	maxCollected = 1
+	t.Cleanup(func() { maxCollected = before })
+	answer.Result = Collected{}
+	_, body = rpc(t, url, `{"jsonrpc":"2.0","id":2,"method":"base.Watch","params":{"count":5,"interval_ms":1}}`)
+	if err := json.Unmarshal([]byte(body), &answer); err != nil || len(answer.Result.Items) != 1 || !answer.Result.Truncated || answer.Result.Reason != "max_bytes" {
+		t.Errorf("over the bytes: %s, %v", body, err)
+	}
+}
+
+// TestRequestAnswersTogether: the calls of one request share a size: a batch, and the fields of a GraphQL request. Not
+// parallel: it lowers the sizes.
+func TestRequestAnswersTogether(t *testing.T) {
+	collected, graph := maxCollected, maxGraphQL
+	maxCollected, maxGraphQL = 100, 100
+	t.Cleanup(func() { maxCollected, maxGraphQL = collected, graph })
+	_, url := serve(t, Settings{})
+	watch := func(id int) string {
+		return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"base.Watch","params":{"count":4,"interval_ms":1}}`, id)
+	}
+	var batch []struct {
+		Result *Collected
+		Error  *rpcError
+	}
+	_, body := rpc(t, url, "["+watch(1)+","+watch(2)+","+watch(3)+"]")
+	if err := json.Unmarshal([]byte(body), &batch); err != nil || len(batch) != 3 || batch[0].Result == nil || batch[0].Result.Reason != "max_bytes" {
+		t.Fatalf("batch: %s, %v", body, err)
+	}
+	for _, a := range batch[1:] {
+		if a.Result != nil || a.Error == nil || !strings.Contains(a.Error.Message, "too large together") {
+			t.Errorf("a call after the size: %s", body)
+		}
+	}
+	var graphAnswer struct {
+		Data   map[string]*struct{ Items []any }
+		Errors []struct {
+			Message    string
+			Extensions map[string]any
+		}
+	}
+	const field = `: base_watch(count: 4, interval_ms: 1) { items { sequence } reason } `
+	query, _ := json.Marshal(map[string]string{"query": "mutation { a" + field + "b" + field + "c" + field + "}"})
+	_, body = do(t, "POST", url+"/graphql", string(query))
+	if err := json.Unmarshal([]byte(body), &graphAnswer); err != nil || graphAnswer.Data["a"] == nil || len(graphAnswer.Data["a"].Items) == 0 || graphAnswer.Data["b"] != nil || graphAnswer.Data["c"] != nil || len(graphAnswer.Errors) != 2 {
+		t.Errorf("graphql: %s, %v", body, err)
+	}
 }
 
 func TestSurfaces(t *testing.T) {

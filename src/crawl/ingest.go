@@ -16,6 +16,9 @@ import (
 // binaryProbe is how many leading bytes of a blob are searched for a NUL, as Git does.
 const binaryProbe = 8000
 
+// largestObject is the most bytes of a commit, tree or tag that a crawl reads: it is held whole. A variable for the test.
+var largestObject int64 = 128 << 20
+
 // counts are the new objects and rows of a run.
 type counts struct{ commits, trees, blobs, tags, changes, fileVersions int64 }
 
@@ -269,13 +272,16 @@ func (c *crawler) ingest(ctx context.Context, tips []git.OID) (*counts, *seenSet
 		for _, o := range again {
 			isAgain[o] = true
 		}
-		want := func(i git.ObjectInfo) bool { return i.Type != "blob" }
+		want := func(i git.ObjectInfo) bool { return i.Type != "blob" && i.Size <= largestObject }
 		got, total := 0, int64(len(read)+len(again))
 		c.rep.start(StageRead, total, fmt.Sprintf("%d new objects, %d known commits", len(read), len(again)))
 		err = s.Each(ctx, slices.Values(slices.Concat(read, again)), want, func(i git.ObjectInfo, b []byte) error {
 			got++
 			if c.rep.due() {
 				c.rep.tick(int64(got), total, n.objects(), false)
+			}
+			if i.Type != "blob" && i.Size > largestObject {
+				return fmt.Errorf("%s %s has %d bytes, at most %d are read", i.Type, i.OID, i.Size, largestObject)
 			}
 			if isAgain[i.OID] {
 				isAgain[i.OID] = false

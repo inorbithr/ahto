@@ -470,3 +470,51 @@ func TestStreamEachErrorStopsGit(t *testing.T) {
 		t.Fatal("Each did not return: Close waits for a git that nobody reads")
 	}
 }
+
+// A blob over the reader's limit is refused by its size, and the stream still answers the next one.
+func TestStreamBlob(t *testing.T) {
+	r := fileRunner(t)
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "small", "12345", "small")
+	gittest.Commit(t, work, "large", strings.Repeat("x", 1<<20), "large")
+	gittest.Commit(t, work, "larger", strings.Repeat("y", 2<<20), "larger")
+	s, err := r.OpenStream(t.Context(), filepath.Join(work, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	id := func(rev string) OID { return OID(gittest.Git(t, work, "rev-parse", rev)) }
+	for _, c := range []struct {
+		rev   string
+		most  int64
+		bytes int
+		size  int64 // of the refusal
+	}{{"HEAD:small", 5, 5, 0}, {"HEAD:small", 4, 0, 5}, {"HEAD:large", 1<<20 - 1, 0, 1 << 20}, {"HEAD:large", 1 << 20, 1 << 20, 0}, {"HEAD:large", 0, 1 << 20, 0}} {
+		b, err := s.Blob(t.Context(), id(c.rev), c.most)
+		var large *TooLargeError
+		if errors.As(err, &large) != (c.size != 0) || c.size != 0 && large.Size != c.size || c.size == 0 && err != nil || len(b) != c.bytes {
+			t.Errorf("%s, at most %d: %d bytes, %v", c.rev, c.most, len(b), err)
+		}
+	}
+	larger, err := s.Blob(t.Context(), id("HEAD:larger"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cap(s.buf) > keptBuffer {
+		t.Errorf("the stream keeps %d bytes", cap(s.buf))
+	}
+	if _, err := s.Blob(t.Context(), id("HEAD:large"), 0); err != nil || string(larger) != strings.Repeat("y", 2<<20) {
+		t.Errorf("the next read changed the bytes of the one before: %v", err)
+	}
+	for rev, want := range map[string]string{"HEAD:larger": "yyy", "HEAD:small": "123"} {
+		if b, err := s.Head(t.Context(), id(rev), 3); err != nil || string(b) != want {
+			t.Errorf("the start of %s: %q, %v", rev, b, err)
+		}
+	}
+	if b, err := s.Head(t.Context(), id("HEAD:small"), 9); err != nil || string(b) != "12345" {
+		t.Errorf("the start of a shorter one: %q, %v", b, err)
+	}
+	if _, err := s.Blob(t.Context(), id("HEAD^{tree}"), 0); !errors.Is(err, ErrNotBlob) {
+		t.Errorf("a tree: %v", err)
+	}
+}

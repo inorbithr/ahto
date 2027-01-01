@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -144,6 +145,7 @@ func lockJSON(data []byte, v any) (exact bool, err error) {
 	if jsonv2.Unmarshal(data, v) == nil {
 		return true, nil
 	}
+	reflect.ValueOf(v).Elem().SetZero() // what was read up to the fault is not held beside it
 	return false, json.Unmarshal(data, v)
 }
 
@@ -158,7 +160,7 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 			// Dev is npm's mark for "only devDependencies need it". devOptional (an optional
 			// shipped package needs it too) carries no "dev", so it counts as shipped. Only true
 			// is the mark; another value must not lose the file.
-			Dev any `json:"dev"`
+			Dev isTrue `json:"dev"`
 		} `json:"packages"`
 	}
 	exact, err := lockJSON(data, &lock)
@@ -186,7 +188,7 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 			}
 			folder := key[i+len("node_modules/"):]
 			name := cmp.Or(p.Name, folder) // an alias has a folder of another name
-			dev := exact && p.Dev == true
+			dev := exact && bool(p.Dev)
 			if strings.Index(key, "node_modules/") == i { // not one that a package brought for itself
 				dev = pj.dev(dev, folder)
 			}
@@ -207,7 +209,7 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 	var walk func(m map[string]npm1Package, top bool)
 	walk = func(m map[string]npm1Package, top bool) {
 		for name, d := range m {
-			dev := exact && d.Dev == true && !pj.unread
+			dev := exact && bool(d.Dev) && !pj.unread
 			if top {
 				dev = pj.dev(dev, name)
 			}
@@ -219,12 +221,20 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 	return out, nil
 }
 
+// isTrue is whether a value in JSON is true. Any other is false and is not kept, whatever it holds.
+type isTrue bool
+
+func (t *isTrue) UnmarshalJSON(b []byte) error {
+	*t = string(b) == "true"
+	return nil
+}
+
 // npm1Package is a package of lockfile version 1. It holds its own nested ones, so the whole
 // tree is decoded once.
 type npm1Package struct {
 	Version      string                 `json:"version"`
 	Dependencies map[string]npm1Package `json:"dependencies"`
-	Dev          any                    `json:"dev"` // only true is the mark
+	Dev          isTrue                 `json:"dev"` // only true is the mark
 }
 
 // yarnHeader is the first package spec of a yarn.lock entry: a name (scoped or not),
@@ -265,7 +275,11 @@ func parseYarnLock(data []byte, sib Sibling) ([]Dependency, error) {
 // parsePnpmLock reads pnpm-lock.yaml, lockfile versions 5 to 9. A project with
 // configDependencies has two YAML documents in it: theirs, then its own.
 func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
+	if err := plainYAML(data); err != nil {
+		return nil, err
+	}
 	var out []Dependency
+	steps := 0
 	for dec := yaml.NewDecoder(bytes.NewReader(data)); ; {
 		var doc yaml.Node
 		if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
@@ -274,7 +288,7 @@ func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
 			return nil, err
 		}
 		var lock pnpmLock
-		if err := doc.Decode(&lock); err != nil {
+		if err := decodeYAML(&doc, &steps, &lock); err != nil {
 			return nil, err
 		}
 		out = append(out, lock.packages(!references(&doc))...)
@@ -419,7 +433,7 @@ func parseCargoLock(data []byte, _ Sibling) ([]Dependency, error) {
 			Dependencies []string `toml:"dependencies"`
 		} `toml:"package"`
 	}
-	if err := toml.Unmarshal(data, &lock); err != nil {
+	if err := ReadTOML(data, &lock); err != nil {
 		return nil, err
 	}
 	direct := map[string]bool{}
@@ -446,11 +460,15 @@ var tomlKeys = []string{"project", "dependencies", "optional-dependencies", "dep
 	"dev-dependencies", "group", "packages", "dev-packages"}
 
 // oddCase is whether a table has one of tomlKeys in another case, at any depth: Python's tools
-// pass over it, and the TOML reader here takes it for the key itself.
-func oddCase(v any) bool {
+// pass over it, and the TOML reader here takes it for the key itself. So is a table with more
+// than 1,000 others around it, which no project has.
+func oddCase(v any, depth int) bool {
+	if depth > 1000 {
+		return true
+	}
 	t, _ := v.(map[string]any)
 	for k, v := range t {
-		if l := strings.ToLower(k); l != k && slices.Contains(tomlKeys, l) || oddCase(v) {
+		if l := strings.ToLower(k); l != k && slices.Contains(tomlKeys, l) || oddCase(v, depth+1) {
 			return true
 		}
 	}
@@ -460,7 +478,7 @@ func oddCase(v any) bool {
 // readTOML reads a Python project file; false when it cannot be read as its own tool does.
 func readTOML(b []byte, v any) bool {
 	var all map[string]any
-	return toml.Unmarshal(b, v) == nil && toml.Unmarshal(b, &all) == nil && !oddCase(all)
+	return ReadTOML(b, v) == nil && toml.Unmarshal(b, &all) == nil && !oddCase(all, 0)
 }
 
 // pyProject is the normalised names pyproject.toml (PEP 621 or Poetry) or Pipfile beside a
@@ -554,7 +572,7 @@ func parseUvLock(data []byte, sib Sibling) ([]Dependency, error) {
 func parsePoetryLock(data []byte, sib Sibling) ([]Dependency, error) {
 	// The marks are read by their exact keys: a struct takes "Groups" for "groups".
 	var lock map[string]any
-	if err := toml.Unmarshal(data, &lock); err != nil {
+	if err := ReadTOML(data, &lock); err != nil {
 		return nil, err
 	}
 	pkgs, _ := lock["package"].([]any)
@@ -589,7 +607,7 @@ func pythonLock(data []byte, pj project, poetry []any) ([]Dependency, error) {
 			Source  map[string]any `toml:"source"`
 		} `toml:"package"`
 	}
-	if err := toml.Unmarshal(data, &lock); err != nil {
+	if err := ReadTOML(data, &lock); err != nil {
 		return nil, err
 	}
 	var out []Dependency
@@ -701,7 +719,7 @@ func parseComposerLock(data []byte, sib Sibling) ([]Dependency, error) {
 	shipped := len(lock.Packages)
 	for i, p := range append(lock.Packages, lock.PackagesDev...) {
 		v := strings.TrimPrefix(p.Version, "v")
-		if strings.HasPrefix(v, "dev-") { // a branch, not a release
+		if p.Name == "" || v == "" || strings.HasPrefix(v, "dev-") { // no name or version, or a branch, not a release
 			continue
 		}
 		n := strings.ToLower(p.Name)

@@ -631,11 +631,11 @@ func (r *Repo) UsesReady() bool { return r.hu.Load() != nil }
 
 // HeadUses is the files of the tree at commit that call, name or declare name (use), when
 // commit is the default branch head and IndexHeadUses has its tree, or IndexNear has commit's. An empty list means no
-// file of the tree uses the name so. ok is false when the index cannot say, or the name is
-// used so in more than HeadUsesCap files.
+// file of the tree uses the name so. ok is false when the index cannot say, as for a name over
+// mostName bytes, or the name is used so in more than HeadUsesCap files.
 func (r *Repo) HeadUses(commit git.OID, use Use, name string) (oids []string, ok bool) {
 	hu, _ := r.usesAt(commit)
-	if hu == nil {
+	if hu == nil || len(name) > mostName {
 		return nil, false
 	}
 	is := hu.by[use][name]
@@ -680,7 +680,8 @@ func (r *Repo) HeadTables(commit git.OID) []HeadTable {
 
 // HeadUsesOf is HeadUses for every name a file of the tree declares, for the files in reports
 // true for: the files that use any of those names so. A question about a whole file, a
-// directory or a diff reads the uses of all their symbols at once. ok is false as HeadUses says
+// directory or a diff reads the uses of all their symbols at once. When one of the files declares a name over
+// mostName bytes, the files that use any such name are among them. ok is false as HeadUses says
 // it, the cap counting the files of all the names together.
 func (r *Repo) HeadUsesOf(commit git.OID, use Use, in func(path string) bool) (oids []string, ok bool) {
 	hu, hf := r.usesAt(commit)

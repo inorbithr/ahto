@@ -96,7 +96,10 @@ func (s *Server) FunctionBlobs() function.BlobReader { return functionBlobs{s} }
 type functionBlobs struct{ s *Server }
 
 func (b functionBlobs) ReadBlob(ctx context.Context, oid string) ([]byte, error) {
-	data, err := b.s.blob(ctx, function.Repository(ctx), git.OID(oid))
+	data, done, err := b.s.wholeFile(ctx, function.Repository(ctx), git.OID(oid), b.s.reads, b.s.placeWait)
+	if err == nil {
+		defer done() // the run copies it into its own memory, which has a limit
+	}
 	if status.Code(err) == codes.NotFound {
 		return nil, fmt.Errorf("%w: %s", function.ErrNotFound, status.Convert(err).Message())
 	}

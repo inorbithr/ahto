@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/crawl"
@@ -29,6 +30,9 @@ func TestHeadUsesMatchesScan(t *testing.T) {
 	gittest.Commit(t, src, "a.go", "package a\n\nfunc Handle() {}\n\nfunc Use() { Handle(); f := Handle; _ = f }\n", "second")
 	gittest.Commit(t, src, "b.go", "package a\n\nfunc Other() { Handle(); Use() }\n", "third")
 	gittest.Commit(t, src, "c.go", "package a\n\nfunc Lone() {}\n", "fourth")
+	most, long := strings.Repeat("Most", 256), strings.Repeat("Long", 257)
+	gittest.Commit(t, src, "long.go", "package a\n\nfunc "+most+"() {}\n\nfunc "+long+"() {}\n", "fifth")
+	gittest.Commit(t, src, "calls.go", "package a\n\nfunc Calls() { "+most+"(); "+long+"() }\n", "sixth")
 	in, err := crawl.ResolveInputs(s, []string{src})
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +95,9 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 			return nil
 		})
 		for name := range names {
+			if name == long {
+				continue
+			}
 			got, ok := r.HeadUses(head, q.use, name)
 			if !ok {
 				t.Fatalf("%s %s: HeadUses cannot say at the head", table, name)
@@ -121,6 +128,20 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 	}
 	if _, ok := r.HeadUses(first, query.UseCalls, "Handle"); ok {
 		t.Fatal("HeadUses answered for a commit that is not the head")
+	}
+	// A name of 1,024 bytes is in the index. It holds no longer one and cannot say who uses that.
+	if got, ok := r.HeadUses(head, query.UseCalls, most); !ok || len(got) != 1 {
+		t.Fatalf("a call of a name of 1,024 bytes: %v, %v; want one file", got, ok)
+	}
+	if _, ok := r.HeadUses(head, query.UseCalls, long); ok {
+		t.Fatal("HeadUses answered for a name it does not hold")
+	}
+	if n := query.LongestUseForTest(r); n > 1025 {
+		t.Fatalf("the index holds a name of %d bytes", n)
+	}
+	// A question about a whole file still gets the files that use what it declares.
+	if got, ok := r.HeadUsesOf(head, query.UseCalls, func(p string) bool { return p == "long.go" }); !ok || len(got) != 1 {
+		t.Fatalf("the calls of what long.go declares: %v, %v; want one file", got, ok)
 	}
 	// A new state of the same snapshot keeps the heads (KeepFrom) but not the uses index:
 	// a parse rewrites calls, symbol_refs and symbols without a new snapshot.

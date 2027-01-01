@@ -2375,6 +2375,12 @@ UNION ALL
 SELECT x.cpath, x.line, x.cname, 'function', ` + whyCalls("cc.", "near0") + `, cc.near0, true, cc.d_path
 FROM cc JOIN mx x ON x.d_blob = cc.blob_oid AND cc.start_byte BETWEEN x.ds AND x.de AND x.cname <> ''`
 
+// macroFilled is the arguments of an invocation (args) and the template filled with them. A brace in an argument becomes a
+// space, so an argument is never filled itself; with either the result is no identifier. A template over 256 bytes is not
+// filled.
+const macroFilled = `CASE WHEN mu.name = '' THEN NULL ELSE string_split(replace(mu.name, '{', ' '), chr(31)) END AS args,
+    CASE WHEN length(tp.name) <= 256 THEN replace(replace(replace(replace(tp.name, '{0}', coalesce(args[1], '')), '{1}', coalesce(args[2], '')), '{2}', coalesce(args[3], '')), '{3}', coalesce(args[4], '')) ELSE '' END`
+
 // macroLinks is mx: the invocations of a macro that sit in another Rust file than its
 // definition (issue 932), one row per invocation and test fn of the macro, with the name the
 // invocation gives (empty when it cannot be read). The invocation (a test_macro_use row) is
@@ -2387,8 +2393,7 @@ FROM cc JOIN mx x ON x.d_blob = cc.blob_oid AND cc.start_byte BETWEEN x.ds AND x
 var macroLinks = `SELECT d_blob, ds, de, cpath, line,
   CASE WHEN tpl <> '' AND args IS NOT NULL AND len(args) = nargs AND regexp_matches(nm, '^[A-Za-z_][A-Za-z0-9_]*$') THEN nm ELSE '' END AS cname
 FROM (SELECT md.blob_oid AS d_blob, md.start_byte AS ds, md.end_byte AS de, mf.path AS cpath, mu.start_line::BIGINT AS line,
-    tp.name AS tpl, try_cast(tp.alias AS INTEGER) AS nargs, CASE WHEN mu.name = '' THEN NULL ELSE string_split(mu.name, chr(31)) END AS args,
-    replace(replace(replace(replace(tp.name, '{0}', coalesce(args[1], '')), '{1}', coalesce(args[2], '')), '{2}', coalesce(args[3], '')), '{3}', coalesce(args[4], '')) AS nm
+    tp.name AS tpl, try_cast(tp.alias AS INTEGER) AS nargs, ` + macroFilled + ` AS nm
   FROM (SELECT md.* FROM (SELECT md.*, count(*) OVER (PARTITION BY md.name) AS n
       FROM f tf JOIN imports md ON md.blob_oid = tf.oid AND md.kind = 'test_macro_def' WHERE ` + filerole.EndsWith("tf.path", filerole.RustExts) + `) md WHERE n = 1) md
   JOIN imports tp ON tp.blob_oid = md.blob_oid AND tp.kind = 'test_macro_tpl' AND tp.path = md.name

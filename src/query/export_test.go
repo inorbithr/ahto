@@ -117,3 +117,13 @@ func SymbolsForTest(ctx context.Context, r *Repo, head git.OID, limit, atOnce in
 
 // ErrSearchIndexBig is errSearchIndexBig.
 var ErrSearchIndexBig = errSearchIndexBig
+
+// LongestUseForTest is how many bytes the longest name in r's head uses index has.
+func LongestUseForTest(r *Repo) (n int) {
+	for _, by := range r.hu.Load().by {
+		for name := range by {
+			n = max(n, len(name))
+		}
+	}
+	return n
+}

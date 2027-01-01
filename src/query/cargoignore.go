@@ -23,8 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/pelletier/go-toml/v2"
-
+	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/words"
@@ -69,7 +68,7 @@ type acceptedLists struct {
 
 func (l *acceptedLists) warn(format string, a ...any) {
 	if len(l.warnings) < 100 {
-		l.warnings = append(l.warnings, clean(fmt.Sprintf(format, a...)))
+		l.warnings = append(l.warnings, clean(words.Clip(fmt.Sprintf(format, a...), 1000)))
 	}
 }
 
@@ -174,7 +173,7 @@ func (l *acceptedLists) tomlIgnore(file, lock string, data []byte, deny bool, no
 			Ignore []any `toml:"ignore"`
 		} `toml:"advisories"`
 	}
-	if err := toml.Unmarshal(data, &doc); err != nil {
+	if err := deps.ReadTOML(data, &doc); err != nil {
 		l.warn("%s: not read, its ignore list is not applied: %v", file, err)
 		return
 	}
@@ -306,7 +305,7 @@ func listable(f *Finding) bool {
 // cover. It reads nothing when no finding could be covered. A file that cannot be read is
 // a warning, never a failed analysis. Unlike an accepted record of security.vex.yaml, an
 // entry holds when a fix is known: the lists are written by maintainers who know it.
-func (a *Analysis) readAccepted(ctx context.Context, r *Repo, commit git.OID, read func(git.OID) ([]byte, error)) {
+func (a *Analysis) readAccepted(ctx context.Context, r *Repo, commit git.OID, read ReadBlob) {
 	if !slices.ContainsFunc(a.Findings, func(f Finding) bool { return listable(&f) }) {
 		return
 	}
@@ -341,7 +340,7 @@ func (a *Analysis) readAccepted(ctx context.Context, r *Repo, commit git.OID, re
 		if (audit || base == "deny.toml") && !l.locks[lock] {
 			continue
 		}
-		data, err := read(f.OID)
+		data, err := read(f.OID, MaxVEXBytes)
 		if ctx.Err() != nil {
 			return
 		}

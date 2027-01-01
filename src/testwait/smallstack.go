@@ -1,0 +1,26 @@
+package testwait
+
+import (
+	"os"
+	"os/exec"
+	"runtime/debug"
+	"testing"
+)
+
+// SmallStack runs the test t with a smaller stack: again, in a process of its own, where a goroutine's
+// stack may have at most most bytes, and where it answers true. In the first process it answers false
+// once the other has ended, and t has failed when the other did.
+func SmallStack(t *testing.T, most int) bool {
+	t.Helper()
+	const key = "TESTWAIT_SMALL_STACK"
+	if os.Getenv(key) == t.Name() {
+		debug.SetMaxStack(most)
+		return true
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.parallel=1") //nolint:gosec // G204: this test program
+	cmd.Env = append(os.Environ(), key+"="+t.Name())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, out[:min(len(out), 3000)])
+	}
+	return false
+}

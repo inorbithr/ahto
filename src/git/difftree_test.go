@@ -128,6 +128,11 @@ func TestGitmodules(t *testing.T) {
 	if !slices.Equal(subs, want) {
 		t.Fatalf("submodules %+v, want %+v", subs, want)
 	}
+	// 1.2 MB of file, 1 GB of answer.
+	gittest.Commit(t, w, ".gitmodules", "[submodule \""+strings.Repeat("n", 1<<20)+"\"]\n"+strings.Repeat("\tpath = a\n", 1000), "a long name")
+	if subs, err := fileRunner(t).Gitmodules(t.Context(), filepath.Join(w, ".git"), OID(gittest.Git(t, w, "rev-parse", "HEAD:.gitmodules"))); err == nil {
+		t.Errorf("a name git repeats for each key: %d submodules", len(subs))
+	}
 	if got := ParseGitmodules([]byte("submodule.a.url\ngit@example.com:o/r.git\x00submodule.noval\x00core.bare\nfalse\x00")); len(got) != 1 || got[0].Name != "a" {
 		t.Fatalf("parse: %+v", got)
 	}

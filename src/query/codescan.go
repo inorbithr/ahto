@@ -21,12 +21,14 @@ import (
 // dangerous calls and sensitive files.
 
 // The bounds of a code scan. A file above MaxCodeFileBytes is not read (generated code,
-// data, minified bundles); the scan stops at MaxCodeFiles files or MaxCodeBytes bytes read
-// and says it is Truncated. torvalds/linux at v6.12 is about 88,000 files and 1.4 GB.
+// data, minified bundles); the scan stops at MaxCodeFiles files or MaxCodeBytes bytes read, or
+// once it has listed MaxCodeFindings, and says it is Truncated. torvalds/linux at v6.12 is about 88,000 files and 1.4 GB, and
+// has 2,005 findings, the most of linux, kubernetes, elasticsearch and node (2026-12-31).
 const (
 	MaxCodeFileBytes = 1 << 20
 	MaxCodeFiles     = 200_000
 	MaxCodeBytes     = 2 << 30
+	MaxCodeFindings  = 50_000
 )
 
 // CodeScan is what a scan of a commit's files found.
@@ -363,6 +365,13 @@ ORDER BY f.path`, args, func(row []any) error {
 	for i := range files {
 		f := &files[i]
 		if ctx.Err() != nil {
+			break
+		}
+		mu.Lock()
+		listed := len(cs.Findings)
+		mu.Unlock()
+		if listed >= MaxCodeFindings { // the files the workers have are still listed
+			cs.Truncated = true
 			break
 		}
 		if f.role == filerole.Vendor {

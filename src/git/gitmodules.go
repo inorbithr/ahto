@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -15,9 +16,13 @@ type Submodule struct {
 // --no-includes is required: without it git follows include.path in the blob and reads
 // files of the machine that crawls.
 func (r *Runner) Gitmodules(ctx context.Context, gitDir string, blob OID) ([]Submodule, error) {
-	out, err := r.Run(ctx, gitDir, nil, "config", "--blob", string(blob), "--no-includes", "-z", "--list")
+	// git repeats the name of the section with each key, so its output can be many times the file.
+	out, over, err := r.RunCapped(ctx, gitDir, 16<<20, "config", "--blob", string(blob), "--no-includes", "-z", "--list")
 	if err != nil {
 		return nil, err
+	}
+	if over {
+		return nil, errors.New("git: .gitmodules: over 16 MiB of settings")
 	}
 	return ParseGitmodules(out), nil
 }

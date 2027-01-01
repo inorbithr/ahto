@@ -125,7 +125,7 @@ func depsTarget(ctx context.Context, ls []*lake.Lake, e *query.Engine, row lake.
 	if err != nil {
 		return depwatch.Target{}, nil, err
 	}
-	read := func(oid git.OID) ([]byte, error) { return s.blob(ctx, string(oid)) }
+	read := func(oid git.OID, most int64) ([]byte, error) { return s.blobUpTo(ctx, oid, most) }
 	a, err := r.Analyse(ctx, commit, read)
 	if err != nil {
 		return depwatch.Target{}, nil, err
