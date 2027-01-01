@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 158
+number: 159
 title: Tests that wrote to a running p2p node with no lock
 status: built
 date: 2027-01-01
