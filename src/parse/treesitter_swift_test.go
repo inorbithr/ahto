@@ -455,8 +455,7 @@ func TestSwiftDeepChain(t *testing.T) { callChain(t, "Swift", "func f(){a", "b",
 func callChain(t *testing.T, lang, before, name, after string, n int) time.Duration {
 	t.Helper()
 	src := []byte(before + strings.Repeat("."+name+"()", n) + after)
-	var r *Result
-	d := OwnTime(func() { r = Parse(lang, src, Options{Tables: true}) })
+	r, d := TimedParse(lang, src, Options{Tables: true})
 	if r.Status != lake.ParseOK || len(r.Calls) != n {
 		t.Fatalf("status %s, %d calls, want %d", r.Status, len(r.Calls), n)
 	}
