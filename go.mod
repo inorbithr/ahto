@@ -4,11 +4,11 @@ go 1.27
 
 require (
 	filippo.io/edwards25519 v1.2.0
-	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
+	github.com/ClickHouse/clickhouse-go/v2 v2.53.0
 	github.com/alex-pinkus/tree-sitter-swift v0.0.0-20261004031734-82bb3a533e08
 	github.com/apache/arrow-go/v18 v18.9.0
 	github.com/aptos-labs/tree-sitter-move-on-aptos v0.0.0-20261123223516-1a2ad5fcdb97
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/duckdb/duckdb-go/v2 v2.20001.0
 	github.com/fxamacker/cbor/v2 v2.10.0
@@ -20,7 +20,7 @@ require (
 	github.com/ipfs/go-cid v0.6.2
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/klauspost/compress v1.21.0
-	github.com/libp2p/go-libp2p v0.52.0
+	github.com/libp2p/go-libp2p v0.55.0
 	github.com/libp2p/go-libp2p-kad-dht v0.43.1
 	github.com/mochi-mqtt/server/v2 v2.7.9
 	github.com/modelcontextprotocol/go-sdk v1.9.1
@@ -28,12 +28,12 @@ require (
 	github.com/multiformats/go-multistream v0.6.1
 	github.com/nielsenko/tree-sitter-dart v0.3.0
 	github.com/parquet-go/parquet-go v0.34.0
-	github.com/pb33f/libopenapi v0.45.5
+	github.com/pb33f/libopenapi v0.46.0
 	github.com/pb33f/libopenapi-validator v0.17.1
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/prometheus/client_golang v1.25.0
-	github.com/quic-go/quic-go v0.64.1
+	github.com/quic-go/quic-go v0.67.0
 	github.com/rs/zerolog v1.35.1
 	github.com/tact-lang/tree-sitter-tact v1.6.0
 	github.com/tetratelabs/wazero v1.12.0
@@ -46,7 +46,7 @@ require (
 	github.com/tree-sitter/tree-sitter-python v0.25.0
 	github.com/tree-sitter/tree-sitter-rust v0.24.2
 	github.com/tree-sitter/tree-sitter-typescript v0.23.2
-	github.com/urfave/cli/v3 v3.15.2
+	github.com/urfave/cli/v3 v3.16.0
 	go.dedis.ch/kyber/v4 v4.0.2
 	go.opentelemetry.io/otel/trace v1.48.0
 	go.opentelemetry.io/proto/otlp v1.12.0
@@ -176,7 +176,7 @@ require (
 	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
-	github.com/quic-go/webtransport-go v0.13.0 // indirect
+	github.com/quic-go/webtransport-go v0.14.0 // indirect
 	github.com/rs/xid v1.6.0 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
