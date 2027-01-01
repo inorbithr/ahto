@@ -146,11 +146,11 @@ func gatewayRow(row []any, types []string) []any {
 	return row
 }
 
-// integerType reports whether a DuckDB type name is one of the integer types a local read
-// scans as a Go integer (HUGEINT is a big number there and stays text).
+// integerType reports whether a DuckDB type name is one of the integer types. HUGEINT is the
+// type of a sum of integers; a value of it beyond 64 bits stays the text it came as.
 func integerType(t string) bool {
 	switch t {
-	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT":
+	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "HUGEINT", "UHUGEINT":
 		return true
 	}
 	return false
