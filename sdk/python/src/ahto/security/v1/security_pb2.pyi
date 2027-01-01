@@ -419,7 +419,7 @@ class DependencyCounts(_message.Message):
     def __init__(self, total: _Optional[int] = ..., direct: _Optional[int] = ..., by_ecosystem: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
 
 class GetPostureResponse(_message.Message):
-    __slots__ = ("repo", "commit", "grade", "grade_reason", "findings", "by_severity", "kev", "fixable", "advisories", "oldest_open_published", "dependencies", "exposure", "manifests", "manifests_truncated", "manifest_seq", "by_kind", "code", "vex", "aside", "feeds", "feeds_synced", "status", "status_check", "checks", "aside_by_reason", "graded_findings", "graded_by_severity", "graded_fixable")
+    __slots__ = ("repo", "commit", "grade", "grade_reason", "findings", "by_severity", "kev", "fixable", "advisories", "oldest_open_published", "dependencies", "exposure", "manifests", "manifests_truncated", "manifest_seq", "by_kind", "code", "vex", "aside", "feeds", "feeds_synced", "status", "status_check", "checks", "aside_by_reason", "graded_findings", "graded_by_severity", "graded_fixable", "development", "development_by_severity")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     GRADE_FIELD_NUMBER: _ClassVar[int]
@@ -448,6 +448,8 @@ class GetPostureResponse(_message.Message):
     GRADED_FINDINGS_FIELD_NUMBER: _ClassVar[int]
     GRADED_BY_SEVERITY_FIELD_NUMBER: _ClassVar[int]
     GRADED_FIXABLE_FIELD_NUMBER: _ClassVar[int]
+    DEVELOPMENT_FIELD_NUMBER: _ClassVar[int]
+    DEVELOPMENT_BY_SEVERITY_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     grade: Grade
@@ -476,7 +478,9 @@ class GetPostureResponse(_message.Message):
     graded_findings: int
     graded_by_severity: _containers.RepeatedCompositeFieldContainer[Facet]
     graded_fixable: int
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., grade: _Optional[_Union[Grade, str]] = ..., grade_reason: _Optional[str] = ..., findings: _Optional[int] = ..., by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., advisories: _Optional[int] = ..., oldest_open_published: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., dependencies: _Optional[_Union[DependencyCounts, _Mapping]] = ..., exposure: _Optional[_Iterable[_Union[Exposure, _Mapping]]] = ..., manifests: _Optional[_Iterable[_Union[Manifest, _Mapping]]] = ..., manifests_truncated: _Optional[bool] = ..., manifest_seq: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., code: _Optional[_Union[CodeScan, _Mapping]] = ..., vex: _Optional[_Union[VexSummary, _Mapping]] = ..., aside: _Optional[int] = ..., feeds: _Optional[_Union[FeedState, str]] = ..., feeds_synced: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., status: _Optional[_Union[PostureStatus, str]] = ..., status_check: _Optional[str] = ..., checks: _Optional[_Iterable[_Union[PostureCheck, _Mapping]]] = ..., aside_by_reason: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., graded_findings: _Optional[int] = ..., graded_by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., graded_fixable: _Optional[int] = ...) -> None: ...
+    development: int
+    development_by_severity: _containers.RepeatedCompositeFieldContainer[Facet]
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., grade: _Optional[_Union[Grade, str]] = ..., grade_reason: _Optional[str] = ..., findings: _Optional[int] = ..., by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., advisories: _Optional[int] = ..., oldest_open_published: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., dependencies: _Optional[_Union[DependencyCounts, _Mapping]] = ..., exposure: _Optional[_Iterable[_Union[Exposure, _Mapping]]] = ..., manifests: _Optional[_Iterable[_Union[Manifest, _Mapping]]] = ..., manifests_truncated: _Optional[bool] = ..., manifest_seq: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., code: _Optional[_Union[CodeScan, _Mapping]] = ..., vex: _Optional[_Union[VexSummary, _Mapping]] = ..., aside: _Optional[int] = ..., feeds: _Optional[_Union[FeedState, str]] = ..., feeds_synced: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., status: _Optional[_Union[PostureStatus, str]] = ..., status_check: _Optional[str] = ..., checks: _Optional[_Iterable[_Union[PostureCheck, _Mapping]]] = ..., aside_by_reason: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., graded_findings: _Optional[int] = ..., graded_by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., graded_fixable: _Optional[int] = ..., development: _Optional[int] = ..., development_by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
 
 class PostureCheck(_message.Message):
     __slots__ = ("key", "name", "level", "answer", "why")
@@ -543,7 +547,7 @@ class ListDependenciesRequest(_message.Message):
     def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., ecosystem: _Optional[str] = ..., query: _Optional[str] = ..., direct_only: _Optional[bool] = ..., vulnerable_only: _Optional[bool] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
 
 class Dependency(_message.Message):
-    __slots__ = ("ecosystem", "name", "version", "direct", "paths", "findings", "max_severity", "kev", "aside")
+    __slots__ = ("ecosystem", "name", "version", "direct", "paths", "findings", "max_severity", "kev", "aside", "development", "development_findings")
     ECOSYSTEM_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
@@ -553,6 +557,8 @@ class Dependency(_message.Message):
     MAX_SEVERITY_FIELD_NUMBER: _ClassVar[int]
     KEV_FIELD_NUMBER: _ClassVar[int]
     ASIDE_FIELD_NUMBER: _ClassVar[int]
+    DEVELOPMENT_FIELD_NUMBER: _ClassVar[int]
+    DEVELOPMENT_FINDINGS_FIELD_NUMBER: _ClassVar[int]
     ecosystem: str
     name: str
     version: str
@@ -562,10 +568,12 @@ class Dependency(_message.Message):
     max_severity: Severity
     kev: bool
     aside: str
-    def __init__(self, ecosystem: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., direct: _Optional[bool] = ..., paths: _Optional[_Iterable[str]] = ..., findings: _Optional[int] = ..., max_severity: _Optional[_Union[Severity, str]] = ..., kev: _Optional[bool] = ..., aside: _Optional[str] = ...) -> None: ...
+    development: bool
+    development_findings: int
+    def __init__(self, ecosystem: _Optional[str] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., direct: _Optional[bool] = ..., paths: _Optional[_Iterable[str]] = ..., findings: _Optional[int] = ..., max_severity: _Optional[_Union[Severity, str]] = ..., kev: _Optional[bool] = ..., aside: _Optional[str] = ..., development: _Optional[bool] = ..., development_findings: _Optional[int] = ...) -> None: ...
 
 class ListDependenciesResponse(_message.Message):
-    __slots__ = ("repo", "commit", "dependencies", "total", "next_page_token", "ecosystems", "aside")
+    __slots__ = ("repo", "commit", "dependencies", "total", "next_page_token", "ecosystems", "aside", "development")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     DEPENDENCIES_FIELD_NUMBER: _ClassVar[int]
@@ -573,6 +581,7 @@ class ListDependenciesResponse(_message.Message):
     NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
     ECOSYSTEMS_FIELD_NUMBER: _ClassVar[int]
     ASIDE_FIELD_NUMBER: _ClassVar[int]
+    DEVELOPMENT_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     dependencies: _containers.RepeatedCompositeFieldContainer[Dependency]
@@ -580,7 +589,8 @@ class ListDependenciesResponse(_message.Message):
     next_page_token: str
     ecosystems: _containers.RepeatedCompositeFieldContainer[Facet]
     aside: int
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., dependencies: _Optional[_Iterable[_Union[Dependency, _Mapping]]] = ..., total: _Optional[int] = ..., next_page_token: _Optional[str] = ..., ecosystems: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., aside: _Optional[int] = ...) -> None: ...
+    development: int
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., dependencies: _Optional[_Iterable[_Union[Dependency, _Mapping]]] = ..., total: _Optional[int] = ..., next_page_token: _Optional[str] = ..., ecosystems: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., aside: _Optional[int] = ..., development: _Optional[int] = ...) -> None: ...
 
 class ListFindingsRequest(_message.Message):
     __slots__ = ("repo", "commit", "severity_min", "kev_only", "fixable_only", "direct_only", "ecosystem", "query", "order", "page_size", "page_token", "kinds", "aside", "aside_reason")
@@ -615,7 +625,7 @@ class ListFindingsRequest(_message.Message):
     def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., severity_min: _Optional[_Union[Severity, str]] = ..., kev_only: _Optional[bool] = ..., fixable_only: _Optional[bool] = ..., direct_only: _Optional[bool] = ..., ecosystem: _Optional[str] = ..., query: _Optional[str] = ..., order: _Optional[_Union[FindingOrder, str]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., kinds: _Optional[_Iterable[str]] = ..., aside: _Optional[bool] = ..., aside_reason: _Optional[str] = ...) -> None: ...
 
 class Finding(_message.Message):
-    __slots__ = ("id", "kind", "advisory", "also", "ecosystem", "package", "version", "paths", "direct", "fixed_version", "fixed_commit", "rule", "introduced_commit", "fixed_commits", "severity", "path", "line", "rule_id", "cwe", "title", "fingerprint", "vex", "aside", "records", "aside_reason")
+    __slots__ = ("id", "kind", "advisory", "also", "ecosystem", "package", "version", "paths", "direct", "fixed_version", "fixed_commit", "rule", "introduced_commit", "fixed_commits", "severity", "path", "line", "rule_id", "cwe", "title", "fingerprint", "vex", "aside", "records", "aside_reason", "development")
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     ADVISORY_FIELD_NUMBER: _ClassVar[int]
@@ -641,6 +651,7 @@ class Finding(_message.Message):
     ASIDE_FIELD_NUMBER: _ClassVar[int]
     RECORDS_FIELD_NUMBER: _ClassVar[int]
     ASIDE_REASON_FIELD_NUMBER: _ClassVar[int]
+    DEVELOPMENT_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: str
     advisory: Advisory
@@ -666,7 +677,8 @@ class Finding(_message.Message):
     aside: str
     records: _containers.RepeatedCompositeFieldContainer[FindingRecord]
     aside_reason: str
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., advisory: _Optional[_Union[Advisory, _Mapping]] = ..., also: _Optional[_Iterable[str]] = ..., ecosystem: _Optional[str] = ..., package: _Optional[str] = ..., version: _Optional[str] = ..., paths: _Optional[_Iterable[str]] = ..., direct: _Optional[bool] = ..., fixed_version: _Optional[str] = ..., fixed_commit: _Optional[str] = ..., rule: _Optional[str] = ..., introduced_commit: _Optional[str] = ..., fixed_commits: _Optional[_Iterable[str]] = ..., severity: _Optional[_Union[Severity, str]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., rule_id: _Optional[str] = ..., cwe: _Optional[str] = ..., title: _Optional[str] = ..., fingerprint: _Optional[str] = ..., vex: _Optional[_Union[Vex, _Mapping]] = ..., aside: _Optional[str] = ..., records: _Optional[_Iterable[_Union[FindingRecord, _Mapping]]] = ..., aside_reason: _Optional[str] = ...) -> None: ...
+    development: bool
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., advisory: _Optional[_Union[Advisory, _Mapping]] = ..., also: _Optional[_Iterable[str]] = ..., ecosystem: _Optional[str] = ..., package: _Optional[str] = ..., version: _Optional[str] = ..., paths: _Optional[_Iterable[str]] = ..., direct: _Optional[bool] = ..., fixed_version: _Optional[str] = ..., fixed_commit: _Optional[str] = ..., rule: _Optional[str] = ..., introduced_commit: _Optional[str] = ..., fixed_commits: _Optional[_Iterable[str]] = ..., severity: _Optional[_Union[Severity, str]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., rule_id: _Optional[str] = ..., cwe: _Optional[str] = ..., title: _Optional[str] = ..., fingerprint: _Optional[str] = ..., vex: _Optional[_Union[Vex, _Mapping]] = ..., aside: _Optional[str] = ..., records: _Optional[_Iterable[_Union[FindingRecord, _Mapping]]] = ..., aside_reason: _Optional[str] = ..., development: _Optional[bool] = ...) -> None: ...
 
 class FindingRecord(_message.Message):
     __slots__ = ("id", "range", "matched")
@@ -713,7 +725,7 @@ class VexSummary(_message.Message):
     def __init__(self, source: _Optional[str] = ..., not_affected: _Optional[int] = ..., accepted: _Optional[int] = ..., lapsed: _Optional[int] = ..., error: _Optional[str] = ..., warnings: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ListFindingsResponse(_message.Message):
-    __slots__ = ("repo", "commit", "findings", "total", "next_page_token", "severities", "ecosystems", "kev", "fixable", "manifest_seq", "kinds", "folders", "aside")
+    __slots__ = ("repo", "commit", "findings", "total", "next_page_token", "severities", "ecosystems", "kev", "fixable", "manifest_seq", "kinds", "folders", "aside", "development", "development_by_severity")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     FINDINGS_FIELD_NUMBER: _ClassVar[int]
@@ -727,6 +739,8 @@ class ListFindingsResponse(_message.Message):
     KINDS_FIELD_NUMBER: _ClassVar[int]
     FOLDERS_FIELD_NUMBER: _ClassVar[int]
     ASIDE_FIELD_NUMBER: _ClassVar[int]
+    DEVELOPMENT_FIELD_NUMBER: _ClassVar[int]
+    DEVELOPMENT_BY_SEVERITY_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     findings: _containers.RepeatedCompositeFieldContainer[Finding]
@@ -740,7 +754,9 @@ class ListFindingsResponse(_message.Message):
     kinds: _containers.RepeatedCompositeFieldContainer[Facet]
     folders: _containers.RepeatedCompositeFieldContainer[Facet]
     aside: int
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., findings: _Optional[_Iterable[_Union[Finding, _Mapping]]] = ..., total: _Optional[int] = ..., next_page_token: _Optional[str] = ..., severities: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., ecosystems: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., manifest_seq: _Optional[int] = ..., kinds: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., folders: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., aside: _Optional[int] = ...) -> None: ...
+    development: int
+    development_by_severity: _containers.RepeatedCompositeFieldContainer[Facet]
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., findings: _Optional[_Iterable[_Union[Finding, _Mapping]]] = ..., total: _Optional[int] = ..., next_page_token: _Optional[str] = ..., severities: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., ecosystems: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., manifest_seq: _Optional[int] = ..., kinds: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., folders: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., aside: _Optional[int] = ..., development: _Optional[int] = ..., development_by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
 
 class StreamFindingsRequest(_message.Message):
     __slots__ = ("repo", "commit", "severity_min", "kev_only", "fixable_only", "direct_only", "ecosystem", "query", "kinds")

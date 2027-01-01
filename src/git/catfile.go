@@ -9,6 +9,7 @@ import (
 	"io"
 	"iter"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -76,6 +77,65 @@ func (r *Runner) OpenStream(ctx context.Context, gitDir string) (*Stream, error)
 		cancel()
 	})
 	return s, nil
+}
+
+// ErrNotBlob is what Blob answers for an object that is no file.
+var ErrNotBlob = errors.New("not a blob")
+
+// TooLargeError is a blob over the size that its reader takes. Its contents were not read.
+type TooLargeError struct{ Size, Most int64 }
+
+func (e *TooLargeError) Error() string {
+	return fmt.Sprintf("%d bytes is over the limit of %d", e.Size, e.Most)
+}
+
+// keptBuffer is the largest buffer that a stream keeps between two calls of Blob.
+const keptBuffer = 1 << 20
+
+// Blob is the contents of one blob of at most most bytes, or of any size when most is 0. A larger one is a
+// *TooLargeError: git is asked for the size first.
+func (s *Stream) Blob(ctx context.Context, id OID, most int64) ([]byte, error) {
+	var data []byte
+	err := s.Each(ctx, slices.Values([]OID{id}), func(info ObjectInfo) bool { return info.Type == "blob" && (most == 0 || info.Size <= most) },
+		func(info ObjectInfo, b []byte) error {
+			switch {
+			case info.Type != "blob":
+				return ErrNotBlob
+			case most != 0 && info.Size > most:
+				return &TooLargeError{Size: info.Size, Most: most}
+			}
+			if len(b) > keptBuffer { // the buffer itself: a copy beside it would hold a large file twice
+				data, s.buf = b, nil
+				return nil
+			}
+			data = append([]byte{}, b...)
+			return nil
+		})
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// Head is the first bytes of a blob of any size, at most most. The rest is read past and never held.
+func (s *Stream) Head(ctx context.Context, id OID, most int64) ([]byte, error) {
+	var head []byte
+	err := s.round(ctx, "contents", []OID{id}, func(int) error {
+		info, err := s.header(id)
+		if err != nil {
+			return err
+		}
+		head = make([]byte, min(info.Size, most))
+		_, err = io.ReadFull(s.out, head)
+		if err == nil {
+			_, err = io.CopyN(io.Discard, s.out, info.Size-int64(len(head))+1) // and the newline after it
+		}
+		if err != nil {
+			return s.fail(fmt.Errorf("git: cat-file: reading %s: %w", id, err))
+		}
+		return nil
+	})
+	return head, err
 }
 
 // Each reads the objects ids names, in order, flushing every 1,000 commands. For each it

@@ -1714,8 +1714,10 @@ pub struct GetUpkeepResponse {
 /// SearchRequest is the input of Search.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SearchRequest {
-    /// The words to find, separated by spaces, ignoring case. Every word must match. An empty
-    /// text finds nothing.
+    /// The words to find, separated by spaces, ignoring case. Every word must match. A |
+    /// (also written \|) with a letter, digit or _ on both sides means or: foo|bar finds
+    /// either. Any other | is ordinary text, as in ||, |x| and a | b. An empty text finds
+    /// nothing.
     #[prost(string, tag="1")]
     pub text: ::prost::alloc::string::String,
     /// The repository id or name. Empty searches every repository of the lake.
@@ -1738,6 +1740,11 @@ pub struct SearchRequest {
     /// search at another commit than the head reads the lake and git grep, not the indexes.
     #[prost(string, tag="6")]
     pub commit: ::prost::alloc::string::String,
+    /// A file or folder of the repository (no leading slash) to search in: files, symbols and
+    /// code under it. Empty searches everything. Commits and people have no path: without
+    /// kinds they are left out, asked for they are refused.
+    #[prost(string, tag="7")]
+    pub path: ::prost::alloc::string::String,
 }
 /// SearchResponse is the output of Search.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1745,6 +1752,9 @@ pub struct SearchResponse {
     /// One group per kind asked for, in the order of SearchKind.
     #[prost(message, repeated, tag="1")]
     pub groups: ::prost::alloc::vec::Vec<SearchGroup>,
+    /// How the text was read, set only when a | was read as or: "foo or bar".
+    #[prost(string, tag="2")]
+    pub read_as: ::prost::alloc::string::String,
 }
 /// SearchGroup is the hits of one kind.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1760,12 +1770,12 @@ pub struct SearchGroup {
     /// partial is set, ran out of time.
     #[prost(bool, tag="3")]
     pub more: bool,
-    /// The search of code ran out of time in at least one repository, so total and the hits
-    /// cover only what it read in time, and 0 hits does not mean the text is not there.
-    /// Ask again with a longer timeout, or use RunQuery over blob_contents.
+    /// The search of code ran out of time in at least one repository, or a repository could not
+    /// be read, so total and the hits cover only what was read, and 0 hits does not mean the text
+    /// is not there. Ask again, with a longer timeout, or use RunQuery over blob_contents.
     #[prost(bool, tag="5")]
     pub partial: bool,
-    /// The repositories whose search ran out of time: each by its display name, or by its id
+    /// The repositories whose search ran out of time or failed: each by its display name, or by its id
     /// when another repository is shown by the same name.
     #[prost(string, repeated, tag="6")]
     pub partial_repos: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,

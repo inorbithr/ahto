@@ -11,7 +11,10 @@ import {
   advisoryDots,
   asideLabel,
   countedDependencies,
+  worstDependencies,
   countedRows,
+  developmentNote,
+  developmentOnly,
   asideNote,
   vexNotes,
   asideFilterApplied,
@@ -464,4 +467,32 @@ test("an accepted finding shown in the default list is left out of what the page
   const rows = [{ aside: "" }, { aside: "accepted_by_project" }, { aside: "reviewed" }];
   assert.deepEqual(countedRows(rows), [{ aside: "" }, { aside: "reviewed" }]);
   assert.equal(countedRows(rows, true).length, 3);
+});
+
+// RFC 0009: findings in packages the project marks as development only are counted apart, and named beside.
+test("development-only findings are named beside the counts, never inside them", () => {
+  assert.equal(developmentNote(12, { critical: 3, high: 9 }), "12 more in development tools (3 critical, 9 high)");
+  assert.equal(developmentNote(0, {}), "");
+  const dev = { name: "d", aside: "", findings: 2n, developmentFindings: 2n };
+  const both = { name: "m", aside: "", findings: 2n, developmentFindings: 1n };
+  const aside = { name: "a", aside: "unsound", findings: 1n, developmentFindings: 1n };
+  assert.deepEqual([dev, both, aside].map(developmentOnly), [true, false, false]);
+  assert.deepEqual(countedDependencies([dev, both, aside]).map((d) => d.name), ["m"]);
+  assert.equal(flawedDependencies({ total: 3n, aside: 1n, development: 1n }), 1);
+  const s = sumGraded([
+    { total: 1n, kev: 0n, fixable: 1n, severities: [{ value: "high", count: 1n }], development: 2n, developmentBySeverity: [{ value: "critical", count: 2n }] },
+    { total: 0n, kev: 0n, fixable: 0n, severities: [] },
+  ]);
+  assert.deepEqual([s.findings, s.counts.high, s.counts.critical, s.development, s.devCounts.critical], [1, 1, 0, 2, 2]);
+});
+
+test("the bars go by the findings that count, not by those in development tools", () => {
+  const dep = (name: string, findings: number, developmentFindings = 0) => ({ name, aside: "", maxSeverity: 3, findings, developmentFindings });
+  const deps = [dep("tools", 10, 9), ...["a", "b", "c", "d", "e", "f", "g"].map((n) => dep(n, 7)), dep("five", 5)];
+  assert.deepEqual(worstDependencies(deps, 8).map((d) => d.name), ["a", "b", "c", "d", "e", "f", "g", "five"]);
+});
+
+test("the default list's counted rows leave out development-only ones", () => {
+  const rows = [{ aside: "", development: false }, { aside: "", development: true }];
+  assert.deepEqual(countedRows(rows), rows.slice(0, 1));
 });

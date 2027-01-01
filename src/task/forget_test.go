@@ -65,7 +65,7 @@ func (n *peerNode) open(t *testing.T) {
 // nodeWith is a new node with this seed's key, or without a key for "".
 func nodeWith(t *testing.T, clk *fakeNow, seed string) *peerNode {
 	t.Helper()
-	n := &peerNode{path: filepath.Join(t.TempDir(), "tasks.duckdb"), clk: clk}
+	n := &peerNode{path: newPath(t), clk: clk}
 	if seed != "" {
 		n.key = ed25519.NewKeyFromSeed([]byte(fmt.Sprintf("%-32s", seed)))
 	}
@@ -102,7 +102,7 @@ func (n *peerNode) fold(t *testing.T) *roleFold {
 
 func (n *peerNode) keyed(t *testing.T, session, kind, key, text string) *taskv1.RoleEntry {
 	t.Helper()
-	req := note(session, kind, text)
+	req := note(t, session, kind, text)
 	req.Key = key
 	r, err := n.NoteRole(t.Context(), req)
 	if err != nil {
@@ -113,14 +113,14 @@ func (n *peerNode) keyed(t *testing.T, session, kind, key, text string) *taskv1.
 
 func (n *peerNode) seat(t *testing.T, session string) {
 	t.Helper()
-	if _, err := claimT(n.Store, t.Context(), claim(session)); err != nil {
+	if _, err := claimT(t, n.Store, t.Context(), claim(t, session)); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func (n *peerNode) forget(t *testing.T, session, key string) map[string]int32 {
 	t.Helper()
-	gone, err := n.forgetKey(t.Context(), "term", "lead", key, tokenOfSession(session), epochOfSession(session), false)
+	gone, err := n.forgetKey(t.Context(), "term", "lead", key, tokenOfSession(t, session), epochOfSession(t, session), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +142,7 @@ func clone(ex *taskv1.TaskExport) *taskv1.TaskExport { return proto.Clone(ex).(*
 // The record adds up to the same after a forget, here and in an empty store that reads the
 // backup, with no entry of the key: also where the key was changed, dropped or done.
 func TestForgetKeepsTheFold(t *testing.T) {
+	t.Parallel()
 	for name, write := range map[string]func(n *peerNode){
 		"changed": func(n *peerNode) {
 			n.keyed(t, "s1", "decision", "k", "secret one")
@@ -205,12 +206,13 @@ func TestForgetKeepsTheFold(t *testing.T) {
 }
 
 func TestForgetWhoAndWhat(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	n := nodeWith(t, clk, "a")
 	n.seat(t, "s1")
 	n.keyed(t, "s1", "decision", "k", "secret")
 	n.keyed(t, "s1", "note", "k", "secret too")
-	tok, ep := tokenOfSession("s1"), epochOfSession("s1")
+	tok, ep := tokenOfSession(t, "s1"), epochOfSession(t, "s1")
 	for name, c := range map[string]struct {
 		key, token string
 		epoch      int64
@@ -251,6 +253,7 @@ func TestForgetWhoAndWhat(t *testing.T) {
 
 // One event has a bound; a key with more notes gets more events.
 func TestForgetManyNotes(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	n := nodeWith(t, clk, "a")
 	n.seat(t, "s1")
@@ -274,6 +277,7 @@ func TestForgetManyNotes(t *testing.T) {
 
 // Whichever comes first, the forget or an older export with the words, the words go.
 func TestForgetImportBothOrders(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	n := nodeWith(t, clk, "a")
 	n.seat(t, "s1")
@@ -302,6 +306,7 @@ func TestForgetImportBothOrders(t *testing.T) {
 }
 
 func TestForgetImportRefusals(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	n := nodeWith(t, clk, "a")
 	n.seat(t, "s1")
@@ -432,6 +437,7 @@ func noteOp(ex *taskv1.TaskExport) *taskv1.Op {
 // A key can have notes of two nodes. The forget takes both here; another node takes it only for
 // the notes of its signer, says so, and reads the rest.
 func TestForgetNotesOfTwoNodes(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	b := nodeWith(t, clk, "b")
 	b.seat(t, "s1")
@@ -471,6 +477,7 @@ func TestForgetNotesOfTwoNodes(t *testing.T) {
 // A node without a key can forget; nobody can check that, so its event blanks nothing elsewhere,
 // and its backup is still read.
 func TestForgetWithoutAKey(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	n := nodeWith(t, clk, "")
 	n.seat(t, "s1")
@@ -498,6 +505,7 @@ func TestForgetWithoutAKey(t *testing.T) {
 
 // An import stopped between its rows and the blanking is finished when the store opens.
 func TestForgetAfterAStoppedImport(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	n := nodeWith(t, clk, "a")
 	n.seat(t, "s1")
@@ -554,6 +562,7 @@ func exportOf(ops ...*op) *taskv1.TaskExport {
 // An op proves its id, a marker does not: another node can keep nobody's op out of a store,
 // neither with a marker that takes its id nor with an event that says something else about it.
 func TestForgetKeepsNobodyElsesOpOut(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	v, m := nodeWith(t, clk, "v"), nodeWith(t, clk, "m")
 	v.seat(t, "s1")
@@ -622,6 +631,7 @@ func about(t *testing.T, m *peerNode, o *op, change func(n *forgotten)) (event, 
 // into an empty store, into an empty one of the same node and into every other store, and the
 // honest notes arrive. The files are of a node m that lies as well as it can.
 func TestForgetKeepsEveryExportReadable(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	h, v, m := nodeWith(t, clk, "h"), nodeWith(t, clk, "v"), nodeWith(t, clk, "m")
 	h.seat(t, "s1")
@@ -709,7 +719,7 @@ func TestForgetKeepsEveryExportReadable(t *testing.T) {
 			own.seat(t, me)
 			own.forget(t, me, "gone")
 			for _, key := range append(slices.Clone(keys), "lied-about", "true") {
-				if _, err := own.forgetKey(t.Context(), "term", "lead", key, tokenOfSession(me), epochOfSession(me), false); err != nil && status.Code(err) != codes.NotFound {
+				if _, err := own.forgetKey(t.Context(), "term", "lead", key, tokenOfSession(t, me), epochOfSession(t, me), false); err != nil && status.Code(err) != codes.NotFound {
 					t.Fatal(err)
 				}
 			}
@@ -841,6 +851,7 @@ func TestForgetRandomFiles(t *testing.T) {
 // A false event does the same in every order: nothing. Its marker goes as soon as the whole op
 // is there, also when only the kind, the session or the epoch is false, or the op is no note.
 func TestForgetFalseEventInEveryOrder(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	m := nodeWith(t, clk, "m")
 	x := planted(t, m, m.PeerID(), "x", 9)
@@ -876,6 +887,7 @@ func TestForgetFalseEventInEveryOrder(t *testing.T) {
 }
 
 func TestForgetWithNobodyInTheSeat(t *testing.T) {
+	t.Parallel()
 	n := nodeWith(t, newClock(), "a")
 	if _, err := n.forgetKey(t.Context(), "term", "nobody", "k", "x", 1, false); status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("a free role: %v", err)
@@ -884,6 +896,7 @@ func TestForgetWithNobodyInTheSeat(t *testing.T) {
 
 // Notes that an import left out are not counted, and still no new key meets one that is there.
 func TestForgetLeftOutAndNewKeys(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	n := nodeWith(t, clk, "")
 	n.seat(t, "s1")
@@ -911,6 +924,7 @@ func TestForgetLeftOutAndNewKeys(t *testing.T) {
 
 // A key somebody chose at the end of what is counted stops no number, and none comes twice.
 func TestForgetKeysAtTheirEnd(t *testing.T) {
+	t.Parallel()
 	for _, chosen := range []string{"note-999999998", "note-999999999", "note-1000000000", "note-999999999999999999"} {
 		n := nodeWith(t, newClock(), "a")
 		n.seat(t, "s1")
@@ -929,6 +943,7 @@ func TestForgetKeysAtTheirEnd(t *testing.T) {
 // The call: who may, what it answers, and since when words wait in the file until the start
 // that takes them out.
 func TestForgetRoleNotes(t *testing.T) {
+	t.Parallel()
 	n := nodeWith(t, newClock(), "a")
 	n.seat(t, "s1")
 	n.keyed(t, "s1", "decision", "gone", forgottenWords)
@@ -944,7 +959,7 @@ func TestForgetRoleNotes(t *testing.T) {
 		}
 		return r.GetRole()
 	}
-	token, epoch := tokenOfSession("s1"), epochOfSession("s1")
+	token, epoch := tokenOfSession(t, "s1"), epochOfSession(t, "s1")
 	req := func(key string) *taskv1.ForgetRoleNotesRequest {
 		return &taskv1.ForgetRoleNotesRequest{Project: "term", Name: "lead", Key: key, Token: token, Epoch: epoch}
 	}
@@ -990,13 +1005,14 @@ func TestForgetRoleNotes(t *testing.T) {
 // The notes are gone once the forget is written. That the time of the mark cannot be read is no
 // error then: a caller would try again and be told that there is no such note.
 func TestForgetWithoutTheTime(t *testing.T) {
+	t.Parallel()
 	n := nodeWith(t, newClock(), "a")
 	n.seat(t, "s1")
 	n.keyed(t, "s1", "decision", "k", "secret")
 	if err := n.setInfo(t.Context(), n.db.DB, keyRewrite, "no time"); err != nil {
 		t.Fatal(err)
 	}
-	out, err := n.ForgetRoleNotes(t.Context(), &taskv1.ForgetRoleNotesRequest{Project: "term", Name: "lead", Key: "k", Token: tokenOfSession("s1"), Epoch: epochOfSession("s1")})
+	out, err := n.ForgetRoleNotes(t.Context(), &taskv1.ForgetRoleNotesRequest{Project: "term", Name: "lead", Key: "k", Token: tokenOfSession(t, "s1"), Epoch: epochOfSession(t, "s1")})
 	if err != nil || out.GetForgotten() != 1 || out.GetInFileSince() != nil || n.holds(t, "secret") {
 		t.Errorf("answered %v, %v", out, err)
 	}
@@ -1004,6 +1020,7 @@ func TestForgetWithoutTheTime(t *testing.T) {
 
 // JSON reads names in any case. An event in another spelling would be taken and not be found.
 func TestForgetEventSpelling(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	n := nodeWith(t, clk, "a")
 	n.seat(t, "s1")
@@ -1111,6 +1128,7 @@ func (n *peerNode) checkGone(t *testing.T, holder string) {
 // keeps its order, by which a stream that was cut off goes on, and a start with nothing owed
 // leaves the file alone.
 func TestForgetLeavesNoByte(t *testing.T) {
+	t.Parallel()
 	n := nodeWith(t, newClock(), "a")
 	n.noteAndForget(t)
 	order := func() []string {
@@ -1157,6 +1175,7 @@ func TestForgetLeavesNoByte(t *testing.T) {
 
 // Forgotten words that came with an import, or that an import blanked, are owed a rewrite too.
 func TestForgetByImportLeavesNoByte(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	n, c := nodeWith(t, clk, "a"), nodeWith(t, clk, "c")
 	n.seat(t, "s1")
@@ -1176,6 +1195,7 @@ func TestForgetByImportLeavesNoByte(t *testing.T) {
 
 // A rewrite that fails stops no start, and keeps the time since when it is owed.
 func TestForgetAfterAFailedRewrite(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("root, and anybody on Windows, removes the folder that stands in the way")
 	}

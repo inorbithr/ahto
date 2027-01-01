@@ -11,6 +11,7 @@ import (
 	"github.com/inorbithr/ahto/src/internal/digest"
 	lrucache "github.com/inorbithr/ahto/src/internal/lru"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // cacheEntries is how many answers a state keeps. The answers of GetTree, GetFile,
@@ -23,6 +24,9 @@ const cacheEntries = 1024
 // snapshot and commit. A new manifest that leaves a repository's snapshot as it was (a
 // sync that found nothing new, a crawl of another repository) reads none of them again.
 const keptEntries = 1024
+
+// bigScanBytes holds the largest code scan: query.MaxCodeFindings and what its workers still had.
+const bigScanBytes = 48 << 20
 
 // lru is a cache of answers that drops the least recently used, past n entries or past
 // bytes of memory together (bytes of 0 or less: no byte bound; answer_memory, RFC 0043).
@@ -58,6 +62,8 @@ func sizeOf(v any) int64 {
 		return int64(len(v))
 	case sizer:
 		return v.cacheSize()
+	case *query.CodeScan:
+		return unknownSize + findingsSize(v.Findings)
 	case []any:
 		var n int64
 		for _, e := range v {

@@ -1,0 +1,80 @@
+{
+  "artifact": "art-ca346304e811ad3a9910",
+  "edges": [
+    {
+      "from": "b",
+      "label": "opens",
+      "style": "call",
+      "to": "a"
+    },
+    {
+      "from": "b",
+      "label": "opens",
+      "style": "call",
+      "to": "c"
+    },
+    {
+      "from": "a",
+      "label": "sets",
+      "state": "new",
+      "style": "data",
+      "to": "h"
+    },
+    {
+      "from": "c",
+      "label": "sets",
+      "state": "new",
+      "style": "data",
+      "to": "h"
+    }
+  ],
+  "height": 230,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "h": 56,
+      "id": "b",
+      "kind": "web",
+      "name": "Browser",
+      "w": 140,
+      "x": 20,
+      "y": 90
+    },
+    {
+      "detail": "src/protocol/ui.go",
+      "h": 64,
+      "id": "a",
+      "kind": "gateway",
+      "name": "ahto serves the page",
+      "state": "changed",
+      "w": 220,
+      "x": 240,
+      "y": 20
+    },
+    {
+      "detail": "Caddyfile.j2, page_headers",
+      "h": 64,
+      "id": "c",
+      "kind": "cloud",
+      "name": "A web server in front",
+      "state": "changed",
+      "w": 220,
+      "x": 240,
+      "y": 150
+    },
+    {
+      "detail": "frame-ancestors, X-Frame-Options",
+      "h": 64,
+      "id": "h",
+      "kind": "file",
+      "name": "The same two headers",
+      "state": "new",
+      "w": 240,
+      "x": 560,
+      "y": 86
+    }
+  ],
+  "text": "Browser\nahto serves the page (src/protocol/ui.go) (changed)\nA web server in front (Caddyfile.j2, page_headers) (changed)\nThe same two headers (frame-ancestors, X-Frame-Options) (new)\nBrowser → ahto serves the page: opens\nBrowser → A web server in front: opens\nahto serves the page → The same two headers: sets (new)\nA web server in front → The same two headers: sets (new)",
+  "title": "The page's frame headers",
+  "width": 816
+}

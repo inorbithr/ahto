@@ -37,6 +37,9 @@ type Named struct {
 	Args    []any
 	Release func()
 	Empty   func(ctx context.Context) error
+	// Next are queries whose rows, with the same columns, follow the rows of this one. Whoever
+	// runs a Named that may have them runs them too; Arrow runs this one alone.
+	Next []Named
 }
 
 func nothing() {}
@@ -45,6 +48,13 @@ func nothing() {}
 // ignoring case, by path; an empty text keeps every file and an empty exclude drops none.
 // The columns are path, kind, mode and oid, as files_at has them.
 func (r *Repo) FindQuery(ctx context.Context, commit git.OID, text, exclude string) (Named, error) {
+	if text == "" && exclude == "" {
+		for _, t := range r.e.kept.at(r.nearKey(commit)) {
+			if t.Table == keptFiles {
+				return Named{SQL: "SELECT path, kind, mode, oid FROM " + t.From + " ORDER BY path", Release: nothing}, nil
+			}
+		}
+	}
 	from, args, err := r.filesOf(ctx, commit)
 	if err != nil {
 		return Named{}, err
@@ -356,7 +366,7 @@ func (r *Repo) chainIn(ctx context.Context, head git.OID, path string, rg Range)
 	if err := rg.check(); err != nil {
 		return "", nil, nil, err
 	}
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -461,7 +471,7 @@ func (r *Repo) TimeLapseQuery(ctx context.Context, head git.OID, path, bucket st
 		release()
 		return Named{}, err
 	}
-	path, _ = cleanPath(path)
+	path, _ = CleanPath(path)
 	cond, cargs := pathFilter("path", path)
 	// c drops the rows the lake holds twice; a commit changes a path once against its
 	// first parent, so first and last are well defined per bucket. c, b and v read only the

@@ -35,7 +35,7 @@ import (
 // UTF-8 is left out; size and lines are NULL for a gitlink or a blob the lake does not
 // describe, commits 0 for a file whose changes are out of the lake.
 func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Named, error) {
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil {
 		return Named{}, err
 	}
@@ -161,7 +161,7 @@ type LanguageCount struct {
 // files, the sum of their sizes and lines, how many folders hold them below path, and
 // the top files by commits, the most first, then by path.
 func (r *Repo) FileSummary(ctx context.Context, commit git.OID, path string, top int) (FileSummary, error) {
-	clean, err := cleanPath(path)
+	clean, err := CleanPath(path)
 	if err != nil {
 		return FileSummary{}, err
 	}
@@ -251,7 +251,7 @@ func (r *Repo) Upkeep(ctx context.Context, commit git.OID, path string, asOf tim
 
 // AuthorsIn is Authors with only the commits whose author time is in rg.
 func (r *Repo) AuthorsIn(ctx context.Context, commit git.OID, path string, rg Range) ([]Owner, error) {
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil {
 		return nil, err
 	}

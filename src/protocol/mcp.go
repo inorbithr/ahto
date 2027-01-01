@@ -31,7 +31,7 @@ const ServerName = "ahto"
 func (g *Gateway) buildMCP(t *table) {
 	var entries []toolEntry
 	for _, rpc := range t.rpcs {
-		if g.thisMachineOnly(rpc) {
+		if g.noTool(rpc) {
 			continue
 		}
 		if !(Policy{Allow: g.settings.MCP.Allow, Deny: g.settings.MCP.Deny}).Allows(rpc.Name, rpc.Short, rpc.Tool) {
@@ -88,7 +88,7 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 		s.AddReceivingMiddleware(g.scopeRepo(v.repo, v.pin))
 	}
 	// Added last, so it runs first: the alias is the advertised name before scopeRepo and the call log see it.
-	s.AddReceivingMiddleware(g.aliasRepo)
+	s.AddReceivingMiddleware(g.aliasArgs)
 	if v.brief || v.core {
 		s.AddTool(describeTool(), g.describe)
 	}
@@ -390,7 +390,7 @@ func outputSchema(rpc *transcode.Rpc) map[string]any {
 		return map[string]any{"type": "object", "properties": map[string]any{
 			"items":     map[string]any{"type": "array", "items": out},
 			"truncated": map[string]any{"type": "boolean"},
-			"reason":    map[string]any{"type": "string", "description": `Why the stream was cut: "max_items" or "timeout".`},
+			"reason":    map[string]any{"type": "string", "description": `Why the stream was cut: "max_items", "max_bytes" or "timeout".`},
 		}}
 	}
 	return mcpRowsSchema(rpc.Method.Output(), out)

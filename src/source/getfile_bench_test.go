@@ -80,6 +80,18 @@ func BenchmarkGetFilePastEnd(b *testing.B) {
 	}
 }
 
+// BenchmarkGetFileManifest is a file whose packages GetFile counts too.
+func BenchmarkGetFileManifest(b *testing.B) {
+	srv, id, _ := getFileFixture(b)
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		if f, err := srv.GetFile(ctx, &sourcev1.GetFileRequest{Repo: id, Path: "go.mod", Content: true}); err != nil || f.GetManifest() == nil {
+			b.Fatal(f.GetManifest(), err)
+		}
+	}
+}
+
 // TestGetFileBreakdown times the parts of one cold GetFile: query.Repo.File (owners and
 // co-changes), Logins, the blob and fileText, and manifestCounts.
 func TestGetFileBreakdown(t *testing.T) {
@@ -120,8 +132,10 @@ func TestGetFileBreakdown(t *testing.T) {
 	tText := avg(func() { fileText(data, 3, 9, nil) })
 	req := &sourcev1.GetFileRequest{Repo: id, Path: "go.mod", Content: true}
 	gm, _ := srv.GetFile(ctx, req)
-	tManifest := avg(func() { srv.manifestCounts(ctx, req, string(commit), []byte(gm.GetText())) })
-	tNonManifest := avg(func() { srv.manifestCounts(ctx, &sourcev1.GetFileRequest{Repo: id, Path: p}, string(commit), data) })
+	tManifest := avg(func() { srv.manifestCounts(ctx, req, string(commit), gm.GetEntry().GetOid(), []byte(gm.GetText())) })
+	tNonManifest := avg(func() {
+		srv.manifestCounts(ctx, &sourcev1.GetFileRequest{Repo: id, Path: p}, string(commit), f.Entry.OID, data)
+	})
 	seq := 0
 	tTotal := avg(func() {
 		seq++

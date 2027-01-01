@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -340,6 +341,59 @@ func TestFirstSync(t *testing.T) {
 	}
 	if ran, _, err := sec.FirstSync(t.Context()); ran || err != nil {
 		t.Fatalf("already synced: ran=%v err=%v", ran, err)
+	}
+}
+
+// TestFirstSyncDownloadsBeforeTheLock: while a slow feed downloads, another writer gets the lake
+// and publishes; the feed's rows are stored after it, and the other's stay.
+func TestFirstSyncDownloadsBeforeTheLock(t *testing.T) {
+	rec := `{"id":"GO-2026-0002","summary":"x","modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",
+"affected":[{"package":{"ecosystem":"Go","name":"example.com/fetch"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.4.2"}]}]}]}`
+	osvFeed(t, "osv:Go", map[string]string{"GO-2026-0002.json": rec})
+	asked, answer := make(chan struct{}), make(chan struct{})
+	fast := advisory.Feeds[0].URL
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(asked)
+		<-answer
+		http.Redirect(w, r, fast, http.StatusFound)
+	}))
+	t.Cleanup(slow.Close)
+	advisory.Feeds[0].URL = slow.URL
+	w0 := gittest.Init(t)
+	gittest.Commit(t, w0, "a.go", "package a\n", "one")
+	gittest.Git(t, w0, "tag", "v1") // the crawl takes every tag
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w0, false)
+	sec := serveWith(t, w0, s, nil).srv.Security()
+
+	type result struct {
+		rep advisory.Report
+		err error
+	}
+	end := make(chan result, 1)
+	go func() {
+		_, rep, err := sec.FirstSync(t.Context())
+		end <- result{rep, err}
+	}()
+	<-asked
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		close(answer)
+		t.Fatalf("a writer while the feed downloads: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Commit(t, w0, "late.go", "package a\n", "two")
+	crawlInto(t, s, w0, false)
+	close(answer)
+	if r := <-end; r.err != nil || r.rep.Advisories != 1 {
+		t.Fatalf("the sync after it: %+v, %v", r.rep, r.err)
+	}
+	if n := sec.FeedNotice(t.Context()); n != "" {
+		t.Errorf("notice after the sync = %q", n)
 	}
 }
 

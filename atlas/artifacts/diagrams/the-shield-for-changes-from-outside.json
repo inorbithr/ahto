@@ -1,0 +1,165 @@
+{
+  "artifact": "art-b7b9df0794b6397d35a0",
+  "edges": [
+    {
+      "from": "author",
+      "label": "red",
+      "state": "changed",
+      "style": "event",
+      "to": "gate"
+    },
+    {
+      "from": "author",
+      "label": "text only",
+      "state": "asked",
+      "style": "data",
+      "to": "cmd"
+    },
+    {
+      "from": "author",
+      "label": "held",
+      "style": "event",
+      "to": "runs"
+    },
+    {
+      "from": "cmd",
+      "label": "the change",
+      "state": "asked",
+      "style": "data",
+      "to": "rules"
+    },
+    {
+      "from": "rules",
+      "label": "signs",
+      "state": "asked",
+      "style": "data",
+      "to": "card"
+    },
+    {
+      "from": "card",
+      "label": "where to look",
+      "state": "asked",
+      "style": "data",
+      "to": "readers"
+    },
+    {
+      "from": "readers",
+      "label": "one question",
+      "style": "call",
+      "to": "owner"
+    },
+    {
+      "from": "owner",
+      "label": "answer",
+      "style": "call",
+      "to": "actor"
+    },
+    {
+      "from": "actor",
+      "label": "yes for the commit, then the merge",
+      "style": "flow",
+      "to": "gate"
+    }
+  ],
+  "height": 340,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "fork, or a foreign commit",
+      "h": 64,
+      "id": "author",
+      "kind": "person",
+      "name": "Change from outside",
+      "w": 200,
+      "x": 20,
+      "y": 150
+    },
+    {
+      "detail": "step 1, built: holds it",
+      "h": 64,
+      "id": "gate",
+      "kind": "gateway",
+      "name": "gate-files",
+      "state": "changed",
+      "w": 240,
+      "x": 300,
+      "y": 40
+    },
+    {
+      "detail": "wait until after the yes",
+      "h": 64,
+      "id": "runs",
+      "kind": "cloud",
+      "name": "GitHub's runs",
+      "w": 240,
+      "x": 300,
+      "y": 260
+    },
+    {
+      "detail": "step 2: the change as text",
+      "h": 64,
+      "id": "cmd",
+      "kind": "app",
+      "name": "ahto check outside",
+      "state": "asked",
+      "w": 240,
+      "x": 300,
+      "y": 150
+    },
+    {
+      "detail": "no files, network or secret",
+      "h": 64,
+      "id": "rules",
+      "kind": "test",
+      "name": "Rules in WASM",
+      "state": "asked",
+      "w": 220,
+      "x": 630,
+      "y": 150
+    },
+    {
+      "detail": "places and counts, no words",
+      "h": 64,
+      "id": "card",
+      "kind": "file",
+      "name": "Card",
+      "state": "asked",
+      "w": 220,
+      "x": 630,
+      "y": 260
+    },
+    {
+      "detail": "read it, never act on it",
+      "h": 64,
+      "id": "readers",
+      "kind": "agent",
+      "name": "Two readers",
+      "w": 210,
+      "x": 940,
+      "y": 260
+    },
+    {
+      "detail": "yes to one exact commit",
+      "h": 64,
+      "id": "owner",
+      "kind": "person",
+      "name": "Owner",
+      "w": 210,
+      "x": 940,
+      "y": 150
+    },
+    {
+      "detail": "saw only card and answer",
+      "h": 64,
+      "id": "actor",
+      "kind": "agent",
+      "name": "Another session",
+      "w": 210,
+      "x": 940,
+      "y": 40
+    }
+  ],
+  "text": "Change from outside (fork, or a foreign commit)\ngate-files (step 1, built: holds it) (changed)\nGitHub's runs (wait until after the yes)\nahto check outside (step 2: the change as text) (asked)\nRules in WASM (no files, network or secret) (asked)\nCard (places and counts, no words) (asked)\nTwo readers (read it, never act on it)\nOwner (yes to one exact commit)\nAnother session (saw only card and answer)\nChange from outside → gate-files: red (changed)\nChange from outside → ahto check outside: text only (asked)\nChange from outside → GitHub's runs: held\nahto check outside → Rules in WASM: the change (asked)\nRules in WASM → Card: signs (asked)\nCard → Two readers: where to look (asked)\nTwo readers → Owner: one question\nOwner → Another session: answer\nAnother session → gate-files: yes for the commit, then the merge",
+  "title": "The shield for changes from outside",
+  "width": 1166
+}

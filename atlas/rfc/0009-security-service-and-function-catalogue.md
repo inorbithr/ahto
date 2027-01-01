@@ -285,7 +285,7 @@ Built in step D (2026-11-25): code findings and `StreamFindings`.
     files and files above 1 MiB. A finding in a test file (`filerole.Test`) is low: a fixture,
     not a leak. Vendor and test come from `src/filerole`, the same rules the lake's `role`
     column uses.
-  - Bounds: 1 MiB per file, 200,000 files, 2 GiB in all; `truncated` says a bound stopped the
+  - Bounds: 1 MiB per file, 200,000 files, 2 GiB in all, and 50,000 listed findings (2026-12-31); `truncated` says a bound stopped the
     scan. At most 50 hits per file.
   - The scan result is cached per repository and commit beside the analysis, and dropped when
     the lake's manifest changes. A stream of a cached scan replays the kept findings.
@@ -1372,3 +1372,205 @@ the labels in `ui/app/src/security-data.ts`, the warnings on the web Findings pa
 `TestAcceptedApply`, `TestMatchRecordsInformationalByEntry`, `TestMatchRecordsNoticeTwin`,
 `TestCargoAside` (rows without the column, the start and a sync with unchanged feeds, then every
 source end to end), the `vexNotes` web test; benchmark `BenchmarkReadOSV`.
+
+## Addition (2026-12-28): the counts per severity, and crate names with - and _
+
+Diagram: art-51deabd2c66914a78be9 (artifacts/diagrams/security-counts-per-severity-and-crate-names.json)
+
+Asked: the status of github.com/rust-lang/rust said "61 findings counted, the worst critical". It was read as 61 critical
+findings, by the first person who saw it.
+
+Found, by comparing each of the 61 with OSV's own service on 2026-12-28: every one is a right match. They are 3 critical, 27
+high, 16 medium and 15 not rated. One was missing: `src/tools/rustbook/Cargo.lock` holds `block-buffer` 0.12.0, and
+GHSA-qwgh-2vcv-g2f7 writes the crate as `block_buffer`. ahto compared crate names as written.
+
+Decided:
+- The reason says every severity with its number: "61 findings counted: 3 critical, 27 high, 16 medium, 15 not rated". The
+  same words for what the project's own list accepts. The grade's rule does not change, nor does the sentence about known
+  exploited flaws.
+- `deps.NormalName` takes `-` and `_` of a crate as one, and ignores case. crates.io accepts no second crate that differs
+  only in that, so no foreign crate can match. The query compares by the same rule, and so does the package filter of the
+  advisories (`ahto security advisories --package`), for crates.io and for PyPI, where it had the same gap.
+
+Not in this change: a severity word from GitHub can stand beside an older CVSS 3 score ("High 5.9"), and CVSS 4 is not
+scored, so some critical findings show no number. Packages a project marks as development-only get a count of their own later.
+
+Built: `perSeverity` in `src/query/analysis.go`, `NormalName` in `src/deps/deps.go`, the match in `src/query/vulnerable.go`.
+Tests: `ExampleNormalName`, `TestHighAsideShownByDefault`, and `TestCargoAside`, where the advisory writes `Ed_ward` and the
+lock file `ed-ward`.
+
+## Addition (2026-12-28): a count of their own for development-only packages
+
+Diagram: art-9c3e711114e9a25fbbc7 (artifacts/diagrams/development-only-findings-get-a-count-of-their-own.json)
+
+Asked: findings in packages a project itself marks as development-only get a count of their own, always visible. The
+grade, the status and the worst severity go by the shipped findings. The development ones are listed, marked and named
+with their severities. The same numbers in the API, the web app, MCP, the command line and the package boxes. Known
+exploited and malware findings count in full. Only the project's own mark counts, never a path or a name.
+
+Found (2026-12-28, by reading `src/deps` and `src/query`):
+
+- A mark exists in `package-lock.json` v1, v2 and v3 (`dev`; `devOptional` is not `dev`, so it ships), in
+  `pnpm-lock.yaml` before version 9 (`dev`), `composer.lock` (`packages-dev`), `Pipfile.lock` (`develop`) and
+  `poetry.lock` (`category = "dev"`, or groups that are all `dev`).
+- No mark: `yarn.lock`, `pnpm-lock.yaml` version 9, `uv.lock`, `Cargo.lock`, `go.mod`, `Gemfile.lock` and
+  `requirements*.txt`. `package.json` is read only to tell direct dependencies, not as a lock file.
+- Dependencies are not stored in the lake. They are parsed at each question, and the cache of analyses lives in memory,
+  so there is nothing to migrate and a new binary cannot serve an old answer.
+
+Decided:
+
+- A field of its own, `development`, not a new `aside` value. `aside` means "set aside, not an issue", and a client treats
+  any value so. These rows stay in the default list at every severity, keep any other reason they have, and need counts
+  per severity. A client that does not know the field sees ordinary findings, which errs on the safe side.
+- A package (ecosystem, name, version) is development-only when every use of it, in every lock file, is marked so. One
+  unmarked use makes it shipped.
+- In poetry only the group `dev` counts. A group called `test` or `lint` would be a guess from its name. Where groups are
+  written they decide, not the older category.
+- A mark counts only as its own format writes it: the exact key, the exact value, and only in the versions that have it.
+  A mark that cannot be read means shipped, and the rest of the file is still read.
+- The project file decides over the lock file. What `package.json`, `pyproject.toml`, `Pipfile`, `composer.json`, a
+  workspace in the lock file or pnpm's own list names outside development is shipped. When the project file is there and
+  cannot be read as its own tool reads it, no mark counts, nor does one in a lock file with folders or values written in a
+  way the package manager does not write. What a shipped package needs in turn is not worked out again: the lock file says it.
+- A known exploited flaw, or an id or alias that starts with `MAL-`, is never `development`.
+- A finding set aside for another reason stays in that count and is not counted again as development.
+- The project's VEX summary counts development findings as before.
+
+Built: `Dependency.Dev` and `ShipUsed` in `src/deps`; `Finding.Development`, `Package.Development` and
+`Package.DevelopmentFindings` in `src/query`; new fields only in `proto/ahto/security/v1/security.proto`
+(`development`, `development_by_severity`, `development_findings`); the counts in `src/source/posture.go`; text in
+`cli/security.go`; the Security pages and Home in `ui/app`; a section in `docs/security.md`.
+
+Tests: `TestParseDevMarks` (each format), `TestDevelopmentFindings` (a fake feed, a lock file with a development-only,
+a both-ways, a known exploited, a malware and a shipped package; posture, findings, facets and packages agree),
+`TestSecurityDevelopmentText`, and two tests in `ui/app/test/security-data.test.ts`.
+
+Speed (Apple M4 Pro, three runs, against commit 21e7a896): the version match, `Grade` and the package-lock parse keep the
+same bytes and allocations per operation (`BenchmarkMatchDependencies` 4.58 MB and 50459; `BenchmarkGrade` 164 MB and
+45; `BenchmarkParsePackageLock` 781 kB and 1066, with exact keys 844 kB and 1068). Time per operation was not higher; the machine was not quiet enough to
+claim a gain.
+
+Sizes on a real repository (2026-12-28, nodejs/node at c81ac642, its six `package-lock.json` files against a saved
+answer of 131 findings, computed with `deps.Parse` outside a gateway): 62 counted (2 critical, 28 high, 25 medium, 7
+low) and 69 more in development tools (3 critical, 30 high, 28 medium, 8 low).
+
+Seen in a running gateway (2026-12-29): a sample project with one shipped package and three development-only ones, by
+`GetPosture` and on the Overview, Findings and Dependencies pages. All say 9 findings counted and 26 more in development
+tools (7 critical, 13 high, 5 medium, 1 low). The mark in the dependency table was cut off and now wraps.
+
+Not in this change: the findings in the self review carry no development mark. The rows per repository on Home show the
+shipped count only.
+
+## Addition (2026-12-29): a fault of a reader is an error of its file
+
+Diagram: none (one function changed, no part is new)
+
+Decided: when a manifest reader fails in a way it did not foresee, that manifest is listed with "could not be read", as one
+it cannot parse. The other manifests of the repository, and the other repositories, are read as before. Built in `Parse`
+(`src/deps/deps.go`); the reader of `Cargo.lock` takes the name of a dependency without splitting the line into fields.
+The log names the file, the kind of fault and the place in the code, never what the file holds.
+Test: `TestParseFaultIsAnError`.
+
+## Addition (2026-12-29): the findings check says what was not read
+
+Diagram: art-725dfe1c0a27fb0648a8 (artifacts/diagrams/findings-check-says-what-was-not-read.json)
+
+Asked: the findings check names what was not read.
+
+Decided:
+- While a manifest of the product was not read, or there are more than `MaxManifests`, the findings check is at best "watch".
+  Its reason says how many: "1 manifest could not be read". With no finding its answer is "Not all packages checked". A
+  finding still counts, and may make the check worse.
+- The grade for API clients is then not A but unspecified, as with old advisory feeds. Every other grade stays.
+- A manifest outside the product (a test, an example) does not count here, by the rule that sets its findings aside.
+- `pnpm-lock.yaml` version 5 (pnpm 6 and 7) writes the peers after an underscore: `/react-dom/17.0.2_react@17.0.2`. The
+  package is `react-dom` 17.0.2, in the list of packages and in what the project names. An entry for a folder (`file:`) is
+  not a package, and the host of another registry before the name is not part of it.
+- A file is read as its own tool reads it: every YAML document of a `pnpm-lock.yaml` (pnpm writes one of its own for
+  `configDependencies`), and a requirements file in the encoding its byte order mark names, as pip does. A Git LFS pointer
+  and a file with a merge conflict in it count as not read, in every format.
+- A `package-lock.json` of version 1 is decoded once, whatever the depth of its tree.
+
+Built: `Analysis.unread` in `src/query/analysis.go`, `findingsCheck` in `src/query/posture_status.go`, `pnpmLock`, `pnpmKey` and
+`parseRequirements` in `src/deps/parse.go`, `notItself` in `src/deps/deps.go`. Tests: `TestUnreadManifest`,
+`TestParsePnpm5Peers`, `TestParseReadsWhatTheToolReads`. The lock files of vuejs/core 3.2.45, vitejs/vite
+3.2.0 and @sveltejs/kit 1.0.0, all version 5.4, read on 2026-12-29: every package has its own name and version.
+
+## Addition (2026-12-29): a sync downloads before it locks the lake
+
+Diagram: art-1fc1505a284bea6eae00 (artifacts/diagrams/advisory-feeds-are-downloaded-before-the-lock.json)
+
+On a new gateway the first sync of the advisory feeds held the lake's write lock while it downloaded. A crawl by the command line
+does not wait for that lock by default (`lake.lock_timeout: 0`), so for this time the first `ahto crawl` ended with "another
+ahto process is writing this lake", and a crawl by the gateway waited. Found on 2026-12-29 on a new lake: refused for more than
+30 s, until the test stopped.
+
+`advisory.Download` now gets the feeds into `feeds/` with no lake open, and `advisory.Sync` takes what it got and holds the lock
+only to read the copies and write the tables. The first sync, `SyncAdvisories` and `ahto security sync` all go this way.
+
+- *Two syncs at the same time* take turns to download (`feeds/download.lock`), and the second gets "not modified". The lake's lock
+  did that before. A copy and its ETag are two files, so two downloads at once could leave the old copy under the new ETag.
+- *A feed that could not be got* and has no copy is looked for once more when the lake is locked: another sync may have got it since,
+  and a sync replaces the tables whole.
+- *`ahto security sync` while another process writes* now downloads and then says that the lake is locked; before it said so at once.
+  The copies are kept, so the next one is quick.
+- *The progress* names all downloads first and then each feed as it is read. The phases have the same names.
+
+With the real feeds on a new gateway (359 MB, 320,570 advisories, four processors, load average about 20) the download took 102 s and
+storing them 14 s. Three crawls during the download were taken. **In those 14 s a crawl by the command line is still refused**, where it was
+refused for all 116 s before. `ahto deps sync` still asks its registries while it holds the lock.
+
+**Tests**: `TestFirstSyncDownloadsBeforeTheLock` holds a feed back, crawls a new commit meanwhile, and finds the feed's rows after it.
+`TestFailedDownloadThenAnotherSync` and `TestDownloadsTakeTurns` are the two syncs at the same time.
+
+**Hot path**: none of a question's. A sync runs once at the first start and when it is asked for.
+
+## Addition (2026-12-30): a new head scans only its new files
+
+Diagram: art-efa13307bacb01a9bd80 (artifacts/diagrams/a-new-head-scans-only-its-new-files.json)
+
+Asked (owner): find where a gateway loses time, and make it better without breaking anything else.
+
+Found: a code scan is kept by commit, so each move of a default branch read and scanned every file of the new head. On a working
+gateway (four processors, 11 repositories) about 30 scans in 4.6 hours took more than half a second, most of them 3 to 14 s on three
+workers. Two heads next to each other differ in a few files.
+
+Decided:
+- `ScanCodeFrom` starts from the files of an earlier scan of the same repository. A file with the same path and blob is not read
+  and not scanned again: `secscan.Scan` looks at nothing else. What the read decided is kept with the raw hits: the bytes, whether the file was
+  binary or too big, whether it is a public certificate.
+- What a hit becomes is worked out for each commit: severity in a test, counted or listed, set aside. That depends on other files
+  too: a new test that names a key sets the key aside while the key's blob stays the same.
+- A read that failed is not kept. `ahto security` starts from nothing, as before.
+- `keptCode` in `src/source/posture.go` holds one value per repository, the files of its head's last scan, 32 MB for all of them. One entry per
+  file would not do: a scan goes through all paths in order, and a cache smaller than a repository would drop each one just before
+  its turn. The scan of an older commit starts from the head's files and does not take their place. It is in memory only, so a
+  start scans each head once.
+- A file is kept as 16 bytes of a hash of its blob id and path, not as the two strings.
+- The bound of 32 MB holds during a scan too: once the hits weigh more, the scan stops keeping them and gives nothing to the next one.
+  Counted hits (`unsafe` and the like) have no limit in a file, and before this change they went away with it.
+
+Measured (2026-12-30, linux/amd64, eight processors, blobs in memory, load average 5 to 9, three rounds that took turns with main 76ba66fa):
+
+| Repository | Scan | main | now |
+|---|---|---|---|
+| golang/go, 14,892 files, 96 MB | first | 3.04 to 3.06 s, 182 MB | 3.02 to 3.05 s, 184 MB |
+| | next head | 3.07 to 3.10 s, 182 MB, 172,000 allocations | 0.82 to 0.84 s, 16 MB, 134,000 allocations |
+| tokio, 900 files, 7 MB | first | 152 to 157 ms, 26 MB | 148 to 154 ms, 26 MB |
+| | next head | 148 to 155 ms, 26 MB | 65 to 69 ms, 1.5 MB |
+
+The estimated weight of the kept files is 2.8 MB for golang/go and 0.2 MB for tokio.
+
+In a running gateway on a busy Mac with ahto's own repository, three commits each: the security work after a commit took 1.9 and 2.0 s on main (the
+third did not end before the measurement did) and 0.16 to 0.18 s now.
+
+**Tests**: `TestScanCodeFrom` compares every field with a scan of every file over an edit, a rename, a delete, a file that turns binary
+or too big, a new test that names a key, changed review notes, a move back to an older commit and a rewritten branch. It fails when the key
+leaves out the path, when Aside is kept with the file and when kept hits are not passed on. `TestScanCodeKeepsNoMoreThanTheBound` has 300,000
+counted hits. `TestScanCodeFromFailedRead` and
+`TestCodeScanKeepsTheHeadsFiles` are the failed read and the gateway. `TestScanCodeFromHistory` does the same comparison over the
+last 40 heads of the repository `AHTO_BENCH_REPO` names: the same answers for tokio, and for golang/go with its last 60 trees on a history of
+their own; a scan read 1 to 18 blobs of 900 and 35 to 157 of 14,927.
+
+**Hot path**: the security warm-up after a commit, and the first question about a new head. No question reads more than before.

@@ -16,9 +16,12 @@ import {
   int,
   kindCounts,
   asideLabel,
-  countedDependencies,
+  shippedFindings,
+  worstDependencies,
   countedRows,
   asideNote,
+  developmentNote,
+  developmentOnly,
   vexNotes,
   asideFilterApplied,
   asideReasonWords,
@@ -43,7 +46,7 @@ import { Ids, KevMark, SEV_OPTIONS, advisoryHref, useRead, useSearchText } from 
 import { useMore } from "../paging.ts";
 import { HBars, LEVEL_COLOR, ShareRow, TipRow, type HBar } from "../charts.tsx";
 import { Epss, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
-import { dayText } from "../format.ts";
+import { dayText, plural } from "../format.ts";
 import { type At } from "./shell.tsx";
 
 const PAGE = 50;
@@ -158,7 +161,9 @@ export function FindingsTab({ here }: { here: At }) {
   const rows = m.rows;
   // What the total and the facets count: not the accepted findings the default list shows beside them.
   const counting = countedRows(rows, !!q.aside);
-  const extra = rows.length - counting.length;
+  const accepted = q.aside ? 0 : rows.filter((r) => r.aside === "accepted_by_project").length;
+  const devShown = rows.length - counting.length - accepted;
+  const devNote = q.aside ? "" : developmentNote(int(shown?.development), severityCounts(shown?.developmentBySeverity ?? []));
   const [text, setText] = useSearchText("fq", params, set);
 
   const total = int(shown?.total);
@@ -280,6 +285,12 @@ export function FindingsTab({ here }: { here: At }) {
         </p>
       ) : null}
 
+      {devNote ? (
+        <p className="text-muted-foreground text-[12.5px]">
+          {devNote}: in packages the project marks as development only. Listed below and marked, not in the counts.
+        </p>
+      ) : null}
+
       {vexNotes(posture?.vex).map((line) => (
         <p key={line} className="text-warning text-[12.5px] break-words">
           {line}
@@ -337,7 +348,7 @@ export function FindingsTab({ here }: { here: At }) {
 
       <Panel
         title="Findings"
-        description={res.loading && !res.error ? "Reading…" : shown ? `${num(counting.length)} of ${num(total)} shown${extra ? `, and ${num(extra)} accepted by the project, not counted` : ""}` : undefined}
+        description={res.loading && !res.error ? "Reading…" : shown ? `${num(counting.length)} of ${num(total)} shown${accepted ? `, and ${num(accepted)} accepted by the project, not counted` : ""}${devShown ? `, and ${num(devShown)} in development tools, counted apart` : ""}` : undefined}
         aside={<Seg small={false} label="Order" value={q.order ?? "epss"} options={ORDER_OPTIONS} onChange={(v) => set({ forder: v === "epss" ? null : v })} />}
       >
         {!shown && !res.error ? <Note>Reading this commit's manifests and code…</Note> : null}
@@ -371,6 +382,17 @@ export function FindingsTab({ here }: { here: At }) {
   );
 }
 
+/** A package the project's own manifest marks as development only: listed, counted apart. */
+function DevelopmentMark() {
+  return (
+    <span className="mt-1 block text-[11.5px]">
+      <span className="text-muted-foreground border-border inline-block rounded border px-1 text-[10.5px]" title="The project marks this package as used for development only. Counted apart, not graded.">
+        Development tools
+      </span>
+    </span>
+  );
+}
+
 /** Why a listed finding is not counted: its set-aside kind and the reason given. Nothing for a counted one. */
 function AsideMark({ aside, reason }: { aside: string; reason: string }) {
   const tag = asideLabel(aside);
@@ -393,7 +415,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
   const note = recordsNote(f.records);
   return (
     <tr className={GRID.row2}>
-      <td className={GRID.td}>{a ? <SevBadge sev={severityKey(a.severity)} score={a.score} notCounted={!!f.aside} /> : <SevBadge sev="unknown" notCounted={!!f.aside} />}</td>
+      <td className={GRID.td}>{a ? <SevBadge sev={severityKey(a.severity)} score={a.score} notCounted={!!f.aside || f.development} /> : <SevBadge sev="unknown" notCounted={!!f.aside || f.development} />}</td>
       <td className={cn(GRID.td, "max-w-[13rem]")}>
         {a ? <Ids a={a} href={advisoryHref(hash, a.id)} /> : <span className="font-mono text-[12px]">{f.kind}</span>}
       </td>
@@ -406,6 +428,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
         </span>
         <span className="text-muted-foreground mt-1 line-clamp-1 text-[11.5px] whitespace-normal">{a?.summary || "No summary"}</span>
         {note ? <span className="text-muted-foreground mt-0.5 block text-[11.5px] whitespace-normal">{note}</span> : null}
+        {f.development ? <DevelopmentMark /> : null}
         <AsideMark aside={f.aside} reason={f.asideReason} />
       </td>
       <td className={GRID.td}>
@@ -492,15 +515,13 @@ export function dependencyQueryFrom(here: At, p: URLSearchParams): DependencyQue
 
 /** The dependencies with the most counted findings as bars, the colour their worst finding's severity. */
 export function vulnerableBars(deps: readonly Dependency[], hash: string, n = 8): HBar[] {
-  const top = countedDependencies(deps)
-    .sort((a, b) => int(b.findings) - int(a.findings) || b.maxSeverity - a.maxSeverity || a.name.localeCompare(b.name))
-    .slice(0, n);
+  const top = worstDependencies(deps, n);
   // One package can be pinned at two versions (two manifests): name the version then, so the bars differ. The label
   // column is narrow, so the name is cut to its last two path segments ("x/mod@0.14.0"); the tip has it whole.
   const twice = new Set(top.filter((d, i) => top.findIndex((e) => e.ecosystem === d.ecosystem && e.name === d.name) !== i).map((d) => `${d.ecosystem}:${d.name}`));
   return top.map((d, i) => {
       const sev = severityKey(d.maxSeverity);
-      const k = int(d.findings);
+      const k = shippedFindings(d);
       return {
         key: `${d.ecosystem}:${d.name}@${d.version}:${i}`,
         label: (
@@ -535,6 +556,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
   const total = int(all?.total);
   const directN = int(all?.direct);
   const vulnN = flawedDependencies(vuln.data);
+  const devDeps = int(vuln.data?.development);
   const ecoFacets = all?.byEcosystem ?? [];
   const ecoBars: HBar[] = ecoFacets
     .map((f) => ({ name: f.value, n: int(f.count) }))
@@ -597,6 +619,7 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
             ) : (
               <ShareRow label="With a known flaw" n={vulnN} of={total} color={vulnN ? LEVEL_COLOR.risk : LEVEL_COLOR.good} icon={vulnN ? <ShieldAlert className="text-destructive size-3.5 shrink-0" /> : <CircleCheck className="text-success size-3.5 shrink-0" />} />
             )}
+            {devDeps ? <span className="text-muted-foreground text-[12px]">{plural(devDeps, "more dependency has", "more dependencies have")} findings in development tools only, counted apart.</span> : null}
           </div>
         </Panel>
         <Panel title="By ecosystem" description={q.ecosystem ? `Only ${q.ecosystem}` : "Click one to keep only it"} pad>
@@ -642,10 +665,15 @@ export function DependenciesTab({ here, posture }: { here: At; posture: GetPostu
                       <td className={cn(GRID.td, "hidden text-[12px] @xl:table-cell")}>{d.direct ? "Direct" : "Transitive"}</td>
                       <td className={GRID.td}>
                         {k ? (
-                          <a href={findingsHref(hash, { fq: d.name })} className="inline-flex items-center gap-1.5 hover:underline">
+                          <a href={findingsHref(hash, { fq: d.name })} className="inline-flex max-w-[11rem] flex-wrap items-center gap-x-1.5 gap-y-1 py-1 hover:underline">
                             <SevBadge sev={severityKey(d.maxSeverity)} />
                             <span className="font-mono text-[12px] tabular-nums">{num(k)}</span>
                             {d.kev ? <KevMark short /> : null}
+                            {d.aside ? null : developmentOnly(d) ? (
+                              <span className="text-muted-foreground border-border rounded border px-1 text-[10.5px]">development tools</span>
+                            ) : int(d.developmentFindings) ? (
+                              <span className="text-muted-foreground text-[10.5px]">{num(int(d.developmentFindings))} in development tools</span>
+                            ) : null}
                             {d.aside ? (
                               <span className="text-muted-foreground border-border rounded border px-1 text-[10.5px]" title={`Not counted as an issue: ${d.aside}`}>
                                 set aside · {d.aside}

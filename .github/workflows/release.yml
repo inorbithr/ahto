@@ -209,6 +209,15 @@ jobs:
                 ahto doctor | grep -E "^duckdb +ok"'
             echo "::endgroup::"
           done
+      # A gateway is updated before the programs on other machines: the oldest release we support and
+      # the last one sign in at this one and get an agent's headers and tools (RFC 0064).
+      - if: ${{ matrix.linux }}
+        env:
+          NAME: ${{ matrix.name }}
+          RELEASED: v0.2.12 newest
+        run: |
+          . scripts/assets.txt
+          AHTO="$PWD/dist/$asset_prefix-$NAME" scripts/tester-live.sh
       # Smoke test, macOS: this runner is the clean machine. get.sh downloads nothing here
       # (--from is the dist directory), so what it proves is the archive, its sum, the unpack
       # and that the installed binary is signed and runs.

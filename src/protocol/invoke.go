@@ -269,12 +269,13 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if err == nil && g.opts.Redact != nil {
 		s.redact = g.opts.Redact(s.caller, rpc)
 	}
-	if filtered := s.redact != nil && !rpc.Streaming(); err == nil && (s.caller != nil || filtered) {
+	noFiles := g.noFiles(surface)
+	if filtered := s.redact != nil && !rpc.Streaming(); err == nil && (s.caller != nil || filtered || noFiles != "") {
 		c := s.caller
 		if c == nil {
 			c = &Caller{}
 		}
-		ctx = c.outgoing(ctx, s.person, surface, filtered)
+		ctx = c.outgoing(ctx, s.person, surface, noFiles, filtered)
 	}
 	if err == nil && rpc.Streaming() && LongLived(rpc) {
 		// A stream that stays open (a watch of a run) polls its source for as long as it

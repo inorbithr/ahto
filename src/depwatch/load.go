@@ -6,6 +6,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -14,17 +15,18 @@ import (
 // commit and gives them to TargetOf; a file that cannot be read is left out and named in
 // the returned list, as TargetOf names a pin file it cannot parse. The CLI and the
 // DepsService share it.
-func Load(ctx context.Context, r *query.Repo, name string, commit git.OID, a *query.Analysis, read func(git.OID) ([]byte, error)) (Target, []string, error) {
+func Load(ctx context.Context, r *query.Repo, name string, commit git.OID, a *query.Analysis, read query.ReadBlob) (Target, []string, error) {
 	fs, more, err := r.FilesMatching(ctx, commit, deps.PinPattern+"|"+PolicyPattern)
 	if err != nil {
 		return Target{}, nil, err
 	}
 	var skipped []string
 	files := make(map[string][]byte, len(fs))
+	read = read.Together()
 	for _, f := range fs {
-		data, err := read(f.OID)
+		data, err := read(f.OID, deps.MaxBytes(f.Path))
 		if err != nil {
-			skipped = append(skipped, fmt.Sprintf("%s: %v", f.Path, err))
+			skipped = append(skipped, words.Clip(fmt.Sprintf("%s: %v", f.Path, err), 400))
 			continue
 		}
 		files[f.Path] = data

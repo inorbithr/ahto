@@ -36,6 +36,9 @@ type Progress struct {
 	// Detail says what is happening in words: the refs selected, git's progress line,
 	// the counts so far.
 	Detail string `json:"detail,omitempty"`
+	// Newest is the commit the remote's default branch is at, from StageFetch on: only a crawl that
+	// has something to fetch gets there.
+	Newest git.OID `json:"newest,omitempty"`
 }
 
 // progressEvery is how often a stage reports its progress at most.
@@ -48,6 +51,8 @@ type reporter struct {
 	input string
 	stage string
 	last  time.Time
+	// newest is Progress.Newest.
+	newest git.OID
 }
 
 func newReporter(fn func(Progress), input string) *reporter {
@@ -60,7 +65,7 @@ func (r *reporter) start(stage string, total int64, detail string) {
 		return
 	}
 	r.stage, r.last = stage, time.Now()
-	r.fn(Progress{Input: r.input, Stage: stage, Total: total, Detail: detail})
+	r.fn(Progress{Input: r.input, Stage: stage, Total: total, Detail: detail, Newest: r.newest})
 }
 
 // due reports whether the current stage may report again; it is false without a func,
@@ -75,7 +80,7 @@ func (r *reporter) tick(done, total int64, detail string, force bool) {
 		return
 	}
 	r.last = time.Now()
-	r.fn(Progress{Input: r.input, Stage: r.stage, Done: done, Total: total, Detail: detail})
+	r.fn(Progress{Input: r.input, Stage: r.stage, Done: done, Total: total, Detail: detail, Newest: r.newest})
 }
 
 // fetchLine is the git.WithProgress func of the fetch stage: each progress line of git,

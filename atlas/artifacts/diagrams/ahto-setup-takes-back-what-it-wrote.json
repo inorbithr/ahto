@@ -1,0 +1,129 @@
+{
+  "artifact": "art-f78571f5faa4a089dd3f",
+  "edges": [
+    {
+      "from": "user",
+      "label": "connect",
+      "style": "call",
+      "to": "setup"
+    },
+    {
+      "from": "user",
+      "label": "take back",
+      "state": "new",
+      "style": "call",
+      "to": "remove"
+    },
+    {
+      "from": "setup",
+      "label": "writes",
+      "style": "data",
+      "to": "entries"
+    },
+    {
+      "from": "setup",
+      "label": "copies, unless told not to",
+      "state": "changed",
+      "style": "data",
+      "to": "skills"
+    },
+    {
+      "from": "setup",
+      "label": "notes each hash",
+      "state": "new",
+      "style": "data",
+      "to": "record"
+    },
+    {
+      "from": "record",
+      "label": "what is setup's",
+      "state": "new",
+      "style": "data",
+      "to": "remove"
+    },
+    {
+      "from": "remove",
+      "label": "takes out if unchanged",
+      "state": "new",
+      "style": "data",
+      "to": "entries"
+    },
+    {
+      "from": "remove",
+      "label": "takes out if unchanged",
+      "state": "new",
+      "style": "data",
+      "to": "skills"
+    }
+  ],
+  "height": 320,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "ahto setup, ahto setup --remove",
+      "h": 64,
+      "id": "user",
+      "kind": "person",
+      "name": "Person or app",
+      "w": 210,
+      "x": 20,
+      "y": 150
+    },
+    {
+      "detail": "--skills=false copies no skill",
+      "h": 64,
+      "id": "setup",
+      "kind": "app",
+      "name": "ahto setup",
+      "state": "changed",
+      "w": 220,
+      "x": 310,
+      "y": 60
+    },
+    {
+      "detail": "takes out only what is unchanged",
+      "h": 64,
+      "id": "remove",
+      "kind": "app",
+      "name": "ahto setup --remove",
+      "state": "new",
+      "w": 220,
+      "x": 310,
+      "y": 240
+    },
+    {
+      "detail": "~/.config/ahto/setup.json, hashes only",
+      "h": 64,
+      "id": "record",
+      "kind": "file",
+      "name": "Record of what was written",
+      "state": "new",
+      "w": 260,
+      "x": 620,
+      "y": 150
+    },
+    {
+      "detail": "the MCP server ahto, the tap's address",
+      "h": 64,
+      "id": "entries",
+      "kind": "file",
+      "name": "Agents' configs",
+      "w": 250,
+      "x": 970,
+      "y": 60
+    },
+    {
+      "detail": "ahto-mcp/SKILL.md",
+      "h": 64,
+      "id": "skills",
+      "kind": "file",
+      "name": "Skill folders",
+      "w": 250,
+      "x": 970,
+      "y": 240
+    }
+  ],
+  "text": "Person or app (ahto setup, ahto setup --remove)\nahto setup (--skills=false copies no skill) (changed)\nahto setup --remove (takes out only what is unchanged) (new)\nRecord of what was written (~/.config/ahto/setup.json, hashes only) (new)\nAgents' configs (the MCP server ahto, the tap's address)\nSkill folders (ahto-mcp/SKILL.md)\nPerson or app → ahto setup: connect\nPerson or app → ahto setup --remove: take back (new)\nahto setup → Agents' configs: writes\nahto setup → Skill folders: copies, unless told not to (changed)\nahto setup → Record of what was written: notes each hash (new)\nRecord of what was written → ahto setup --remove: what is setup's (new)\nahto setup --remove → Agents' configs: takes out if unchanged (new)\nahto setup --remove → Skill folders: takes out if unchanged (new)",
+  "title": "ahto setup takes back what it wrote",
+  "width": 1236
+}

@@ -283,6 +283,7 @@ func (t *tsx) dartImport(n *tsn) {
 				continue
 			}
 			row := &t.res.Imports[before]
+			t.x.keep(len(name)) // one text for all the paths, but read for each row
 			row.Name = name
 			switch {
 			case kind != "":
@@ -500,6 +501,7 @@ func (t *tsx) dartTypeRef(n *tsn, c tctx) {
 		var first *tsn
 		after := false
 		for _, k := range p.kids {
+			t.x.tick()
 			switch {
 			case k == n:
 				after = true

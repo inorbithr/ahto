@@ -16,6 +16,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
@@ -96,13 +97,9 @@ func securitySync(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	l, err := openLake(ctx, lake.Write)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = l.Close() }()
 	out := ui.For(cmd.Root().ErrWriter)
-	rep, err := advisory.Sync(ctx, l, advisory.Options{Feeds: feeds, Offline: cmd.Bool("offline"), Progress: func(p advisory.Progress) {
+	cfg, _ := config.FromContext[Settings](ctx)
+	o, err := advisory.Download(ctx, cfg.Lake.FeedDir(), advisory.Options{Feeds: feeds, Offline: cmd.Bool("offline"), Progress: func(p advisory.Progress) {
 		switch p.Phase {
 		case "done":
 			line := fmt.Sprintf("%-14s %-9s %d records", p.Feed, p.Status, p.Records)
@@ -114,6 +111,16 @@ func securitySync(ctx context.Context, cmd *ucli.Command) error {
 			out.Status(fmt.Sprintf("%-14s %s %d", p.Feed, p.Phase, p.Records))
 		}
 	}})
+	out.Status("")
+	if err != nil {
+		return err
+	}
+	l, err := openLake(ctx, lake.Write)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	rep, err := advisory.Sync(ctx, l, o)
 	out.Status("")
 	if err != nil {
 		return err
@@ -237,7 +244,7 @@ func analyse(ctx context.Context, cmd *ucli.Command, f func(*scope, *query.Analy
 		return err
 	}
 	read := func(oid git.OID) ([]byte, error) { return s.blob(ctx, string(oid)) }
-	a, err := s.repo.Analyse(ctx, commit, read)
+	a, err := s.repo.Analyse(ctx, commit, func(oid git.OID, most int64) ([]byte, error) { return s.blobUpTo(ctx, oid, most) })
 	if err != nil {
 		return err
 	}
@@ -255,6 +262,8 @@ type postureDoc struct {
 	Checks      []query.PostureCheck   `json:"checks"`
 	Reason      string                 `json:"grade_reason"`
 	Findings    int                    `json:"findings"`
+	Development int                    `json:"development"` // findings of development-only packages, counted apart, not in findings
+	DevBy       map[string]int         `json:"development_by_severity"`
 	BySeverity  map[string]int         `json:"by_severity"`
 	ByKind      map[string]int         `json:"by_kind"`
 	KEV         int                    `json:"kev"`
@@ -307,8 +316,20 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		for _, n := range d.AsideBy {
 			d.Aside += n
 		}
+		d.DevBy = query.DevelopmentBySeverity(a.Findings) // the gateway's helper too
+		for _, sev := range advisory.Severities() {
+			d.Development += d.DevBy[sev]
+			d.DevBy[sev] += 0
+		}
 		for _, f := range a.Findings {
 			if f.Aside != "" { // set aside: not counted, as in the gateway's posture
+				d.Findings--
+				continue
+			}
+			if f.VEX != nil && !f.VEX.Lapsed {
+				d.NotGraded[f.VEX.Status]++
+			}
+			if f.Development { // counted apart
 				d.Findings--
 				continue
 			}
@@ -320,9 +341,6 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 				d.Fixable++
 			}
 			d.ByKind[f.Kind]++
-			if f.VEX != nil && !f.VEX.Lapsed {
-				d.NotGraded[f.VEX.Status]++
-			}
 		}
 		for _, p := range a.Packages {
 			if p.Direct {
@@ -350,6 +368,13 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		}
 		add("findings", strconv.Itoa(d.Findings)+" ("+strings.Join(sev, ", ")+"), kev "+strconv.Itoa(d.KEV)+
 			", fixable "+strconv.Itoa(d.Fixable))
+		if d.Development > 0 {
+			var dev []string
+			for _, s := range advisory.Severities() {
+				dev = append(dev, s+" "+strconv.Itoa(d.DevBy[s]))
+			}
+			add("development tools", strconv.Itoa(d.Development)+" more, counted apart ("+strings.Join(dev, ", ")+")")
+		}
 		var kinds []string
 		for _, k := range query.Kinds {
 			kinds = append(kinds, k+" "+strconv.Itoa(d.ByKind[k]))
@@ -416,6 +441,10 @@ func packageFindings(p *query.Package) string {
 		return ""
 	case p.Aside != "": // set only when every finding of it is set aside
 		return fmt.Sprintf("%d (%s, not counted)", p.Findings, p.Aside)
+	case p.DevelopmentFindings == p.Findings:
+		return fmt.Sprintf("%d (development tools)", p.Findings)
+	case p.DevelopmentFindings > 0:
+		return fmt.Sprintf("%d (%d in development tools)", p.Findings, p.DevelopmentFindings)
 	}
 	return strconv.FormatInt(p.Findings, 10)
 }
@@ -474,6 +503,9 @@ func findingRow(f *query.Finding) []string {
 	if f.Aside != "" && f.ShownAside() { // listed in the default list, not counted: say why in the row
 		summary = "[" + f.Aside + ": " + f.AsideReason + ", not counted] " + summary
 	}
+	if f.InDevelopment() {
+		summary = "[development tools] " + summary
+	}
 	if v := f.VEX; v != nil { // listed, not counted: say why in the row
 		summary = notGraded(v) + " " + summary
 	}
@@ -513,13 +545,15 @@ func streamFindings(cmd *ucli.Command, a *query.Analysis, scan scanFunc, ff quer
 	w := cmd.Root().Writer
 	format := cmd.String("output")
 	enc, cw := json.NewEncoder(w), csv.NewWriter(w)
-	n, accepted := 0, 0 // accepted: shown beside the list, in no count
+	n, accepted, dev := 0, 0, 0 // accepted and dev: shown beside the list, not in n
 	out := func(f query.Finding) error {
 		if !ff.Keep(&f) || !ff.KeepKind(&f) {
 			return nil
 		}
 		if !ff.Aside && f.Aside == query.AsideAcceptedByProject {
 			accepted++
+		} else if f.InDevelopment() {
+			dev++
 		} else {
 			n++
 		}
@@ -568,6 +602,9 @@ func streamFindings(cmd *ucli.Command, a *query.Analysis, scan scanFunc, ff quer
 		own := ""
 		if accepted > 0 {
 			own = fmt.Sprintf(" (and %d accepted by the project's own list, listed, not counted)", accepted)
+		}
+		if dev > 0 {
+			own += fmt.Sprintf(" (and %d in development tools, listed, counted apart)", dev)
 		}
 		_, err = fmt.Fprintf(w, "%d findings%s; code: %d files read, %d skipped%s\n", n, own, cs.Files, cs.Skipped, more)
 	}

@@ -217,7 +217,9 @@ func TestRustRowsKeptAcrossRestart(t *testing.T) {
 	s := w.Settings()
 	src := gittest.Init(t)
 	gittest.Commit(t, src, "src/lib.rs", "mod hidden;\npub mod api;\n", "lib")
-	gittest.Commit(t, src, "src/hidden.rs", "pub fn leak() {}\n", "hidden")
+	// The rows hold no name over 1,024 bytes.
+	long := strings.Repeat("Long", 400)
+	gittest.Commit(t, src, "src/hidden.rs", "pub fn leak() {}\nstruct Own;\nimpl Own { pub fn f(&self) {} }\nstruct "+long+";\nimpl "+long+" { pub fn f(&self) {} }\n", "hidden")
 	gittest.Commit(t, src, "src/api.rs", "pub fn open() {}\n", "api")
 	var id string
 	crawlParse := func(l *lake.Lake) {
@@ -277,8 +279,10 @@ func TestRustRowsKeptAcrossRestart(t *testing.T) {
 		t.Fatalf("first start: %d derives, %d files; want 1 and 0", query.RustDerivesForTest(e1), query.RustFilesForTest(e1))
 	}
 	want := query.RustRowsForTest(r1, tree)
-	if len(want) == 0 {
-		t.Fatal("no Rust rows derived: the test lake has hidden items")
+	if w := [][2]string{{"src/hidden.rs", ""}, {"src/hidden.rs", "!Own"}}; !slices.Equal(slices.SortedFunc(slices.Values(want), func(a, b [2]string) int {
+		return strings.Compare(a[1], b[1])
+	}), w) {
+		t.Fatalf("%d Rust rows derived; want %v", len(want), w)
 	}
 	path := query.KeptPathsForTest(e1, id)
 	good, err := os.ReadFile(path)

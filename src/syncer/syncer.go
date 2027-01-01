@@ -358,16 +358,18 @@ func Fresh(l *lake.Lake, res crawl.Result) bool {
 	return res.Status == crawl.StatusUnchanged && query.ReadModelsCurrent(l.Current())
 }
 
-// smallFile is the average file size under which a table with more than
-// query.CompactMinFiles files is compacted after a crawl. Every crawl adds a crawl_runs
+// smallFile is the size under which a file is small: a table with many small files has them put
+// together after a crawl (query.CompactSmall). Every crawl adds a crawl_runs
 // file of one row, an unchanged one too: with scheduled syncs a lake had 16,320 crawl_runs
 // files of 5.5 KB on 2026-11-28, and every new manifest made the gateway open them all, at
-// 450 to 690% CPU, while point lookups on symbols timed out. Such a table is cheap to
-// rewrite; a table of big files is left to `ahto storage compact`.
+// 450 to 690% CPU, while point lookups on symbols timed out. The small files are cheap to
+// rewrite; the big ones are left to `ahto storage compact`. Until 2026-12-29 the average of
+// all files counted, and a table with some big files kept its small ones for good: calls had
+// 23 files over 8 MB and 635 under 1 MB, one for each parse, and every question opened them all.
 const smallFile = 1 << 20
 
-// CompactSmall compacts the tables of the lake with more than query.CompactMinFiles files
-// that average under smallFile; Run and ahto crawl call it after a crawl. A failure is
+// CompactSmall puts the small files of the tables together when they are many
+// (query.CompactSmall); Run and ahto crawl call it after a crawl. A failure is
 // only logged: the rows are unchanged and the next crawl tries again.
 //
 // A failed compaction is not tried again for compactBackoff, which doubles with each failure
@@ -384,29 +386,14 @@ func CompactSmall(ctx context.Context, l *lake.Lake, logger zerolog.Logger) {
 			logger.Error().Interface("panic", p).Bytes("stack", debug.Stack()).Msg("crawl: the compaction of the small files panicked")
 		}
 	}()
-	m := l.Current()
-	var tables []string
-	for _, t := range lake.Tables {
-		files := m.Tables[t]
-		var b int64
-		for _, f := range files {
-			b += f.Bytes
-		}
-		if len(files) > query.CompactMinFiles && b/int64(len(files)) < smallFile {
-			tables = append(tables, t)
-		}
-	}
-	if len(tables) == 0 {
-		return
-	}
 	start := time.Now()
-	ws, err := query.Compact(ctx, l, tables, query.CompactMinFiles, 0)
+	ws, err := query.CompactSmall(ctx, l, smallFile)
 	if err != nil {
 		ev := logger.Warn()
 		if ctx.Err() != nil {
 			ev = logger.Debug()
 		}
-		ev.Err(err).Strs("tables", tables).Msg("crawl: could not compact the small files")
+		ev.Err(err).Msg("crawl: could not compact the small files")
 		if ctx.Err() == nil {
 			compactBackoffs.failed(l.Dir())
 		}
@@ -415,7 +402,10 @@ func CompactSmall(ctx context.Context, l *lake.Lake, logger zerolog.Logger) {
 	compactBackoffs.succeeded(l.Dir())
 	for _, w := range ws {
 		logger.Info().Str("table", w.Table).Int("files_before", w.FilesBefore).Int("files_after", w.FilesAfter).
-			Dur("took", time.Since(start)).Msg("crawl: compacted the small files")
+			Dur("took", w.Took).Msg("crawl: compacted the small files")
+	}
+	if len(ws) > 0 {
+		logger.Info().Int("tables", len(ws)).Dur("took", time.Since(start)).Msg("crawl: the compaction of the small files is done")
 	}
 }
 

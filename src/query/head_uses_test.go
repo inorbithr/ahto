@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/crawl"
@@ -12,6 +13,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/perf"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -28,6 +30,9 @@ func TestHeadUsesMatchesScan(t *testing.T) {
 	gittest.Commit(t, src, "a.go", "package a\n\nfunc Handle() {}\n\nfunc Use() { Handle(); f := Handle; _ = f }\n", "second")
 	gittest.Commit(t, src, "b.go", "package a\n\nfunc Other() { Handle(); Use() }\n", "third")
 	gittest.Commit(t, src, "c.go", "package a\n\nfunc Lone() {}\n", "fourth")
+	most, long := strings.Repeat("Most", 256), strings.Repeat("Long", 257)
+	gittest.Commit(t, src, "long.go", "package a\n\nfunc "+most+"() {}\n\nfunc "+long+"() {}\n", "fifth")
+	gittest.Commit(t, src, "calls.go", "package a\n\nfunc Calls() { "+most+"(); "+long+"() }\n", "sixth")
 	in, err := crawl.ResolveInputs(s, []string{src})
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +95,9 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 			return nil
 		})
 		for name := range names {
+			if name == long {
+				continue
+			}
 			got, ok := r.HeadUses(head, q.use, name)
 			if !ok {
 				t.Fatalf("%s %s: HeadUses cannot say at the head", table, name)
@@ -121,6 +129,20 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 	if _, ok := r.HeadUses(first, query.UseCalls, "Handle"); ok {
 		t.Fatal("HeadUses answered for a commit that is not the head")
 	}
+	// A name of 1,024 bytes is in the index. It holds no longer one and cannot say who uses that.
+	if got, ok := r.HeadUses(head, query.UseCalls, most); !ok || len(got) != 1 {
+		t.Fatalf("a call of a name of 1,024 bytes: %v, %v; want one file", got, ok)
+	}
+	if _, ok := r.HeadUses(head, query.UseCalls, long); ok {
+		t.Fatal("HeadUses answered for a name it does not hold")
+	}
+	if n := query.LongestUseForTest(r); n > 1025 {
+		t.Fatalf("the index holds a name of %d bytes", n)
+	}
+	// A question about a whole file still gets the files that use what it declares.
+	if got, ok := r.HeadUsesOf(head, query.UseCalls, func(p string) bool { return p == "long.go" }); !ok || len(got) != 1 {
+		t.Fatalf("the calls of what long.go declares: %v, %v; want one file", got, ok)
+	}
 	// A new state of the same snapshot keeps the heads (KeepFrom) but not the uses index:
 	// a parse rewrites calls, symbol_refs and symbols without a new snapshot.
 	e2, err := query.Open(t.Context(), laketest.ReopenRead(t, w))
@@ -135,6 +157,77 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 	r2.KeepFrom(r)
 	if _, ok := r2.HeadUses(head, query.UseSymbols, "Handle"); ok {
 		t.Fatal("HeadUses answered from the index of the state before")
+	}
+}
+
+// TestAtIsLookedUpOnce checks that what a branch, a tag or a full commit id names is read once for a
+// snapshot, that a new state of the same snapshot keeps it, and that a short id and a failure are
+// read each time.
+func TestAtIsLookedUpOnce(t *testing.T) {
+	w := laketest.TempLake(t)
+	src := gittest.Init(t)
+	first := gittest.Commit(t, src, "a.go", "package a\n", "first")
+	gittest.Commit(t, src, "a.go", "package a\n\nvar A = 1\n", "second")
+	gittest.Git(t, src, "tag", "v1", first)
+	in, err := crawl.ResolveInputs(w.Settings(), []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := crawl.Crawl(t.Context(), w, in[0], crawl.Options{Selection: crawl.Selection{AllBranches: true, Tags: []string{"*"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := query.Derive(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *query.Repo {
+		t.Helper()
+		e, err := query.Open(t.Context(), laketest.ReopenRead(t, w))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = e.Close() })
+		r, err := e.Repo(lake.RepositoryRow{RepoID: res.RepoID, DisplayName: res.Repository})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	at := func(r *query.Repo, rev, to string) (git.OID, int) {
+		rec := perf.NewRecorder()
+		o, err := r.At(perf.WithRecorder(t.Context(), rec), rev, to)
+		if (err != nil) != (rev == "none") {
+			t.Fatalf("%s: %v", rev, err)
+		}
+		return o, len(rec.Records())
+	}
+	r := open()
+	head, err := r.Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rev := range []string{"main", "refs/heads/main", "v1", first, string(head)} {
+		for _, to := range []string{"commit", "tree"} {
+			was, n := at(r, rev, to)
+			again, more := at(r, rev, to)
+			if n == 0 || more != 0 || was != again || was == "" {
+				t.Errorf("%s as a %s: %s after %d reads, then %s after %d", rev, to, was, n, again, more)
+			}
+		}
+	}
+	if c, _ := at(r, "v1", "commit"); string(c) != first {
+		t.Errorf("v1 names %s, want %s", c, first)
+	}
+	for _, rev := range []string{first[:8], "none"} {
+		at(r, rev, "commit")
+		if _, n := at(r, rev, "commit"); n == 0 {
+			t.Errorf("%s was kept", rev)
+		}
+	}
+	next := open()
+	next.KeepFrom(r)
+	if _, n := at(next, "main", "commit"); n != 0 {
+		t.Errorf("a new state of the same snapshot read it again, %d reads", n)
 	}
 }
 

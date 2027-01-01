@@ -39,10 +39,10 @@ func TestCargoAside(t *testing.T) {
 		"1.json": rec("RUSTSEC-2026-0001", "", "paste", "unmaintained"),
 		"2.json": rec("RUSTSEC-2026-0002", `"aliases":["GHSA-aaaa-bbbb-cccc"],`, "rand", "unsound"),
 		"3.json": rec("GHSA-aaaa-bbbb-cccc", `"aliases":["RUSTSEC-2026-0002"],`+high, "rand", ""),
-		"4.json": rec("RUSTSEC-2026-0003", "", "url", ""),  // in both lock files, listed for one
-		"5.json": rec("RUSTSEC-2026-0004", "", "rsa", ""),  // xtask only, on the xtask list
-		"6.json": rec("RUSTSEC-2026-0005", "", "idna", ""), // root only, on the default list
-		"7.json": rec("RUSTSEC-2026-0006", "", "ed", ""),   // root only, on the xtask list: stays open
+		"4.json": rec("RUSTSEC-2026-0003", "", "url", ""),     // in both lock files, listed for one
+		"5.json": rec("RUSTSEC-2026-0004", "", "rsa", ""),     // xtask only, on the xtask list
+		"6.json": rec("RUSTSEC-2026-0005", "", "idna", ""),    // root only, on the default list
+		"7.json": rec("RUSTSEC-2026-0006", "", "Ed_ward", ""), // root only, on the xtask list: stays open; the lock file has ed-ward
 		// Known exploited: neither informational nor listed sets it aside.
 		"8.json": rec("RUSTSEC-2026-0007", `"aliases":["CVE-2026-0007"],`, "kevone", "unsound"),
 		// Accepted and rated high: in the default list, marked, and in no count.
@@ -61,7 +61,7 @@ func TestCargoAside(t *testing.T) {
 		return s
 	}
 	w := gittest.Init(t)
-	gittest.Commit(t, w, "Cargo.lock", lock("paste", "rand", "url", "idna", "ed", "kevone", "zed"), "root")
+	gittest.Commit(t, w, "Cargo.lock", lock("paste", "rand", "url", "idna", "ed-ward", "kevone", "zed"), "root")
 	gittest.Commit(t, w, "ci/xtask/Cargo.lock", lock("rsa", "url"), "xtask")
 	gittest.Commit(t, w, "ci/do-audit.sh", `#!/usr/bin/env bash
 
@@ -186,7 +186,7 @@ done
 	var p securityv1.GetPostureResponse
 	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
 	assertAsideAgrees(t, f, repo, map[string]int64{"unmaintained": 1, "accepted_by_project": 3})
-	for _, want := range []string{"1 informational (1 unmaintained), listed, not counted", "3 accepted by the project's own list, the worst high, listed, not counted"} {
+	for _, want := range []string{"1 informational (1 unmaintained), listed, not counted", "3 accepted by the project's own list (1 high, 2 not rated), listed, not counted"} {
 		if !strings.Contains(p.GetGradeReason(), want) {
 			t.Errorf("reason %q lacks %q", p.GetGradeReason(), want)
 		}
@@ -205,12 +205,19 @@ done
 		}
 		open[x.GetPackage()] = true
 	}
-	if len(open) != 4 || !open["kevone"] || !open["rand"] || !open["url"] || !open["ed"] {
+	if len(open) != 4 || !open["kevone"] || !open["rand"] || !open["url"] || !open["ed-ward"] {
 		t.Errorf("open = %v", open)
 	}
 	if len(shown) != 1 || shown[0].GetPackage() != "zed" || shown[0].GetAside() != "accepted_by_project" ||
 		!strings.HasPrefix(shown[0].GetAsideReason(), "ci/do-audit.sh:") {
 		t.Errorf("accepted and shown = %v", shown)
+	}
+	for _, name := range []string{"ed-ward", "Ed_ward", "ed_ward"} { // the list of advisories takes each spelling too
+		var al securityv1.SearchAdvisoriesResponse
+		f.rest(t, "/v1/security/advisories", url.Values{"package": {name}}, &al)
+		if as := al.GetAdvisories(); len(as) != 1 || as[0].GetId() != "RUSTSEC-2026-0006" {
+			t.Errorf("advisories of %s = %v", name, as)
+		}
 	}
 	// The shown row is in no count: the list's numbers are the posture's graded ones.
 	sum := func(fs []*securityv1.Facet) (n int64) {

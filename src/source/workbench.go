@@ -22,7 +22,6 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
-	"github.com/inorbithr/ahto/src/buildhealth"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/jsonval"
 	"github.com/inorbithr/ahto/src/internal/paging"
@@ -76,13 +75,16 @@ func (s *Server) GetFileSummary(ctx context.Context, req *sourcev1.GetFileSummar
 }
 
 // fileSummary is the GetFileSummary answer for r. It holds no name, so public mode changes
-// nothing. The argument-free call (top 0 and the default are one) is kept across manifests.
+// nothing. The argument-free call (top 0 and the default are one) at the head is kept across manifests.
 func (s *Server) fileSummary(ctx context.Context, st *state, r *query.Repo, req *sourcev1.GetFileSummaryRequest, top int) (*sourcev1.GetFileSummaryResponse, error) {
 	key := proto.CloneOf(req)
 	key.Top = 0
-	keep := argless(key) && top == defaultTop
+	keep, err := headCall(ctx, r, key)
+	if err != nil {
+		return nil, err
+	}
 	key.Top = int32(top) //nolint:gosec // top is 1 to maxTop
-	return keptRead(ctx, s, st, r, "GetFileSummary", key, keep, func() (*sourcev1.GetFileSummaryResponse, error) {
+	return keptRead(ctx, s, st, r, "GetFileSummary", key, keep && top == defaultTop, func() (*sourcev1.GetFileSummaryResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -165,8 +167,7 @@ func (s *Server) authorsOfHead(ctx context.Context, st *state, r *query.Repo, re
 	if req.GetPath() != "" || req.GetSince() != nil || req.GetUntil() != nil || (req.GetLimit() == 0 && req.GetActiveSince() == nil) {
 		return nil, false, nil
 	}
-	head, err := commitArg(ctx, r, "")
-	if err != nil || head != commit {
+	if at, err := atHead(ctx, r, commit); err != nil || !at {
 		return nil, false, err
 	}
 	limit := int(req.GetLimit())
@@ -352,7 +353,15 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 		if err != nil {
 			return nil, err
 		}
+		done, err := s.place(ctx, s.blames, false)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 		b, err := s.runner.Blame(ctx, dir, commit, o.Path)
+		if errors.Is(err, git.ErrBlameTooLarge) {
+			return nil, status.Errorf(codes.ResourceExhausted, "the blame of %s at %s is larger than an answer", o.Path, commit)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -610,6 +619,15 @@ func streamSelect(ctx context.Context, engine *query.Engine, sql string, rows, c
 // run and none ends within lake.limits.query_wait.
 var errBusy = status.Error(codes.ResourceExhausted, "too many queries are running; try again in a moment")
 
+// errFileBusy refuses a caller's read of a large file that got no turn (Server.wholeFile).
+var errFileBusy = status.Error(codes.ResourceExhausted, "ahto is reading or sending other large files; try again in a moment")
+
+// errGrepBusy refuses a search that got no turn for git grep within Server.placeWait.
+var errGrepBusy = status.Error(codes.ResourceExhausted, "ahto is searching code without an index for other callers; try again in a moment")
+
+// errReadBusy refuses a caller's read of a commit that got no place within Server.placeWait.
+var errReadBusy = status.Error(codes.ResourceExhausted, "ahto is reading other commits for other callers; try again in a moment")
+
 // errQueryMemory answers a question that DuckDB had no memory left for.
 var errQueryMemory = status.Error(codes.ResourceExhausted, "the gateway had no memory left for this query; the query itself may be fine: try again in a moment, or ask for less at once")
 
@@ -663,6 +681,22 @@ func takePlace(ctx context.Context, places chan struct{}, wait time.Duration) er
 	}
 }
 
+// place takes one of places, for at most placeWait, and returns what gives it back. The warm-up, which runs one at a
+// time already (Server.heavy), and a dependency sync, which writes what it reads, take none and never wait behind callers.
+func (s *Server) place(ctx context.Context, places chan struct{}, warmUp bool) (func(), error) {
+	if warmUp {
+		return func() {}, nil
+	}
+	err := takePlace(ctx, places, s.placeWait)
+	if errors.Is(err, errBusy) {
+		err = errReadBusy
+	}
+	if err != nil {
+		return nil, err
+	}
+	return func() { <-places }, nil
+}
+
 // selectArgs are the row limit and the timeout of a query a client sends, checked as
 // query.SelectArgs checks them.
 func selectArgs(limit int32, d *durationpb.Duration) (int, time.Duration, error) {
@@ -709,7 +743,7 @@ func queryStatus(ctx context.Context, public bool, err error) error {
 		return StatusOf(err) // a path that is not in the snapshot, from Named.Empty
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "the query ran past its timeout")
-	case ownLack(err) && buildhealth.IsOutOfMemory(err):
+	case lacksMemory(err):
 		// The engine's memory is shared by every question that runs: the caller did nothing wrong.
 		return errQueryMemory
 	case errors.As(err, &qe) && public:

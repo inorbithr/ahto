@@ -1,0 +1,101 @@
+{
+  "artifact": "art-51deabd2c66914a78be9",
+  "edges": [
+    {
+      "from": "lock",
+      "style": "data",
+      "to": "norm"
+    },
+    {
+      "from": "feed",
+      "style": "data",
+      "to": "norm"
+    },
+    {
+      "from": "norm",
+      "style": "flow",
+      "to": "match"
+    },
+    {
+      "from": "match",
+      "label": "findings",
+      "style": "data",
+      "to": "say"
+    },
+    {
+      "from": "say",
+      "style": "data",
+      "to": "see"
+    }
+  ],
+  "height": 376,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "block-buffer 0.12.0",
+      "h": 70,
+      "id": "lock",
+      "kind": "file",
+      "name": "Cargo.lock",
+      "w": 220,
+      "x": 20,
+      "y": 30
+    },
+    {
+      "detail": "block_buffer",
+      "h": 70,
+      "id": "feed",
+      "kind": "db",
+      "name": "Advisories",
+      "w": 220,
+      "x": 20,
+      "y": 200
+    },
+    {
+      "detail": "crates.io: - and _ are one",
+      "h": 80,
+      "id": "norm",
+      "kind": "app",
+      "name": "NormalName",
+      "state": "changed",
+      "w": 230,
+      "x": 340,
+      "y": 110
+    },
+    {
+      "detail": "same rule in the query",
+      "h": 80,
+      "id": "match",
+      "kind": "db",
+      "name": "Version match",
+      "state": "changed",
+      "w": 220,
+      "x": 670,
+      "y": 110
+    },
+    {
+      "detail": "counts per severity",
+      "h": 80,
+      "id": "say",
+      "kind": "app",
+      "name": "Status reason",
+      "state": "changed",
+      "w": 220,
+      "x": 990,
+      "y": 110
+    },
+    {
+      "detail": "61 findings counted: 3 critical, 27 high",
+      "h": 80,
+      "id": "see",
+      "kind": "web",
+      "name": "Web, API, MCP, command line",
+      "w": 320,
+      "x": 940,
+      "y": 280
+    }
+  ],
+  "text": "Cargo.lock (block-buffer 0.12.0)\nAdvisories (block_buffer)\nNormalName (crates.io: - and _ are one) (changed)\nVersion match (same rule in the query) (changed)\nStatus reason (counts per severity) (changed)\nWeb, API, MCP, command line (61 findings counted: 3 critical, 27 high)\nCargo.lock → NormalName\nAdvisories → NormalName\nNormalName → Version match\nVersion match → Status reason: findings\nStatus reason → Web, API, MCP, command line",
+  "title": "Findings: one name rule, one sentence",
+  "width": 1276
+}

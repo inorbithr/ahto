@@ -80,6 +80,7 @@ func (t *tsx) rustGlobScope() {
 			gs.own[k] = append(gs.own[k], g.path)
 		}
 	}
+	given := int64(0)
 	bound := map[int32]map[string]bool{}
 	steps := 8 * len(t.src) // of rustBound: functions nested in each other are read once for each
 	for _, rc := range t.calls {
@@ -112,6 +113,9 @@ func (t *tsx) rustGlobScope() {
 			if names[rc.callee] {
 				continue
 			}
+		}
+		if given += int64(len(*list)); given > mostText(len(t.src)) {
+			return // one text for all the calls of a scope, but read for each row
 		}
 		row.ImportPath = list
 	}

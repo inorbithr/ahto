@@ -3,6 +3,7 @@ package query
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -21,6 +22,31 @@ const MaxManifests = 5000
 type ManifestFile struct {
 	Path string
 	OID  git.OID
+}
+
+// ReadBlob reads a blob of a repository of at most most bytes. A larger one is a *git.TooLargeError and is not read.
+type ReadBlob func(oid git.OID, most int64) ([]byte, error)
+
+// MaxFilesBytes is how many bytes the manifests of one commit may have together, and its files of pins and of policy.
+// The most seen in 20 large public repositories (2026-12-30) are the 17.9 MB of 454 manifests in vercel/examples.
+const MaxFilesBytes = 64 << 20
+
+var errFilesBytes = fmt.Errorf("the files before it have over %d MB together", MaxFilesBytes>>20)
+
+// Together is read for the files of one answer: the one that goes over MaxFilesBytes in all is an error, and so is each
+// after it.
+func (read ReadBlob) Together() ReadBlob {
+	left := int64(MaxFilesBytes)
+	return func(oid git.OID, most int64) ([]byte, error) {
+		if left <= 0 {
+			return nil, errFilesBytes
+		}
+		b, err := read(oid, most)
+		if left -= int64(len(b)); left < 0 {
+			return nil, errFilesBytes
+		}
+		return b, err
+	}
 }
 
 // Manifests lists the manifests, lockfiles and project files at commit, by path, at most
@@ -80,6 +106,12 @@ type Finding struct {
 	// names the package itself.
 	Paths  []string `json:"paths"`
 	Direct bool     `json:"direct"`
+	// Development is true when every use of the package is one its own manifest marks as for
+	// development only (deps.Dependency.Dev), and the flaw is neither known exploited nor
+	// malware (MAL-), which count fully whatever the mark. Such a finding is listed, and counted
+	// apart from the others, never in the grade. It is a field, not an Aside: the finding is not
+	// set aside.
+	Development bool `json:"development,omitempty"`
 	// Fixed is the lowest version above Version that the advisories say fixes it.
 	Fixed string `json:"fixed_version,omitempty"`
 	// Rule is how versions were compared: semver, pep440 or generic.
@@ -108,6 +140,17 @@ type Finding struct {
 	// AsideReason is the author's reason of a call set aside as AsideSuppressedInCode or
 	// AsideReviewed (secscan.Hit.Reason); empty for every other finding.
 	AsideReason string `json:"aside_reason,omitempty"`
+}
+
+// InDevelopment says whether f is in the development count: of a development-only package,
+// and not set aside for another reason.
+func (f *Finding) InDevelopment() bool { return f.Development && f.Aside == "" }
+
+// malware says whether one of the advisories ids, or an alias of one, reports a malicious
+// package (the OpenSSF MAL- ids).
+func malware(ids []string, facts map[string]Advisory) bool {
+	is := func(id string) bool { return strings.HasPrefix(id, "MAL-") }
+	return slices.ContainsFunc(ids, func(id string) bool { return is(id) || slices.ContainsFunc(facts[id].Aliases, is) })
 }
 
 // Record is one advisory record of a flaw: its id, its affected range for the package as
@@ -158,6 +201,7 @@ func (e *Engine) MatchDependencies(ctx context.Context, ds []deps.Dependency) ([
 	type depVal struct {
 		paths  []string
 		direct bool
+		dev    bool // every use is marked development only
 	}
 	uses := map[depKey]*depVal{}
 	names := map[[2]string]bool{} // ecosystem and normal name
@@ -166,13 +210,14 @@ func (e *Engine) MatchDependencies(ctx context.Context, ds []deps.Dependency) ([
 		k := depKey{d.Ecosystem, d.Name, d.Version}
 		v, ok := uses[k]
 		if !ok {
-			v = &depVal{}
+			v = &depVal{dev: true}
 			uses[k] = v
 		}
 		if !slices.Contains(v.paths, d.Path) {
 			v.paths = append(v.paths, d.Path)
 		}
 		v.direct = v.direct || d.Direct
+		v.dev = v.dev && d.Dev
 		n := [2]string{d.Ecosystem, deps.NormalName(d.Ecosystem, d.Name)}
 		if !names[n] {
 			names[n] = true
@@ -184,7 +229,7 @@ func (e *Engine) MatchDependencies(ctx context.Context, ds []deps.Dependency) ([
 	}
 
 	// The range events and explicit versions of every advisory that names one of the
-	// packages, compared without case (PyPI names as PEP 503 has them); the exact name is
+	// packages, compared without case (PyPI and crates.io names as deps.NormalName has them); the exact name is
 	// checked below. GIT ranges are commits, step C.
 	q := `WITH k AS (SELECT split_part(x, chr(9), 1) AS eco, split_part(x, chr(9), 2) AS pkg
   FROM (SELECT unnest(string_split(?, chr(10))) AS x)),
@@ -194,7 +239,8 @@ ev AS (SELECT advisory_id, affected_idx, range_idx, idx, ecosystem, package, ran
   FROM advisory_versions WHERE ecosystem IN (SELECT eco FROM k))
 SELECT ev.advisory_id, ev.affected_idx, ev.range_idx, ev.ecosystem, ev.package, ev.range_type, ev.event, ev.value, ev.version, ev.informational
 FROM ev JOIN k ON k.eco = ev.ecosystem
-  AND k.pkg = CASE WHEN ev.ecosystem = 'PyPI' THEN regexp_replace(lower(ev.package), '[-_.]+', '-', 'g') ELSE lower(ev.package) END
+  AND k.pkg = CASE ev.ecosystem WHEN 'PyPI' THEN ` + pypiNameSQL("ev.package") + `
+    WHEN 'crates.io' THEN ` + crateNameSQL("ev.package") + ` ELSE lower(ev.package) END
 ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 	byAdv := map[string]map[int64]*affectedEntry{}
 	err := e.Each(ctx, q, []any{strings.Join(keys, "\n")}, func(r []any) error {
@@ -283,6 +329,7 @@ ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 				}
 			}
 			f.Records = h.records
+			f.Development = u.dev && !f.KEV && !malware(groups.members[root], facts)
 			// RustSec calls it a notice and nobody else rates it above low (see matchRecords),
 			// so it is listed, not graded. A known exploited flaw counts whatever a record says.
 			if !h.real && !f.KEV {

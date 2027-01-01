@@ -69,7 +69,7 @@ func BenchmarkRecord(b *testing.B) {
 }
 
 func BenchmarkRingRecord(b *testing.B) {
-	ring, err := OpenRing(filepath.Join(b.TempDir(), "r"), 20160)
+	ring, err := OpenRing(filepath.Join(b.TempDir(), "r"), 20160, 1)
 	if err != nil {
 		b.Fatal(err)
 	}

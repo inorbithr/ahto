@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v4"
+
+	"github.com/inorbithr/ahto/src/deps"
 )
 
 // VEXPattern matches the path of the file a repository records its justified
@@ -89,7 +91,7 @@ func ParseVEX(source string, data []byte) (*VEXFile, error) {
 		return nil, fmt.Errorf("%s: %d bytes is over the %d byte limit of a VEX file", source, len(data), MaxVEXBytes)
 	}
 	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
+	if err := deps.ReadYAML(data, &root); err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
 	}
 	f := &VEXFile{Source: source}
@@ -217,7 +219,8 @@ func (v *VEXFile) Apply(findings []Finding) (warnings []string) {
 }
 
 // Graded says whether the finding counts toward the grade: a dangerous call is listed but
-// not graded, nor one set aside (in tests or examples), and neither is a finding a valid record says is not affected or accepted.
+// not graded, nor one set aside (in tests or examples), nor one in a
+// development-only package (Development, counted apart), and neither is a finding a valid record says is not affected or accepted.
 func (f *Finding) Graded() bool {
-	return IsGradedKind(f.Kind) && f.Aside == "" && (f.VEX == nil || f.VEX.Lapsed)
+	return IsGradedKind(f.Kind) && f.Aside == "" && !f.Development && (f.VEX == nil || f.VEX.Lapsed)
 }

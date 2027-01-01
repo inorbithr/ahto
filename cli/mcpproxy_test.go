@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -287,6 +288,50 @@ func TestMCPProxyUnauthenticatedResultRetriesOnce(t *testing.T) {
 			}
 			if calls.Load() != tc.wantCalls || makes.Load() != 2 {
 				t.Errorf("gateway calls %d (want %d), header makes %d (want 2)", calls.Load(), tc.wantCalls, makes.Load())
+			}
+		})
+	}
+}
+
+// A good session outlives one refusal whose new sign-in fails (a program too old for the gateway,
+// a key that is not there), and a restart of the gateway: the next call goes through with it.
+func TestMCPProxyKeepsAGoodSession(t *testing.T) {
+	const answer = `{"jsonrpc":"2.0","id":2,"result":{"ok":true}}`
+	for name, once := range map[string]func(w http.ResponseWriter){
+		"refused": func(w http.ResponseWriter) { w.WriteHeader(http.StatusForbidden) },
+		"refused in the answer": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"isError":true,"content":[{"type":"text","text":"{\"code\":\"unauthenticated\"}"}]}}`))
+		},
+		"restarted": func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls, makes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case calls.Add(1) == 1:
+					once(w)
+				case r.Header.Get("Ahto-Session") != "good":
+					w.WriteHeader(http.StatusUnauthorized)
+				default:
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(answer))
+				}
+			}))
+			defer srv.Close()
+			p, _ := newMCPProxy(srv.URL, func(context.Context) (map[string]string, error) {
+				if makes.Add(1) == 1 {
+					return map[string]string{"Ahto-Session": "good"}, nil
+				}
+				return nil, errors.New("this program cannot sign in")
+			})
+			p.policy.Sleep = func(time.Duration) {}
+			var out bytes.Buffer
+			if err := p.serve(t.Context(), strings.NewReader(proxyCall+proxyCall), &out); err != nil {
+				t.Fatal(err)
+			}
+			if lines := strings.Split(strings.TrimSpace(out.String()), "\n"); len(lines) != 2 || lines[1] != answer {
+				t.Errorf("answers\n%s\nwant the second to be %s", out.String(), answer)
 			}
 		})
 	}

@@ -3,6 +3,7 @@ package query
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -129,6 +130,41 @@ func TestPostureOfCaseTable(t *testing.T) {
 		p := PostureOf(a, f)
 		if string(p.Status) != c.Status || p.Driver != c.StatusCheck {
 			t.Errorf("%s: status %s check %q, want %s %q: %+v", c.Name, p.Status, p.Driver, c.Status, c.StatusCheck, p.Checks)
+		}
+	}
+}
+
+// While a manifest of the product was not read, the findings check is never good and says so.
+func TestUnreadManifest(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	bad := ManifestStatus{Path: "web/package-lock.json", Error: "not JSON"}
+	fine := ManifestStatus{Path: "package-lock.json", Dependencies: 1}
+	finding := func(sev string) []Finding {
+		return []Finding{{Kind: KindDependency, Advisory: Advisory{Severity: sev}}}
+	}
+	for _, c := range []struct {
+		name          string
+		a             Analysis
+		feeds         FeedState
+		level         CheckLevel
+		answer, grade string
+		why           string
+	}{
+		{"all read", Analysis{Manifests: []ManifestStatus{fine}}, FeedSynced, LevelGood, "No known flaws", "A", "no known vulnerable version among 0 packages"},
+		{"one not read", Analysis{Manifests: []ManifestStatus{fine, bad}}, FeedSynced, LevelWatch, "Not all packages checked", "unknown", "1 manifest could not be read"},
+		{"beside a low finding", Analysis{Manifests: []ManifestStatus{fine, bad}, Findings: finding("low")}, FeedSynced, LevelWatch, "1 finding", "B", "1 manifest could not be read"},
+		{"beside a critical one", Analysis{Manifests: []ManifestStatus{fine, bad}, Findings: finding("critical")}, FeedSynced, LevelRisk, "1 finding", "E", "1 manifest could not be read"},
+		{"a test's own", Analysis{Manifests: []ManifestStatus{fine, {Path: "test/a/package-lock.json", Error: "not JSON"}}}, FeedSynced, LevelGood, "No known flaws", "A", ""},
+		{"more than the limit", Analysis{Manifests: []ManifestStatus{fine}, Truncated: true}, FeedSynced, LevelWatch, "Not all packages checked", "unknown", "only the first 5000"},
+		{"feeds never synced", Analysis{Manifests: []ManifestStatus{bad}}, FeedNeverSynced, LevelUnchecked, "Not checked yet", "unknown", "ahto security sync"},
+	} {
+		p := PostureOf(&c.a, PostureFacts{Feeds: c.feeds, FeedsAt: now, FeedCount: 1, Now: now})
+		k := p.Checks[0]
+		if k.Level != c.level || k.Answer != c.answer || p.Grade != c.grade || !strings.Contains(k.Why, c.why) {
+			t.Errorf("%s: grade %s, %s %q (%s)", c.name, p.Grade, k.Level, k.Answer, k.Why)
+		}
+		if c.level == LevelWatch && p.Status != StatusNeedsAttention {
+			t.Errorf("%s: status %s", c.name, p.Status)
 		}
 	}
 }

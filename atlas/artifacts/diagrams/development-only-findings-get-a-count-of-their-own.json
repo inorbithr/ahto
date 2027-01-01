@@ -1,0 +1,125 @@
+{
+  "artifact": "art-9c3e711114e9a25fbbc7",
+  "edges": [
+    {
+      "from": "lock",
+      "label": "read at each question",
+      "style": "data",
+      "to": "deps"
+    },
+    {
+      "from": "deps",
+      "label": "mark",
+      "state": "new",
+      "style": "data",
+      "to": "match"
+    },
+    {
+      "from": "match",
+      "label": "Finding.Development",
+      "state": "new",
+      "style": "data",
+      "to": "grade"
+    },
+    {
+      "from": "grade",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "grade",
+      "style": "call",
+      "to": "cli"
+    },
+    {
+      "from": "gw",
+      "label": "new fields",
+      "state": "new",
+      "style": "data",
+      "to": "ui"
+    }
+  ],
+  "height": 396,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "the project's own dev mark",
+      "h": 60,
+      "id": "lock",
+      "kind": "file",
+      "name": "Lock files",
+      "w": 180,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "parse: Dependency.Dev, ShipUsed",
+      "h": 60,
+      "id": "deps",
+      "kind": "app",
+      "name": "src/deps",
+      "state": "ok",
+      "w": 200,
+      "x": 260,
+      "y": 40
+    },
+    {
+      "detail": "dev only when every use is; not KEV, not MAL-",
+      "h": 60,
+      "id": "match",
+      "kind": "app",
+      "name": "src/query match",
+      "state": "ok",
+      "w": 220,
+      "x": 500,
+      "y": 40
+    },
+    {
+      "detail": "shipped findings; dev named beside",
+      "h": 60,
+      "id": "grade",
+      "kind": "app",
+      "name": "Grade and status",
+      "state": "ok",
+      "w": 220,
+      "x": 760,
+      "y": 40
+    },
+    {
+      "detail": "posture, findings, dependencies; additive fields",
+      "h": 60,
+      "id": "gw",
+      "kind": "gateway",
+      "name": "Gateway and MCP",
+      "state": "ok",
+      "w": 220,
+      "x": 760,
+      "y": 180
+    },
+    {
+      "detail": "posture, deps, findings",
+      "h": 60,
+      "id": "cli",
+      "kind": "mac",
+      "name": "Command line",
+      "state": "ok",
+      "w": 200,
+      "x": 500,
+      "y": 180
+    },
+    {
+      "detail": "Home, overview, findings, dependencies",
+      "h": 60,
+      "id": "ui",
+      "kind": "web",
+      "name": "Web app",
+      "state": "ok",
+      "w": 220,
+      "x": 760,
+      "y": 320
+    }
+  ],
+  "text": "Lock files (the project's own dev mark)\nsrc/deps (parse: Dependency.Dev, ShipUsed) (ok)\nsrc/query match (dev only when every use is; not KEV, not MAL-) (ok)\nGrade and status (shipped findings; dev named beside) (ok)\nGateway and MCP (posture, findings, dependencies; additive fields) (ok)\nCommand line (posture, deps, findings) (ok)\nWeb app (Home, overview, findings, dependencies) (ok)\nLock files → src/deps: read at each question\nsrc/deps → src/query match: mark (new)\nsrc/query match → Grade and status: Finding.Development (new)\nGrade and status → Gateway and MCP\nGrade and status → Command line\nGateway and MCP → Web app: new fields (new)",
+  "title": "Development-only findings get a count of their own",
+  "width": 996
+}

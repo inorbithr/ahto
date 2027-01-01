@@ -55,9 +55,9 @@ ahto storage derive          # bring the read models (tree_files, path_changes) 
 ahto storage verify          # check every file, row count and id index of the lake
 ```
 
-Every crawl and sync compacts on its own the tables that have more than 64 files of under
-1 MB each on average, such as crawl_runs, which gets a file on every sync. Run
-`ahto storage compact` for the big tables. A table too big to sort within the query
+Every crawl and sync puts the files under 1 MiB of a table together once there are more than 64 of
+them, such as those of crawl_runs, which gets a file on every sync, or more than 16 in the tables that
+answers read most, such as calls, which gets one on every parse. Larger files stay as they are; `ahto storage compact` rewrites a whole table. A table too big to sort within the query
 memory is rewritten in ranges of its first sort column, one range at a time, so it ends
 as a few files more than one range per file would; the rows and their order are the same.
 

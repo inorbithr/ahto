@@ -846,3 +846,20 @@ The owner, 2026-12-28, about the opening ("Your coding agent stops running `git 
 ### Not shown
 
 - Whether readers understand the new opening faster than the old one; nobody was asked but the owner.
+
+## Thirteenth pass (2026-12-29): the README example named the wrong owner
+
+Diagram: art-7b4a594f9a6e5e07bf90 (artifacts/diagrams/what-counts-as-a-change-of-a-symbol.json)
+
+**Found.** The example said that `cleanListing` has 3 owners and 7 history rows, the newest from
+2025-09-15. `git log -L` finds no commit of 2025 that touches the function: those commits edited the
+file above it, so it moved to another line. RFC 0042 has the cause and the repair.
+
+**Changed.** The example is the answer of the repaired build on `golang/example` (76 commits,
+2026-12-29): 12 rows in 7 sections, 1 definition, 1 doc, 1 caller, 5 callees, 1 history, 1 owner,
+2 co_change. It says that a history starts where the file was added or moved to its path.
+
+**Not shown.** The function was written in 2015 in `gotypes/weave.go`. ahto does not follow the move of
+2023, so it names the person who moved the file. For the same reason the opening line says "who last
+changed it" in place of "who wrote it" (decided by the owner, 2026-12-29). Since 2026-12-30 the text of the picture
+and the skill for agents say it the same way.

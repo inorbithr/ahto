@@ -1,4 +1,4 @@
-// Package monitor runs HTTP and TCP checks that are kept as data in the saved settings
+// Package monitor runs HTTP, TCP and gRPC health checks that are kept as data in the saved settings
 // (monitors.items), on the gateway's one tick loop, and keeps each result as an 8-byte
 // sample in a fixed-size ring file per monitor (atlas/rfc/0057, atlas/prd/0016). The
 // service (MonitorService) lists, adds and removes monitors and reads their runs.
@@ -10,13 +10,16 @@ package monitor
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -30,6 +33,7 @@ import (
 const (
 	KindHTTP = "http"
 	KindTCP  = "tcp"
+	KindGRPC = "grpc"
 )
 
 // The bounds of a monitor and of the loop (atlas/rfc/0057 section 2).
@@ -67,6 +71,45 @@ type Item struct {
 	Tags         map[string]string `yaml:"tags,omitempty"`
 	// CreatedBy is the person who added it, kept as the gateway named them.
 	CreatedBy string `yaml:"created_by,omitempty"`
+	// Format is written only when a monitor uses something newer than the first format, so that an
+	// ahto that does not know it keeps the monitor instead of refusing to start (load).
+	Format int `yaml:"format,omitempty"`
+	// Unknown is the keys this ahto does not know: a mistake, unless Format is a later one.
+	Unknown map[string]any `yaml:",inline"`
+}
+
+// knownFormat is the newest format of a saved monitor this ahto checks.
+const knownFormat = 1
+
+// later reports whether it was saved by an ahto that knows more.
+func (it *Item) later() bool { return it.Format > knownFormat }
+
+// load is normalize for a monitor the settings hold. One of a later format is kept, paused, and
+// only what this ahto itself uses of it is checked: the name here, the id by its caller.
+func (it *Item) load(allowPrivate bool) error {
+	if it.later() {
+		it.Paused = true
+		if it.IntervalSecs < MinInterval || it.IntervalSecs > MaxInterval {
+			it.IntervalSecs = MaxInterval
+		}
+		return it.named()
+	}
+	if it.Format < 0 {
+		return invalid("format %d is not a format", it.Format)
+	}
+	if len(it.Unknown) > 0 {
+		return invalid("a monitor has no field %q", slices.Min(slices.Collect(maps.Keys(it.Unknown))))
+	}
+	return it.normalize(allowPrivate)
+}
+
+// named trims and checks the name.
+func (it *Item) named() error {
+	it.Name = strings.TrimSpace(it.Name)
+	if n := len([]rune(it.Name)); n < 1 || n > MaxNameLen || strings.ContainsFunc(it.Name, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+		return invalid("name is 1 to %d characters, no control characters", MaxNameLen)
+	}
+	return nil
 }
 
 // Settings is the monitors section of the settings.
@@ -110,7 +153,7 @@ func (s Settings) Validate() error {
 	ids, names := map[string]bool{}, map[string]bool{}
 	for i := range s.Items {
 		it := s.Items[i]
-		if err := it.normalize(s.AllowPrivate); err != nil {
+		if err := it.load(s.AllowPrivate); err != nil {
 			errs = append(errs, fmt.Errorf("monitors.items[%d]: %s", i, status.Convert(err).Message()))
 			continue
 		}
@@ -133,12 +176,26 @@ func invalid(format string, a ...any) error {
 	return status.Errorf(codes.InvalidArgument, "monitor: "+format, a...)
 }
 
+// room is how many samples Retention holds at the interval of it.
+func (it *Item) room() uint32 { return uint32(Retention/time.Second) / uint32(it.IntervalSecs) }
+
+// targetHash names the target in the history file; never 0.
+func (it *Item) targetHash() uint32 { return max(fnv32(it.Target), 1) }
+
+// judgesAs reports whether a check of it and one of o would be the same check with the same verdict.
+func (it *Item) judgesAs(o *Item) bool {
+	return it.Kind == o.Kind && it.Target == o.Target && it.TimeoutMS == o.TimeoutMS && it.ExpectStatus == o.ExpectStatus &&
+		it.MaxMS == o.MaxMS && it.FailAfter == o.FailAfter && it.Private == o.Private
+}
+
+// maxRing is the most of it: at the shortest interval.
+const maxRing = uint32(Retention/time.Second) / MinInterval
+
 // normalize fills the defaults of it and checks every field. An error never repeats the
 // target: a URL may hold a secret.
 func (it *Item) normalize(allowPrivate bool) error {
-	it.Name = strings.TrimSpace(it.Name)
-	if n := len([]rune(it.Name)); n < 1 || n > MaxNameLen || strings.ContainsFunc(it.Name, func(r rune) bool { return r < ' ' || r == 0x7f }) {
-		return invalid("name is 1 to %d characters, no control characters", MaxNameLen)
+	if err := it.named(); err != nil {
+		return err
 	}
 	if it.IntervalSecs < MinInterval || it.IntervalSecs > MaxInterval {
 		return invalid("interval_secs %d is not %d to %d", it.IntervalSecs, MinInterval, MaxInterval)
@@ -222,9 +279,39 @@ func (it *Item) endpoint() (host, port string, err error) {
 			return "", "", invalid("a tcp target is host:port")
 		}
 		return h, p, nil
+	case KindGRPC:
+		_, h, p, _, ok := it.grpcTarget()
+		if !ok {
+			return "", "", invalid("a grpc target is grpc://host:port or, with TLS, grpcs://host:port, and /name behind it asks for one service: 1 to 200 letters, digits and . _ -")
+		}
+		if it.ExpectStatus != 0 {
+			return "", "", invalid("expect_status is for an http target")
+		}
+		return h, p, nil
 	}
-	return "", "", invalid("kind is %q or %q", KindHTTP, KindTCP)
+	return "", "", invalid("kind is %q, %q or %q", KindHTTP, KindTCP, KindGRPC)
 }
+
+// grpcTarget is the parts of a grpc target. A percent sign is refused with the rest of what a
+// URL may hold: nothing in it is read twice.
+func (it *Item) grpcTarget() (tls bool, host, port, service string, ok bool) {
+	rest, plain := strings.CutPrefix(it.Target, "grpc://")
+	if !plain {
+		if rest, tls = strings.CutPrefix(it.Target, "grpcs://"); !tls {
+			return false, "", "", "", false
+		}
+	}
+	hostport, service, named := strings.Cut(rest, "/")
+	host, port, err := net.SplitHostPort(hostport)
+	n, perr := strconv.Atoi(port)
+	if err != nil || perr != nil || n < 1 || n > 65535 || host == "" || strings.ContainsAny(hostport, "@%?# \\") || strings.ContainsFunc(hostport, unicode.IsControl) || named && !servicePattern.MatchString(service) {
+		return false, "", "", "", false
+	}
+	return tls, host, port, service, true
+}
+
+// servicePattern is a gRPC service name as a target may hold it.
+var servicePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}$`)
 
 // dest is where a check connects: the lower-cased host and the port, so every URL of one
 // server (path, case, explicit default port) is one destination. The key of the limit on
@@ -234,7 +321,11 @@ func (it *Item) dest() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return net.JoinHostPort(strings.TrimSuffix(strings.ToLower(h), "."), p), nil
+	n, err := strconv.Atoi(p) // ":0443" is ":443"
+	if err != nil {
+		return "", err
+	}
+	return net.JoinHostPort(strings.TrimSuffix(strings.ToLower(h), "."), strconv.Itoa(n)), nil
 }
 
 // specialHost says why a literal address, or localhost, is not a public one; "" for a

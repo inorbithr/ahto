@@ -136,6 +136,50 @@ Limits:
   is refused with exit 3: run the whole suite.
 - Nothing is cached: `ahto check run` is the command that skips what already passed.
 
+## Changes from outside
+
+`gate-files` holds a pull request whose head is in another repository, or with a commit whose author is not a code owner of
+`/.github/`, Dependabot's too, whatever files it changes. Like a changed gate file it waits for a code owner's comment
+`gate: yes <the full head commit>`; a new commit needs a new one (RFC 0075).
+
+### The card: `ahto check outside <number>`
+
+It reads one pull request of ahto's repository as data through GitHub's API, keeps it in memory, and prints a card: the full
+head commit, the commit of `main` the rules come from, one level and, for each sign, its rule, path and line. Nothing of the
+change is run, built, checked out or written to disk. Run it signed in to GitHub: without a login it
+cannot see whether runs of the change wait for approval, and the card is never `clear`.
+
+```sh
+git fetch origin main      # the checkout must hold main's commit as GitHub names it now
+ahto check outside 123
+```
+
+| Level | Exit | Meaning |
+|---|---|---|
+| `clear` | 0 | no rule found a sign. It is not a proof that the change is harmless, and it says nothing about lines that were removed or moved |
+| `look closer` | 3 | a sign, or the command could not tell (the card says why) |
+| `stop` | 4 | a sign that asks for a person before anything runs, or a change past a limit of size |
+
+The rules are `src/outside/rules`, built into a WASM function that is given no grant. The command reads the rules and the
+list of check files from `main`'s own commit and builds them with Go into a temporary folder, with a build environment of
+its own, so the checkout's files, `GOFLAGS`, `GOWORK` and `go env` do not change the card. It needs Go and a checkout of
+ahto; without either, or when the build fails, the answer is "cannot tell", never `clear`. It is not in the released
+checks and no CI job runs it. `--local-rules` builds the rules from the checkout instead, for work on the rules; the card
+says so on its first line.
+
+The card never prints the change's own words: no title, branch, account name or file text. A path is printed only when
+`main` has it; any other file is shown as its folder on `main`, its number, its length and a known ending.
+
+It judges what a change touches and what its new lines name. It does not judge what the changed code does: that stays with
+the person who reads it.
+
+A change of more than 200 files, a text of more than 1 MiB, or more than 8 MiB of old and new text together is a `stop` by
+itself, with the sign `text-over-limit`: the author chose the size, and what is past a limit is not read. The card cannot
+tell (`look closer`, or higher by its signs) when the reason is not the author's: GitHub does not give the list, a tree or a
+text whole, the list does not match the commit, a head or target branch moves while it reads, the checkout lacks the commit,
+or the rules module fails or runs out of time. What it could not read does not lower the level: the paths and modes of every
+file GitHub lists (at most 3,000) are still judged, and so are the texts that fit.
+
 ## Pull request text
 
 `.github/workflows/pr-body.yml` runs `scripts/pr-text.sh` on the text of every pull request

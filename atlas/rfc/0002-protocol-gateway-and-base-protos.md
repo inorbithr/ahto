@@ -749,3 +749,13 @@ stop, PID gone, pid file gone) and `TestWithoutBackground`.
 Not built: log rotation (the log is appended), a `status` command, the Windows path was only
 compiled, not run, and a PRD for DevOps helpers did not exist on main on this date.
 
+
+## Addition (2026-12-29): the page's frame headers
+
+Diagram: art-ca346304e811ad3a9910 (artifacts/diagrams/page-frame-headers.json)
+
+Decided: every answer that carries the web page has `Content-Security-Policy: frame-ancestors 'self'` and
+`X-Frame-Options: SAMEORIGIN`. ahto sets them where it serves the page (`src/protocol/ui.go`). Where a web server in front serves
+the built page from a folder, as on the demo, that server sets the same two (`page_headers` in
+`deploy/ansible/roles/ahto/templates/Caddyfile.j2`), on the page, the docs, the files and the 404 page. Tests: `ui_test.go`, and
+`deploy/ansible/tests/render-caddy.yml`, which asks a real Caddy for six paths and compares both headers on each.

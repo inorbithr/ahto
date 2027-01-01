@@ -80,19 +80,23 @@ func TestSearchIndexMatchesSQL(t *testing.T) {
 	}
 	ctx := context.Background()
 	words := [][]string{{"conn"}, {"open"}, {"openconn"}, {"conn", "open"}, {"ana"}, {"zoë"}, {"ünder"}, {"eve"}, {"net"}, {"go"}, {"c"},
-		{"close"}, {"conn.conn"}, {"absent"}, {"conn", "absent"}, {string(head)[:6]}, {"a"}, {"in"}, {"pkg/"}}
+		{"close"}, {"conn.conn"}, {"absent"}, {"conn", "absent"}, {string(head)[:6]}, {"a"}, {"in"}, {"pkg/"},
+		// Either of several words, as query.SearchWords gives it.
+		{"conn" + query.Alt + "open"}, {"zoë" + query.Alt + "ünder", "conn"}, {"absent" + query.Alt + "close"}}
 	for _, ws := range words {
 		for _, limit := range []int{1, 3, 8, 100} {
-			if got, gt := x.Files(ws, limit); true {
-				want, wt, err := r.SearchFiles(ctx, head, ws, limit)
-				if err != nil || gt != wt || !reflect.DeepEqual(got, want) {
-					t.Errorf("files %q limit %d:\n index %v %d\n sql   %v %d %v", ws, limit, got, gt, want, wt, err)
+			for _, path := range []string{"", "pkg", "pkg/conn", "pkg/Zoë.go", "pk"} {
+				if got, gt := x.Files(ws, path, limit); true {
+					want, wt, err := r.SearchFiles(ctx, head, ws, path, limit)
+					if err != nil || gt != wt || !reflect.DeepEqual(got, want) {
+						t.Errorf("files %q path %q limit %d:\n index %v %d\n sql   %v %d %v", ws, path, limit, got, gt, want, wt, err)
+					}
 				}
-			}
-			if got, gt := x.Symbols(ws, limit); true {
-				want, wt, err := r.SearchSymbols(ctx, head, ws, limit)
-				if err != nil || gt != wt || !reflect.DeepEqual(got, want) {
-					t.Errorf("symbols %q limit %d:\n index %v %d\n sql   %v %d %v", ws, limit, got, gt, want, wt, err)
+				if got, gt := x.Symbols(ws, path, limit); true {
+					want, wt, err := r.SearchSymbols(ctx, head, ws, path, limit)
+					if err != nil || gt != wt || !reflect.DeepEqual(got, want) {
+						t.Errorf("symbols %q path %q limit %d:\n index %v %d\n sql   %v %d %v", ws, path, limit, got, gt, want, wt, err)
+					}
 				}
 			}
 			if got, gt := x.Commits(ws, limit); true {
@@ -261,11 +265,24 @@ func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return searchIndexKey(r.Row.RepoID, head, r.Snapshot, s), s
+			return searchIndexKey(r.Row.RepoID, head, s), r.Snapshot
 		}
 		return "", ""
 	}
-	before, _ := stamp()
+	// A commit on another branch makes a new snapshot; the head's index stays.
+	first, snapshot := stamp()
+	gittest.Git(t, w, "branch", "aside")
+	gittest.Git(t, w, "checkout", "-q", "aside")
+	gittest.Commit(t, w, "aside.go", "package aside\n", "aside")
+	gittest.Git(t, w, "checkout", "-q", "-")
+	crawlInto(t, f.s, w, true)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before, now := stamp()
+	if before != first || now == snapshot {
+		t.Fatalf("a commit on another branch: key %q then %q, snapshot %s then %s; want the key kept and a new snapshot", first, before, snapshot, now)
+	}
 	l := laketest.OpenWrite(t, f.s)
 	if _, err := parse.Run(ctx, l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
 		t.Fatal(err)
@@ -673,7 +690,7 @@ func TestSearchRanksRustExportedAcrossFiles(t *testing.T) {
 		r = v
 	}
 	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
-	hits, _, err := r.SearchSymbols(t.Context(), head, []string{"probe"}, 10)
+	hits, _, err := r.SearchSymbols(t.Context(), head, []string{"probe"}, "", 10)
 	if err != nil || len(hits) != 2 || hits[0].Path != "c/src/z_api.rs" {
 		t.Errorf("SearchSymbols probe = %v, %v; want c/src/z_api.rs first", hits, err)
 	}
@@ -681,7 +698,7 @@ func TestSearchRanksRustExportedAcrossFiles(t *testing.T) {
 	if err != nil || x.TooBig {
 		t.Fatalf("build: %v", err)
 	}
-	if got, _ := x.Symbols([]string{"probe"}, 10); len(got) != 2 || got[0].Path != "c/src/z_api.rs" {
+	if got, _ := x.Symbols([]string{"probe"}, "", 10); len(got) != 2 || got[0].Path != "c/src/z_api.rs" {
 		t.Errorf("index probe = %v; want c/src/z_api.rs first", got)
 	}
 }
@@ -805,7 +822,7 @@ func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
 		r = v
 	}
 	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
-	hits, _, err := r.SearchSymbols(t.Context(), head, []string{"memb"}, 10)
+	hits, _, err := r.SearchSymbols(t.Context(), head, []string{"memb"}, "", 10)
 	if err != nil || len(hits) != 2 || hits[0].Path != "c/src/d.rs" {
 		t.Errorf("SearchSymbols memb = %v, %v; want c/src/d.rs first", hits, err)
 	}
@@ -813,16 +830,16 @@ func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
 	if err != nil || x.TooBig {
 		t.Fatalf("build: %v", err)
 	}
-	if got, _ := x.Symbols([]string{"memb"}, 10); len(got) != 2 || got[0].Path != "c/src/d.rs" {
+	if got, _ := x.Symbols([]string{"memb"}, "", 10); len(got) != 2 || got[0].Path != "c/src/d.rs" {
 		t.Errorf("index memb = %v; want c/src/d.rs first", got)
 	}
 	// cross-file: the exported item ranks first although its path sorts later.
 	for _, c := range []struct{ word, want string }{{"dup", "e/src/z_open.rs"}, {"rx", "e/src/z_hid.rs"}} {
-		hits, _, err := r.SearchSymbols(t.Context(), head, []string{c.word}, 10)
+		hits, _, err := r.SearchSymbols(t.Context(), head, []string{c.word}, "", 10)
 		if err != nil || len(hits) != 2 || hits[0].Path != c.want {
 			t.Errorf("SearchSymbols %s = %v, %v; want %s first", c.word, hits, err, c.want)
 		}
-		if got, _ := x.Symbols([]string{c.word}, 10); len(got) != 2 || got[0].Path != c.want {
+		if got, _ := x.Symbols([]string{c.word}, "", 10); len(got) != 2 || got[0].Path != c.want {
 			t.Errorf("index %s = %v; want %s first", c.word, got, c.want)
 		}
 	}

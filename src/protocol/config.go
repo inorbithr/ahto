@@ -55,7 +55,8 @@ const AdminOff = "off"
 
 // Settings is the "protocol" section of the config.
 type Settings struct {
-	// Listen is the address the HTTP server binds, host:port.
+	// Listen is the address the HTTP server binds, host:port. On one loopback address the server
+	// takes the other too.
 	Listen string `yaml:"listen"`
 	// AllowRemote lets Listen be a non-loopback address and turns off the Host and
 	// Origin checks. Without Options.Authorize (identity off) the gateway has no

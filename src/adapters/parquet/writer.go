@@ -43,6 +43,16 @@ func RowsPerGroup(n int64) Option {
 	return func(o *[]pq.WriterOption) { *o = append(*o, pq.MaxRowsPerRowGroup(n)) }
 }
 
+// NoBounds writes no smallest and largest value of the columns, which stand in the footer in full and not compressed: for
+// columns that can hold a large text.
+func NoBounds(columns ...string) Option {
+	return func(o *[]pq.WriterOption) {
+		for _, c := range columns {
+			*o = append(*o, pq.SkipPageBounds(c))
+		}
+	}
+}
+
 // Create starts the file name in the store, writing to a temporary name until Close. A name
 // that leaves the store's directory is refused.
 func Create[T any](s *Store, name string, opts ...Option) (*Writer[T], error) {
@@ -58,6 +68,9 @@ func Create[T any](s *Store, name string, opts ...Option) (*Writer[T], error) {
 	wo := []pq.WriterOption{
 		pq.Compression(codecs[s.settings.Compression]),
 		pq.MaxRowsPerRowGroup(s.settings.MaxRowsPerGroup),
+		// A page header holds its smallest and its largest value twice, in full and not compressed. DuckDB prunes by the
+		// bounds of a row group only.
+		pq.DataPageStatistics(false),
 	}
 	for _, o := range opts {
 		o(&wo)
@@ -74,6 +87,9 @@ func (w *Writer[T]) Write(rows ...T) (int, error) {
 	w.rows += int64(n)
 	return n, err
 }
+
+// Flush ends the row group in work: its rows go to the file.
+func (w *Writer[T]) Flush() error { return w.w.Flush() }
 
 // Rows is the number of rows written so far.
 func (w *Writer[T]) Rows() int64 { return w.rows }

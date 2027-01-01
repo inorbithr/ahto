@@ -1,0 +1,133 @@
+{
+  "artifact": "art-7b4a594f9a6e5e07bf90",
+  "edges": [
+    {
+      "from": "x",
+      "style": "data",
+      "to": "c"
+    },
+    {
+      "from": "x",
+      "style": "data",
+      "to": "m"
+    },
+    {
+      "from": "c",
+      "state": "changed",
+      "style": "data",
+      "to": "h"
+    },
+    {
+      "from": "c",
+      "state": "changed",
+      "style": "data",
+      "to": "r"
+    },
+    {
+      "from": "c",
+      "state": "changed",
+      "style": "data",
+      "to": "o"
+    },
+    {
+      "from": "c",
+      "state": "changed",
+      "style": "data",
+      "to": "k"
+    },
+    {
+      "from": "m",
+      "style": "data",
+      "to": "a"
+    }
+  ],
+  "height": 412,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "each with what it did to the symbol",
+      "h": 64,
+      "id": "x",
+      "kind": "db",
+      "name": "Commits of the symbol's file",
+      "w": 230,
+      "x": 20,
+      "y": 150
+    },
+    {
+      "detail": "added, removed, signature, body",
+      "h": 64,
+      "id": "c",
+      "kind": "app",
+      "name": "One condition",
+      "state": "new",
+      "w": 220,
+      "x": 330,
+      "y": 150
+    },
+    {
+      "detail": "only its line, or not at all",
+      "h": 64,
+      "id": "m",
+      "kind": "file",
+      "name": "Moved or touched",
+      "state": "changed",
+      "w": 220,
+      "x": 330,
+      "y": 290
+    },
+    {
+      "h": 50,
+      "id": "h",
+      "kind": "gateway",
+      "name": "symbol_history",
+      "state": "changed",
+      "w": 200,
+      "x": 640,
+      "y": 20
+    },
+    {
+      "h": 50,
+      "id": "r",
+      "kind": "gateway",
+      "name": "history rows",
+      "state": "changed",
+      "w": 200,
+      "x": 640,
+      "y": 100
+    },
+    {
+      "h": 50,
+      "id": "o",
+      "kind": "gateway",
+      "name": "owner rows",
+      "state": "changed",
+      "w": 200,
+      "x": 640,
+      "y": 180
+    },
+    {
+      "h": 50,
+      "id": "k",
+      "kind": "gateway",
+      "name": "co_change rows",
+      "state": "changed",
+      "w": 200,
+      "x": 640,
+      "y": 260
+    },
+    {
+      "detail": "every commit of the file",
+      "h": 56,
+      "id": "a",
+      "kind": "gateway",
+      "name": "changes=all",
+      "w": 200,
+      "x": 640,
+      "y": 340
+    }
+  ],
+  "text": "Commits of the symbol's file (each with what it did to the symbol)\nOne condition (added, removed, signature, body) (new)\nMoved or touched (only its line, or not at all) (changed)\nsymbol_history (changed)\nhistory rows (changed)\nowner rows (changed)\nco_change rows (changed)\nchanges=all (every commit of the file)\nCommits of the symbol's file → One condition\nCommits of the symbol's file → Moved or touched\nOne condition → symbol_history (changed)\nOne condition → history rows (changed)\nOne condition → owner rows (changed)\nOne condition → co_change rows (changed)\nMoved or touched → changes=all",
+  "title": "What counts as a change of a symbol",
+  "width": 856
+}

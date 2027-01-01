@@ -492,13 +492,15 @@ func TestAliasRepo(t *testing.T) {
 		{full: &mcp.Tool{Name: "explain_symbol", InputSchema: schema("repository")}},
 		{full: &mcp.Tool{Name: "both", InputSchema: map[string]any{"properties": map[string]any{"repo": 1, "repository": 1}}}},
 		{full: &mcp.Tool{Name: "ping", InputSchema: schema("message")}},
+		{full: &mcp.Tool{Name: "source_search", InputSchema: schema("text")}},
+		{full: &mcp.Tool{Name: "function_call", InputSchema: schema("name")}},
 	})
 	var seen string
 	next := func(_ context.Context, _ string, req mcp.Request) (mcp.Result, error) {
 		seen = string(req.(*mcp.CallToolRequest).Params.Arguments)
 		return nil, nil
 	}
-	h := g.aliasRepo(next)
+	h := g.aliasArgs(next)
 	for _, c := range []struct{ tool, args, want, fail string }{
 		{"source_list_history", `{"repository":"a","q":"x"}`, `{"q":"x","repo":"a"}`, ""},
 		{"security_get_posture", `{"repository":"a"}`, `{"repo":"a"}`, ""},
@@ -512,6 +514,15 @@ func TestAliasRepo(t *testing.T) {
 		{"explain_symbol", `[1]`, `[1]`, ""},
 		{"explain_symbol", ``, ``, ""},
 		{"ping", `{"repository":"a"}`, `{"repository":"a"}`, ""},
+		// Other names of text and name; the real one wins.
+		{"source_search", `{"query":"a"}`, `{"text":"a"}`, ""},
+		{"source_search", `{"pattern":"a"}`, `{"text":"a"}`, ""},
+		{"source_search", `{"query":"a","text":"b"}`, `{"text":"b"}`, ""},
+		{"source_search", `{"query":"a","pattern":"b"}`, `{"text":"a"}`, ""},
+		{"ping", `{"query":"a"}`, `{"query":"a"}`, ""},
+		{"function_call", `{"symbol":"a"}`, `{"name":"a"}`, ""},
+		{"function_call", `{"symbol":"a","name":"b"}`, `{"name":"b"}`, ""},
+		{"source_search", `{"symbol":"a"}`, `{"symbol":"a"}`, ""},
 		// No alias in the arguments: they pass byte for byte, spacing and order kept.
 		{"source_list_history", `{ "q" : "x",  "repo" : "a" }`, `{ "q" : "x",  "repo" : "a" }`, ""},
 		{"explain_symbol", `{ "q" : "repository" }`, `{ "q" : "repository" }`, ""},

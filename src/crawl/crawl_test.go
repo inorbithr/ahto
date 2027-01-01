@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/git"
@@ -290,5 +291,27 @@ func TestMirrorHead(t *testing.T) {
 	}
 	if got := gittest.Git(t, mirror, "rev-parse", "HEAD"); got != want {
 		t.Fatalf("mirror HEAD after an unchanged crawl %q, want %q", got, want)
+	}
+}
+
+// TestCrawlLargeCommit: a commit too large to be held ends the crawl of its repository with the reason. Not parallel: it lowers
+// the size.
+func TestCrawlLargeCommit(t *testing.T) {
+	before := largestObject
+	largestObject = 10_000
+	t.Cleanup(func() { largestObject = before })
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.txt", "one\n", "small")
+	s := testSettings(t)
+	crawlOnce(t, s, w, Options{})
+	head := gittest.Commit(t, w, "b.txt", "two\n", strings.Repeat("a line of the message\n", 1000))
+	l := laketest.OpenWrite(t, s)
+	defer func() { _ = l.Close() }()
+	in, err := ResolveInputs(s, []string{w})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Crawl(t.Context(), l, in[0], Options{}); err == nil || !strings.Contains(err.Error(), "commit "+head+" has 22") {
+		t.Errorf("a commit over the size: %v", err)
 	}
 }

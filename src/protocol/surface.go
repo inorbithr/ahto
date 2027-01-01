@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -146,6 +147,7 @@ func (g *Gateway) SetImmutable(h http.Header) {
 	h.Add("Vary", "Cookie")
 	h.Add("Vary", "Authorization")
 	h.Add("Vary", SessionHeader)
+	h.Add("Vary", PageHeader)
 }
 
 // guardSurface is h as mount serves it: a routed surface behind its rpc policy and, with sign-in
@@ -177,7 +179,12 @@ func (g *Gateway) guardSurface(s Surface, h http.Handler) http.Handler {
 			}
 			// The one place a routed surface's answer passes after the decision: a filter of
 			// the answer (as Invoke's stream has) wraps w here, for every routed surface.
-			h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), routedKey{}, req)))
+			ctx := context.WithValue(r.Context(), routedKey{}, req)
+			// A routed surface calls its backend with no Invoke, so it is told here.
+			if why := g.noFiles(s.Name()); why != "" {
+				ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(MDNoFiles, why))
+			}
+			h.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 	g.opts.Logger.Warn().Str("surface", s.Name()).Msg("protocol: a surface that does not authorize is not served while sign-in is on")

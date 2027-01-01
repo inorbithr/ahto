@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -36,6 +38,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/syncer"
@@ -87,6 +90,13 @@ type Server struct {
 	public atomic.Bool
 	// queries holds one token for each client SQL query running in public mode.
 	queries chan struct{}
+	// turns bounds how many built-ins compute at once.
+	turns *turns
+	// holdLimit is the longest a head is held (holdHeads); a test sets a shorter one.
+	holdLimit time.Duration
+	// usesFirst is how long after the heads are ready the security work waits for the uses index (waitSymbols);
+	// a test sets a shorter one.
+	usesFirst time.Duration
 	// workers runs the queries that need caps (isolate.go); it shares public.
 	workers *Workers
 	// runs is the agent run table a network admin's SQL and the run built-ins read
@@ -103,6 +113,7 @@ type Server struct {
 	// GetFile, by the snapshot and the logins files they were read from (Server.file).
 	flights flights
 	kept    *lru
+	bigScan *lru // the last code scan too heavy for kept: scanned whole, linux takes 12 s
 	// clock is the time the upkeep of a posture is measured at; nil is time.Now (tests set it).
 	clock func() time.Time
 	// codeIndexes are the code indexes of Search (codeindex.go), by repository and commit,
@@ -118,6 +129,22 @@ type Server struct {
 	// repository's security warm. Without it a new manifest's warm, a search that starts a
 	// build and the warm already running each hold their working set at once.
 	heavy chan struct{}
+	// manifests and codeScans are the places for the two reads of a commit that callers ask for and that hold many
+	// files in memory: its manifests, and its code scan, which uses every processor but one by itself. placeWait is how
+	// long one waits for a place (Server.place).
+	//
+	// syntax is the place for a file's syntax tree that GetSyntax has to read or parse: a tree takes many times the size
+	// of its file, so an answer has at most syntaxNodes nodes.
+	// pasts is the places for introduced_by, which reads the versions of files through the history, blames those for
+	// GetBlame. A search through a long history takes many times as long as a blame, which must not wait behind it.
+	// greps is those for searches that run git grep: over code with no index yet, or none that answers.
+	manifests, codeScans, syntax, pasts, blames, greps chan struct{}
+	placeWait                                          time.Duration
+	syntaxNodes                                        int64
+	// reads and sends are the budgets of bytes for large files that callers read whole (wholeFile). sendTime is how long a
+	// client of /raw may take for one.
+	reads, sends *semaphore.Weighted
+	sendTime     func(n int) time.Duration
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
@@ -128,7 +155,9 @@ type Server struct {
 	// find every default branch head ready (Warmed).
 	warmed     chan struct{}
 	warmedOnce sync.Once
-	started    time.Time
+	// warmedAt is when warmed closed. Read it only after that.
+	warmedAt time.Time
+	started  time.Time
 }
 
 // state is one manifest version of the lake and the engine over it.
@@ -176,6 +205,13 @@ type state struct {
 	// indexed is closed when the background build of the head files and authors is done.
 	indexed     chan struct{}
 	indexedOnce sync.Once
+	// uses is closed when the background build of who uses which name is over (waitUses).
+	uses     chan struct{}
+	usesOnce sync.Once
+	// symbols is closed when what every question about a symbol reads is there or given up: the uses index and
+	// the fix commits of each head. The security work waits for it in the first seconds (waitSymbols).
+	symbols     chan struct{}
+	symbolsOnce sync.Once
 	// headIdx is the one build of the head files (Server.buildHeadIndex): a slot of one that
 	// the builder holds, and headIdxDone once a build finished.
 	headIdx     chan struct{}
@@ -183,6 +219,9 @@ type state struct {
 	// gone is closed when a newer state replaces this one.
 	gone  chan struct{}
 	users sync.WaitGroup
+	// cache keeps the answers of cached and the parts of others. It and arrows go on from state to
+	// state: a key names the version of the repository it is about (state.version), so a new
+	// snapshot of one repository leaves the answers about the others.
 	cache *lru
 	// lapses keeps whole time-lapses, the messages StreamTimeLapse sent (streams.go).
 	lapses *lru
@@ -211,8 +250,11 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
-		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}
+		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, bigScan: newWholeLRU(1, bigScanBytes), kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
+		queries:   make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
+		manifests: make(chan struct{}, 2), codeScans: make(chan struct{}, 1), syntax: make(chan struct{}, 1), pasts: make(chan struct{}, 2), blames: make(chan struct{}, 2), greps: make(chan struct{}, 2), placeWait: 30 * time.Second, syntaxNodes: maxSyntaxNodes,
+		reads: semaphore.NewWeighted(wholeBytes), sends: semaphore.NewWeighted(wholeBytes), sendTime: sendTime,
+		turns: newTurns(s.Limits.QueryBytes(lake.HostMemory())), holdLimit: holdLimit, usesFirst: usesFirst}
 	srv.pulls.start(ctx)
 	srv.workers = NewWorkers(s, &srv.public, logger)
 	if n := s.Limits.SearchBytes(); n > 0 {
@@ -282,7 +324,7 @@ func (s *Server) Start() {
 // answer typed read-only calls (ahto-light, #830).
 func (s *Server) StartReader() {
 	s.started = time.Now()
-	s.warming.Store(true)
+	s.warmOpened()
 	_ = s.refresh(s.ctx)
 	if cur := s.peek(); cur == nil || cur.engine == nil {
 		s.warmDone(nil) // no lake yet: nothing to warm, nothing to wait for
@@ -292,6 +334,36 @@ func (s *Server) StartReader() {
 		defer s.poll.Done()
 		tick.Every(s.ctx, PollInterval, func(ctx context.Context) { _ = s.refresh(ctx) })
 	}()
+}
+
+// warmOpened turns warming on, and warms the state that serves already. A question before Start opens
+// one (the never_share list asks for the repositories), and refresh opens no second state of the same
+// manifest: it was served cold until the next one came.
+func (s *Server) warmOpened() {
+	s.load.Lock()
+	defer s.load.Unlock()
+	s.mu.Lock()
+	st := s.cur
+	open := st != nil && st.engine != nil
+	if open {
+		s.beginWarm(st)
+	}
+	s.warming.Store(true) // after cold, so Loading never calls a state ready that is about to load
+	s.mu.Unlock()
+	if open {
+		go s.warmHeads(st)
+		go s.warm(st)
+	}
+}
+
+// beginWarm counts the warm-up of st, which serves or is about to; s.mu is held, warmHeads follows.
+func (s *Server) beginWarm(st *state) {
+	select {
+	case <-s.warmed:
+	default:
+		st.cold.Store(true) // the first heads of this start are still loading
+	}
+	st.users.Add(1) // retire waits for the warm-up as for a call
 }
 
 // Warmed closes once the heads of the first manifest Start found are loaded (warmHeads:
@@ -308,6 +380,7 @@ func (s *Server) warmDone(st *state) {
 			s.logger.Info().Int64("manifest_seq", st.seq).Int("repositories", len(st.live)).
 				Dur("took", time.Since(s.started)).Msg("source: heads ready")
 		}
+		s.warmedAt = time.Now()
 		close(s.warmed)
 	})
 }
@@ -413,7 +486,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		}
 	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: at, lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), retired: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: at, lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), retired: make(chan struct{}), indexed: make(chan struct{}), uses: make(chan struct{}), symbols: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
@@ -460,7 +533,68 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 	slices.Sort(snaps)
 	st.snaps = strings.Join(snaps, " ")
 	s.keepVersions(ctx, st, prev, ms)
+	if prev != nil && prev.engine != nil { // a state without a lake has no caches
+		st.cache, st.arrows = prev.cache, prev.arrows
+	}
+	for id, r := range st.repos {
+		r.Coming = func() git.OID { return s.sync.Coming(id) }
+	}
+	s.holdHeads(ctx, st, prev)
+	s.carryUses(ctx, st, prev)
 	return st, nil
+}
+
+// parsedSources is what the parser reads.
+func parsedSources() query.Sources {
+	return query.Sources{Extensions: parse.Extensions(), Languages: parse.Languages()}
+}
+
+// holdLimit is the longest a repository answers from the head before its newest one. A file no run
+// can read (its mirror is gone, or a run was told to leave files out) must not hold it for good.
+const holdLimit = 5 * time.Minute
+
+// holdHeads makes the repositories whose newest head is not parsed yet answer from the one before.
+func (s *Server) holdHeads(ctx context.Context, st, prev *state) {
+	if prev == nil || prev.engine == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, carryLimit)
+	defer cancel()
+	for id, r := range st.repos {
+		if err := r.HoldHead(ctx, prev.repos[id], parsedSources(), s.holdLimit); err != nil {
+			s.logger.Debug().Err(err).Str("repository", id).Msg("source: the newest head answers at once")
+		}
+	}
+}
+
+// carryLimit is how long carryUses may hold a new state back.
+const carryLimit = 2 * time.Second
+
+// carryUses brings what prev knew of who uses which name up to date for st, where little changed
+// (query.KeepUses), while prev still answers. Most new states move no head, and then it is a few
+// milliseconds. Without it every question about a symbol read whole tables from the moment st was
+// served until indexHeads was done with it, 8.5 s in the middle on a lake that got a new manifest
+// every 51 s. What it does not finish, indexHeads builds.
+func (s *Server) carryUses(ctx context.Context, st, prev *state) {
+	if prev == nil || prev.engine == nil {
+		return
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, carryLimit)
+	defer cancel()
+	repos := st.reposOf()
+	err := st.engine.ResolveHeads(ctx, repos)
+	left := len(repos)
+	if err == nil {
+		left, err = st.engine.CarryHeadUses(ctx, repos)
+	}
+	// A repository that answers from the head before its newest one has that head's index.
+	for _, r := range repos {
+		if h, ok := r.Held(); ok && err == nil {
+			err = r.IndexNear(ctx, h.Commit)
+		}
+	}
+	s.logger.Debug().Err(err).Dur("took", time.Since(start)).Int("left", left).Msg("source: head uses carried over")
 }
 
 // peek is the current state, nil before the first refresh.
@@ -506,13 +640,8 @@ func (s *Server) swap(st *state) {
 	s.mu.Lock()
 	old := s.cur
 	if warm {
-		select {
-		case <-s.warmed:
-		default:
-			st.cold.Store(true) // the first heads of this start are still loading
-			restarted = old != nil && old.cold.Load()
-		}
-		st.users.Add(1) // retire waits for the warm-up as for a call
+		s.beginWarm(st)
+		restarted = st.cold.Load() && old != nil && old.cold.Load()
 	}
 	s.cur = st
 	s.mu.Unlock()
@@ -551,6 +680,12 @@ func (s *Server) swap(st *state) {
 // stops when the state is replaced.
 func (s *Server) warmHeads(st *state) {
 	defer st.users.Done()
+	indexing := false
+	defer func() {
+		if !indexing {
+			st.closeSymbols() // indexHeads, which closes it, does not run for this state
+		}
+	}()
 	defer func() {
 		st.cold.Store(false) // done, failed or replaced: no repository waits any longer
 		// Under Start: the first heads loaded open `ahto serve`'s port. Only the state that is
@@ -618,6 +753,7 @@ func (s *Server) warmHeads(st *state) {
 	defer func() {
 		if ctx.Err() == nil {
 			st.users.Add(1)
+			indexing = true
 			go s.indexHeads(st, repos)
 		}
 	}()
@@ -660,6 +796,8 @@ func (s *Server) warmHeads(st *state) {
 func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	defer st.users.Done()
 	defer st.closeIndexed()
+	defer st.closeUses()
+	defer st.closeSymbols()
 	ctx, cancel := st.untilGone()
 	defer cancel()
 	start := time.Now()
@@ -689,6 +827,19 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 			s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head uses warm-up")
 			return nil
 		})
+	}
+	st.closeUses()
+	// The fix commits of each head, which the security rows of explain_symbol look up.
+	for _, r := range repos {
+		if err := s.withHeavy(ctx, func() error { return keepFixes(ctx, r) }); err != nil && ctx.Err() == nil {
+			s.logger.Debug().Err(err).Str("repo", r.Row.RepoID).Msg("source: fix commits not kept")
+		}
+	}
+	st.closeSymbols()
+	for _, r := range repos {
+		if err := s.withHeavy(ctx, func() error { return keepHead(ctx, r) }); err != nil && ctx.Err() == nil {
+			s.logger.Debug().Err(err).Str("repo", r.Row.RepoID).Msg("source: tables of the head not kept")
+		}
 	}
 	// At most one warm-up per core runs at once, not one per repository (#1090), and each
 	// holds the heavy slot: a walk of a large history beside the security warm and the index
@@ -778,6 +929,82 @@ func (st *state) closeIndexed() {
 	if st.indexed != nil {
 		st.indexedOnce.Do(func() { close(st.indexed) })
 	}
+}
+
+// closeUses marks the background build of who uses which name as over, done or not.
+func (st *state) closeUses() {
+	if st.uses != nil {
+		st.usesOnce.Do(func() { close(st.uses) })
+	}
+}
+
+// closeSymbols marks what the questions about a symbol read as over, done or not.
+func (st *state) closeSymbols() {
+	if st.symbols != nil {
+		st.symbolsOnce.Do(func() { close(st.symbols) })
+	}
+}
+
+// usesFirst is how long after the heads are ready (Warmed) the security work waits for the uses index, which can only
+// be built then. A lake of 11 repositories had the index 12 s after a start, 3 s of them behind the security work
+// (2026-12-30).
+const usesFirst = 15 * time.Second
+
+// waitSymbols waits until the questions about a symbol have what they read. It is false when st was replaced or
+// the server ends first. A state that took the uses index over from the one before does not wait: its
+// questions are quick already. Nor does any state wait once usesFirst is over: manifests that come faster than
+// the index is built, or a long call on the state before, would keep the security work away for good. A server that
+// found no lake at its start counts from then, so its first lake mostly does not wait.
+func (s *Server) waitSymbols(st *state) bool {
+	select {
+	case <-s.warmed:
+	default:
+		return true // the heads were never ready
+	}
+	left := s.usesFirst - time.Since(s.warmedAt)
+	if left <= 0 || !slices.ContainsFunc(st.reposOf(), func(r *query.Repo) bool { return !r.UsesReady() }) {
+		return true
+	}
+	start := time.Now()
+	limit := time.NewTimer(left)
+	defer limit.Stop()
+	select {
+	case <-limit.C:
+		s.logger.Debug().Int64("manifest_seq", st.seq).Dur("waited", time.Since(start)).Msg("source: security before the head uses")
+		return true
+	case <-st.symbols:
+		s.logger.Debug().Int64("manifest_seq", st.seq).Dur("waited", time.Since(start)).Msg("source: security after the head uses")
+		return true
+	case <-st.gone:
+	case <-s.ctx.Done():
+	}
+	return false
+}
+
+// usesWait is the longest a question that lacked memory waits for the index of who uses which name.
+const usesWait = 10 * time.Second
+
+// waitUses is for a question about r that lacked memory: before the index of who uses which name is
+// there it reads whole tables. It says whether to ask again, after the build has ended; else err is
+// what to answer, stillReading when the build goes on after limit or a newer state took its place.
+func (s *Server) waitUses(ctx context.Context, st *state, r *query.Repo, limit time.Duration, lack error) (again bool, err error) {
+	if !s.warming.Load() || st.uses == nil || r.UsesReady() {
+		return false, lack
+	}
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case <-st.uses:
+		if r.UsesReady() {
+			return true, nil
+		}
+		return false, lack // the build failed: a wait changes nothing
+	case <-st.gone:
+	case <-t.C:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	return false, stillReading("who uses which name in " + r.Row.DisplayName)
 }
 
 // retire waits for the calls on the state, then closes its engine and lake.
@@ -1003,7 +1230,9 @@ func (s *Server) holdersOfPath(ctx context.Context, st *state, path string) ([]s
 // symbol name, sorted: of container when it is set (a Type, or the pkg of pkg.Func, which
 // also names a plain function in a directory named pkg when inDir), any container when not.
 // It reads the lake-wide symbol search, so it is as fast as source_search, and it is kept
-// as holdersOfPath is, for the repositories' snapshots.
+// as holdersOfPath is, for the repositories' snapshots, unless a repository could not be read. Then the
+// caller is told to ask again, with the name of the one repository found, if it is one: nobody is given it as the
+// only one. Several found are named as always.
 func (s *Server) holdersOfName(ctx context.Context, st *state, name, container string, inDir bool) ([]string, error) {
 	key := "names\x00" + st.snaps + "\x00" + container + "\x00" + strconv.FormatBool(inDir) + "\x00" + name
 	if ids, ok := s.kept.get(key); ok {
@@ -1026,15 +1255,17 @@ func (s *Server) holdersOfName(ctx context.Context, st *state, name, container s
 	}
 	var ps []part
 	for _, w := range words {
-		got, err := s.searchParts(ctx, st, repos, "", w,
-			[]sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_SYMBOL}, 50, grepBudget, tm)
+		got, err := s.searchParts(ctx, st, repos, "", w, "",
+			[]sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_SYMBOL}, 50, grepBudget, nil, tm)
 		if err != nil {
 			return nil, err
 		}
 		ps = append(ps, got...)
 	}
 	var ids []string
+	short := false // a repository could not be read, so it may define the name too
 	for _, p := range ps {
+		short = short || p.short
 		for _, f := range p.hits {
 			h := f.hit.GetSymbol()
 			if h == nil || h.GetName() != name {
@@ -1050,7 +1281,14 @@ func (s *Server) holdersOfName(ctx context.Context, st *state, name, container s
 	}
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	s.kept.add(key, ids)
+	switch {
+	case !short:
+		s.kept.add(key, ids)
+	case len(ids) == 0:
+		return nil, askAgain("not every repository could be read, and none of the others defines this name; ask again, or name the repository")
+	case len(ids) == 1: // it may be the wrong one: the repository not read can define the name too
+		return nil, askAgain("not every repository could be read; of the others only " + st.repos[ids[0]].Row.DisplayName + " defines this name: name it as the repository to read it there, or ask again")
+	}
 	return ids, nil
 }
 
@@ -1059,6 +1297,20 @@ func (s *Server) holdersOfName(ctx context.Context, st *state, name, container s
 // status every call of the gateway answers with; src/queryservice answers with the same
 // codes (PublicStatusOf).
 func StatusOf(err error) error {
+	st := statusOf(err)
+	if errors.Is(st, errLackMemory) && !isStatus(err) {
+		log.Warn().Err(err).Msg("source: the engine had no memory left")
+	}
+	return st
+}
+
+// errLackMemory is the engine's lack of memory for a caller: its own words name limits and settings no caller can
+// change, so they go to the log. It stays Internal, as a write may have taken effect before the read that failed;
+// ResourceExhausted would say that nothing was changed (RFC 0049, A2). A call that only reads answers errQueryMemory.
+var errLackMemory = status.Error(codes.Internal, "the gateway ran out of memory before it could answer")
+
+// statusOf is StatusOf for a caller that logs the cause itself.
+func statusOf(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -1095,6 +1347,8 @@ func StatusOf(err error) error {
 		return status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return status.FromContextError(err).Err()
+	case lacksMemory(err):
+		return errLackMemory
 	}
 	return status.Error(codes.Internal, err.Error())
 }
@@ -1164,7 +1418,7 @@ func commitArg(ctx context.Context, r *query.Repo, commit string) (git.OID, erro
 // error and can name a lake path, gets a fixed message. The other codes keep their text,
 // which is the engine's own account of a refused query. The caller logs the cause.
 func PublicStatusOf(err error) error {
-	st := StatusOf(err)
+	st := statusOf(err)
 	if status.Code(st) == codes.Internal {
 		return status.Error(codes.Internal, "the query failed inside the service")
 	}

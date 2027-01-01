@@ -7414,8 +7414,10 @@ func (x *GetUpkeepResponse) GetAsOf() *timestamppb.Timestamp {
 // SearchRequest is the input of Search.
 type SearchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The words to find, separated by spaces, ignoring case. Every word must match. An empty
-	// text finds nothing.
+	// The words to find, separated by spaces, ignoring case. Every word must match. A |
+	// (also written \|) with a letter, digit or _ on both sides means or: foo|bar finds
+	// either. Any other | is ordinary text, as in ||, |x| and a | b. An empty text finds
+	// nothing.
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	// The repository id or name. Empty searches every repository of the lake.
 	Repo string `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
@@ -7431,7 +7433,11 @@ type SearchRequest struct {
 	// A commit id, branch or tag to search at, as in GetFile; empty and HEAD are the default
 	// branch head. Needs one repository: repo, or a commit id only one repository holds. A
 	// search at another commit than the head reads the lake and git grep, not the indexes.
-	Commit        string `protobuf:"bytes,6,opt,name=commit,proto3" json:"commit,omitempty"`
+	Commit string `protobuf:"bytes,6,opt,name=commit,proto3" json:"commit,omitempty"`
+	// A file or folder of the repository (no leading slash) to search in: files, symbols and
+	// code under it. Empty searches everything. Commits and people have no path: without
+	// kinds they are left out, asked for they are refused.
+	Path          string `protobuf:"bytes,7,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7508,11 +7514,20 @@ func (x *SearchRequest) GetCommit() string {
 	return ""
 }
 
+func (x *SearchRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
 // SearchResponse is the output of Search.
 type SearchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One group per kind asked for, in the order of SearchKind.
-	Groups        []*SearchGroup `protobuf:"bytes,1,rep,name=groups,proto3" json:"groups,omitempty"`
+	Groups []*SearchGroup `protobuf:"bytes,1,rep,name=groups,proto3" json:"groups,omitempty"`
+	// How the text was read, set only when a | was read as or: "foo or bar".
+	ReadAs        string `protobuf:"bytes,2,opt,name=read_as,json=readAs,proto3" json:"read_as,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7554,6 +7569,13 @@ func (x *SearchResponse) GetGroups() []*SearchGroup {
 	return nil
 }
 
+func (x *SearchResponse) GetReadAs() string {
+	if x != nil {
+		return x.ReadAs
+	}
+	return ""
+}
+
 // SearchGroup is the hits of one kind.
 type SearchGroup struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -7565,11 +7587,11 @@ type SearchGroup struct {
 	// There are more hits than total counts: the search stopped at its limit or, when
 	// partial is set, ran out of time.
 	More bool `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
-	// The search of code ran out of time in at least one repository, so total and the hits
-	// cover only what it read in time, and 0 hits does not mean the text is not there.
-	// Ask again with a longer timeout, or use RunQuery over blob_contents.
+	// The search of code ran out of time in at least one repository, or a repository could not
+	// be read, so total and the hits cover only what was read, and 0 hits does not mean the text
+	// is not there. Ask again, with a longer timeout, or use RunQuery over blob_contents.
 	Partial bool `protobuf:"varint,5,opt,name=partial,proto3" json:"partial,omitempty"`
-	// The repositories whose search ran out of time: each by its display name, or by its id
+	// The repositories whose search ran out of time or failed: each by its display name, or by its id
 	// when another repository is shown by the same name.
 	PartialRepos []string `protobuf:"bytes,6,rep,name=partial_repos,json=partialRepos,proto3" json:"partial_repos,omitempty"`
 	// The first hits, best first. A name is ranked by how the text matches it: the whole
@@ -10474,16 +10496,18 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"monthsIdle\x12<\n" +
 	"\x0eactive_authors\x18\x03 \x03(\v2\x15.ahto.source.v1.OwnerR\ractiveAuthors\x12\x18\n" +
 	"\aauthors\x18\x04 \x01(\x05R\aauthors\x12/\n" +
-	"\x05as_of\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04asOf\"\xd1\x01\n" +
+	"\x05as_of\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04asOf\"\xe5\x01\n" +
 	"\rSearchRequest\x12\x17\n" +
 	"\x04text\x18\x01 \x01(\tB\x03\xe0A\x02R\x04text\x12\x12\n" +
 	"\x04repo\x18\x02 \x01(\tR\x04repo\x120\n" +
 	"\x05kinds\x18\x03 \x03(\x0e2\x1a.ahto.source.v1.SearchKindR\x05kinds\x12\x14\n" +
 	"\x05limit\x18\x04 \x01(\x05R\x05limit\x123\n" +
 	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x12\x16\n" +
-	"\x06commit\x18\x06 \x01(\tR\x06commit\"E\n" +
+	"\x06commit\x18\x06 \x01(\tR\x06commit\x12\x12\n" +
+	"\x04path\x18\a \x01(\tR\x04path\"^\n" +
 	"\x0eSearchResponse\x123\n" +
-	"\x06groups\x18\x01 \x03(\v2\x1b.ahto.source.v1.SearchGroupR\x06groups\"\xd5\x01\n" +
+	"\x06groups\x18\x01 \x03(\v2\x1b.ahto.source.v1.SearchGroupR\x06groups\x12\x17\n" +
+	"\aread_as\x18\x02 \x01(\tR\x06readAs\"\xd5\x01\n" +
 	"\vSearchGroup\x12.\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1a.ahto.source.v1.SearchKindR\x04kind\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\x03R\x05total\x12\x12\n" +

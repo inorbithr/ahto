@@ -9,10 +9,11 @@ pub struct Monitor {
     /// At most 64 characters, unique.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
-    /// HTTP or TCP.
+    /// HTTP, TCP or gRPC.
     #[prost(enumeration="MonitorKind", tag="3")]
     pub kind: i32,
-    /// http: a URL with no user, query or fragment; tcp: host:port. Empty for a caller who
+    /// http: a URL with no user, query or fragment; tcp: host:port; grpc: grpc://host:port, or
+    /// grpcs:// with TLS, and /name behind it to ask for one service. Empty for a caller who
     /// may not read settings on a public gateway.
     #[prost(string, tag="4")]
     pub target: ::prost::alloc::string::String,
@@ -54,8 +55,7 @@ pub struct Monitor {
     #[prost(bool, tag="16")]
     pub removable: bool,
     /// Who added it: the person the gateway authorized, empty when identity is off or a
-    /// config file defines it. There is no edit, so this is also who last changed it. Shown
-    /// like target: to an admin on a public gateway. Set by the gateway; ignored on add.
+    /// config file defines it. UpdateMonitor leaves it. Shown like target: to an admin on a public gateway. Set by the gateway; ignored on add.
     #[prost(string, tag="17")]
     pub created_by: ::prost::alloc::string::String,
 }
@@ -149,11 +149,88 @@ pub struct AddMonitorResponse {
     #[prost(message, optional, tag="1")]
     pub monitor: ::core::option::Option<Monitor>,
 }
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct UpdateMonitorRequest {
+    /// The id, or the name.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// The new values of the fields update_mask names. An unset one goes back to its default.
+    #[prost(message, optional, tag="2")]
+    pub monitor: ::core::option::Option<Monitor>,
+    /// The fields to change: name, target, interval_secs, timeout_ms, expect_status, max_ms,
+    /// fail_after, private, paused, tags.
+    #[prost(message, optional, tag="3")]
+    pub update_mask: ::core::option::Option<::pbjson_types::FieldMask>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct UpdateMonitorResponse {
+    /// The monitor as it is now.
+    #[prost(message, optional, tag="1")]
+    pub monitor: ::core::option::Option<Monitor>,
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RunOnceRequest {
     /// The id, or the name.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
+    /// Answer the time of the check in parts too.
+    #[prost(bool, tag="2")]
+    pub parts: bool,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetLastFailureRequest {
+    /// The id, or the name.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetLastFailureResponse {
+    /// Not set when no check has failed since the monitor was added or changed, or since ahto
+    /// started.
+    #[prost(message, optional, tag="1")]
+    pub failure: ::core::option::Option<LastFailure>,
+}
+/// LastFailure is the last failed check of a monitor.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LastFailure {
+    #[prost(message, optional, tag="1")]
+    pub at: ::core::option::Option<::pbjson_types::Timestamp>,
+    #[prost(enumeration="ErrorClass", tag="2")]
+    pub error_class: i32,
+    #[prost(uint32, tag="3")]
+    pub latency_ms: u32,
+    /// The whole HTTP status, 0 when there was none.
+    #[prost(uint32, tag="4")]
+    pub http_status: u32,
+    /// The name of the gRPC code or of the health status, such as Unimplemented or NOT_SERVING;
+    /// empty when the server gave none. The server's own words are not kept.
+    #[prost(string, tag="5")]
+    pub grpc_status: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="6")]
+    pub parts: ::core::option::Option<Parts>,
+    /// What the server said, at most 512 bytes on one line: plain text, JSON or XML, and of an
+    /// HTML page its title. Empty when there is none or it may not be shown.
+    #[prost(string, tag="7")]
+    pub text: ::prost::alloc::string::String,
+}
+/// Parts is the time of one check in parts, in milliseconds. A part that did not happen is 0,
+/// and one that did not end lasts until the check gave up. A TCP check has no tls, wait and
+/// receive, a gRPC check no receive.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Parts {
+    /// Until the name had an address.
+    #[prost(uint32, tag="1")]
+    pub dns_ms: u32,
+    #[prost(uint32, tag="2")]
+    pub connect_ms: u32,
+    #[prost(uint32, tag="3")]
+    pub tls_ms: u32,
+    /// From the request to the first byte of the answer.
+    #[prost(uint32, tag="4")]
+    pub wait_ms: u32,
+    /// From the first byte to the last one the check read.
+    #[prost(uint32, tag="5")]
+    pub receive_ms: u32,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RunOnceResponse {
@@ -163,17 +240,26 @@ pub struct RunOnceResponse {
     /// The monitor after the run: its health may have changed.
     #[prost(message, optional, tag="2")]
     pub monitor: ::core::option::Option<Monitor>,
+    /// Set when the request asked for it.
+    #[prost(message, optional, tag="3")]
+    pub parts: ::core::option::Option<Parts>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct TestMonitorRequest {
     /// As AddMonitor takes it; id, health and created_by are ignored.
     #[prost(message, optional, tag="1")]
     pub monitor: ::core::option::Option<Monitor>,
+    /// Answer the time of the check in parts too.
+    #[prost(bool, tag="2")]
+    pub parts: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TestMonitorResponse {
     #[prost(message, optional, tag="1")]
     pub run: ::core::option::Option<Run>,
+    /// Set when the request asked for it.
+    #[prost(message, optional, tag="2")]
+    pub parts: ::core::option::Option<Parts>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoveMonitorRequest {
@@ -234,7 +320,8 @@ pub mod watch_monitors_response {
         /// A monitor was added.
         #[prost(message, tag="3")]
         Added(super::Monitor),
-        /// A monitor's health moved (after a run, which a run event also carries).
+        /// A monitor's health moved (after a run, which a run event also carries), or
+        /// UpdateMonitor changed it.
         #[prost(message, tag="4")]
         Changed(super::Monitor),
         /// The id of a monitor that was removed.
@@ -309,6 +396,9 @@ pub enum MonitorKind {
     Http = 1,
     /// A connect to host:port, closed at once.
     Tcp = 2,
+    /// The standard gRPC health call, grpc.health.v1.Health/Check. It passes when the answer
+    /// is SERVING.
+    Grpc = 3,
 }
 impl MonitorKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -320,6 +410,7 @@ impl MonitorKind {
             Self::Unspecified => "MONITOR_KIND_UNSPECIFIED",
             Self::Http => "MONITOR_KIND_HTTP",
             Self::Tcp => "MONITOR_KIND_TCP",
+            Self::Grpc => "MONITOR_KIND_GRPC",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -328,6 +419,7 @@ impl MonitorKind {
             "MONITOR_KIND_UNSPECIFIED" => Some(Self::Unspecified),
             "MONITOR_KIND_HTTP" => Some(Self::Http),
             "MONITOR_KIND_TCP" => Some(Self::Tcp),
+            "MONITOR_KIND_GRPC" => Some(Self::Grpc),
             _ => None,
         }
     }
@@ -379,7 +471,7 @@ pub enum ErrorClass {
     Refused = 2,
     Timeout = 3,
     Tls = 4,
-    /// The HTTP status was not the expected one.
+    /// The HTTP status was not the expected one, or the gRPC server did not say SERVING.
     Status = 5,
     /// Slower than max_ms.
     Slow = 6,

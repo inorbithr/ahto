@@ -39,6 +39,7 @@ ahto security sources              # the feeds of the last sync and how each wen
 
 A sync downloads the feeds and replaces the advisory tables in one lake run, so a query
 never sees half a sync. It keeps a copy of each download, and `--offline` reads only those.
+The lake is locked only while the copies are read into it, not during the download.
 
 ## Asking about a repository
 
@@ -55,9 +56,23 @@ The status of `posture` is the worst of five checks: findings, risky code, maint
 advisory data. Any check at risk or to watch makes it "Needs attention", and the line names the check
 that does (for example `Ownership: One person`). Ownership is a watch when one person made half of the
 commits of those who changed the repository in the last 12 months (bus factor 1). When every check that ran is
-good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". The web app's badge
+good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". While a
+lock file of the product cannot be read, the findings check is not good and says how many were not read. The web app's badge
 and the CLI both show the one answer the gateway computes (`status`, `status_check` and `checks` of
 `GET /v1/security/posture`); `-o json` prints the same fields.
+
+Manifests and lock files have limits. One that is over a limit is listed with the reason and is not
+counted; the others are read as before.
+
+| Limit | Value |
+|---|---|
+| Size of a lock file | 8 MB; 4 MB for `pnpm-lock.yaml` |
+| Size of a project file, a `go.mod`, a file of pins or a policy file | 1 MB; 8 MB for `package.json` and `composer.json` |
+| All of them in one commit | 64 MB and 1,000,000 packages |
+| Keys of one table in TOML or YAML | about 22,000, fewer when they are longer than 64 bytes |
+| Values and separators in one file | 750,000 in YAML, 1,500,000 in TOML |
+| Values read through references (`*name`) in a YAML file | 50,000 |
+| Commits read for callers at one time | a few; the others wait up to 30 seconds, then the answer says to try again |
 
 `posture`, `deps` and `findings` take `--repo` (optional when the lake holds one repository)
 and `--at` (`HEAD`, a ref, or a commit or tag id). `deps` reads the manifests and lockfiles
@@ -97,6 +112,34 @@ one finding, and it counts when any record's range holds the pinned version. The
 which record matched and where the ranges disagree (for example `introduced 0, last_affected
 0.20.0` against `introduced 0`).
 
+## Development-only packages
+
+Where the project's own lock file marks a package as for development only, its findings have a
+count of their own, always shown: "49 findings counted: 3 critical, ...; 12 more in development
+tools (3 critical, 9 high)". The grade, the status and the worst finding go by the shipped ones.
+
+| File | Mark |
+|---|---|
+| `package-lock.json`, `npm-shrinkwrap.json` | `dev`; `devOptional` counts as shipped |
+| `pnpm-lock.yaml` versions 5 and 6 | `dev: true`; version 9 has none |
+| `composer.lock` | `packages-dev` |
+| `Pipfile.lock` | `develop` |
+| `poetry.lock` | no group but `dev`; category `dev` where there are no groups |
+
+`yarn.lock`, `uv.lock`, `Cargo.lock`, `go.mod`, `Gemfile.lock` and requirements files have no
+mark that ahto reads: all their packages count as shipped. A path or a file name is never a mark.
+
+The project file beside the lock file decides over a mark: a package that `package.json`,
+`pyproject.toml`, `Pipfile` or `composer.json` names as shipped, or pnpm's own list of
+dependencies, is shipped. So is a package whose mark cannot be read. What a shipped package needs
+in turn is taken from the lock file's marks, which the package manager writes.
+
+- A package (ecosystem, name, version) used both ways, in one lock file or several, is shipped.
+- A known-exploited finding (KEV) and a malicious package (`MAL-` id) count in full.
+- The findings stay in the default list, marked `development`. The total, the severities, `kev`,
+  `fixable` and the facets do not hold them; `development` and `development_by_severity` do.
+  A package's `development_findings` is its part of `findings`.
+
 ## Rust: notices and the project's own ignore list
 
 Two kinds of dependency finding are set aside as well: listed with `findings --aside`, counted
@@ -130,9 +173,9 @@ files are looked for under `ci`, `scripts`, `.github`, `.ci`, `.circleci` and `.
   `.ahto/security.vex.yaml` does lapse). An advisory on the KEV list is never set aside.
 - A `deny.toml` entry with `allow`, or with a date `expiry` that is past or not a date, is not
   applied.
-- The status reason and the posture check name the worst severity of what was accepted, also
-  when nothing else is left to count: "6 accepted by the project's own list, the worst medium,
-  listed, not counted" ("severity unknown" when none is rated).
+- The status reason and the posture check say how many of each severity were accepted, also
+  when nothing else is left to count: "6 accepted by the project's own list (4 medium, 2 not
+  rated), listed, not counted".
 - An accepted finding rated `high` or `critical` is also in the default list, on the API, in the
   stream, the CLI and the web app, marked `accepted_by_project` with the reason, because a
   project can lower its own count by adding a line to its list. It is in no count: not the

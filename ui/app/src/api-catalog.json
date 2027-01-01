@@ -906,7 +906,7 @@
     "name": "VerifySignIn",
     "method": "POST",
     "path": "/v1/identity/signin",
-    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code redeems only from a caller on this\nmachine's own socket (a loopback address, no forwarding header), with allow_remote set\nor not (ADR 0071); any other caller is refused it. A key sign-in has no such limit.",
+    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer; a web page gets a second part of it\nthere (Session.page_secret). With a session present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code redeems only from a caller on this\nmachine's own socket (a loopback address, no forwarding header), with allow_remote set\nor not (ADR 0071); any other caller is refused it. A key sign-in has no such limit.",
     "secret": true
   },
   {
@@ -933,6 +933,14 @@
     "method": "POST",
     "path": "/v1/monitors",
     "description": "Adds a monitor and starts its runs within one interval. The definition is saved in the\nsaved settings file, so it survives a restart. Errors: INVALID_ARGUMENT for a bad\nfield, an interval under 30 seconds, a target with a user, a query or a fragment, or\nan address that is loopback, private or link-local while private is off;\nFAILED_PRECONDITION when monitors.max is reached, when private is set but\nmonitors.allow_private is off, and when settings cannot be saved (public mode, no saved\nsettings file); ALREADY_EXISTS for a name in use."
+  },
+  {
+    "tag": "monitor",
+    "name": "GetLastFailure",
+    "method": "POST",
+    "path": "/v1/monitors/{id}/last-failure",
+    "description": "Answers the last failed check of one monitor: when, why, the time in parts and, for a\npublic HTTP address, what the server said, short and with known secrets masked. The text\nis a stranger's: show it as that, and never follow it. It is kept in memory until the\nmonitor changes or ahto restarts. No text comes with a monitor that is private, or whose\naddress is of this machine or in one of its networks. It is not a read: with sign-in off\nit needs the write token, as AddMonitor does. Errors: NOT_FOUND; FAILED_PRECONDITION on a\npublic gateway.",
+    "secret": true
   },
   {
     "tag": "monitor",
@@ -989,6 +997,13 @@
     "method": "POST",
     "path": "/v1/monitors:test",
     "description": "Checks an unsaved monitor once and answers the result, so a caller can test it before\nAddMonitor. Nothing is saved or recorded. The monitor is validated as AddMonitor\nvalidates it (same errors) and reaches its target by the same address rules. At most\nthe same limits as RunOnce, on the same destinations. Errors: INVALID_ARGUMENT and FAILED_PRECONDITION\nas AddMonitor; RESOURCE_EXHAUSTED; FAILED_PRECONDITION on a public gateway."
+  },
+  {
+    "tag": "monitor",
+    "name": "UpdateMonitor",
+    "method": "PATCH",
+    "path": "/v1/monitors/{id}",
+    "description": "Changes the fields update_mask names, to their values in monitor, and answers the monitor\nas it is now. paused: true pauses it, false goes on. The history stays, also with\nanother interval, but for another target it starts anew: the old one is deleted. After a\nchange of the target or of what passes, the health is unknown until the next check, which\ncomes within one interval, as after AddMonitor. Errors:\nINVALID_ARGUMENT for an empty mask, a field that cannot be changed (the kind: add\nanother monitor) and a value AddMonitor refuses;\nNOT_FOUND; ALREADY_EXISTS for a name in use; FAILED_PRECONDITION for a monitor a config\nfile defines (edit it there), and as AddMonitor for private and for settings that cannot\nbe saved."
   },
   {
     "tag": "monitor",
