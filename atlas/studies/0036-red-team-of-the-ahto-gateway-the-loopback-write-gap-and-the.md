@@ -760,6 +760,68 @@ do not count (`TestReviewedNote`, with the shape of markdown.tsx:185). The reaso
 `aside_reason` (security.proto field 25, `query.Finding.AsideReason`, set from `Hit.Reason`), so the API answer
 carries it (`TestAsideReason`).
 
+## Red team (2027-01-01): one file of a repository, or one reader, could use up the gateway's memory (GHSA-g66f-97w6-j6r9, GHSA-wgx2-wf67-m58q)
+
+Diagram: art-fdfd61cd0aae06bbe102 (artifacts/diagrams/limits-for-one-file-of-a-repository.json, of RFC 0004)
+
+**What was believed.** Since the limit on parser work (study 0148) and the walk after it (the section of 2026-12-23),
+one file costs about what its size allows. Reads have limits for the items they return, so one caller cannot take
+much either.
+
+**Method.** Reading of the way from a file to its rows, and from a call to its answer, by the red team,
+the blue team and the Engineer. Then runs of 0.2.20 and of each candidate in throwaway processes and containers with the memory
+of our default container. Two attackers were assumed: somebody who can push to a branch or a tag of a repository that
+a gateway reads, or whose change is merged there; and somebody who can read from a gateway, which in public mode is
+everybody who reaches it. No shared gateway was used.
+
+**Result.** Both beliefs were wrong.
+
+- **A file could end the whole gateway (High, `AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N`, 8.2).** The
+  limit counted the parser's work. It did not count how deep a source may be nested, what the parser holds in memory,
+  or the rows made of one file; and a file that ran into it was not always given up cleanly. The readers of lock and
+  project files had no limit for size, for keys or for nesting. A gateway that had such a file at the head of a
+  branch ended again after each start, because it reads the heads by itself. 0.2.20 was run with three such files, a
+  JavaScript file, a Rust file and a `pyproject.toml`, and did so with each.
+- **One reader could take the memory too (High, `AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N`, 8.7).**
+  Several reads held a file, its lines, its syntax tree or its history whole, each caller for itself, with no bound on
+  how many at once. A stream collected into one answer was limited by its items and not by its bytes.
+
+Nothing could be read or changed in either way. The notices name the versions from which each part holds.
+
+**Where we were wrong on the way.** Three corrections are worth more than the findings.
+
+- The first limit we asked for on nesting, 50,000 levels, would have refused a Swift test of our own that is right. It
+  became 130,000: three times the deepest file we found in large public repositories, and with room on the stack.
+- We first wanted to leave the size of lock files for a later release. Runs of the reader showed that a file within
+  every other limit still took gigabytes, so it went into this one.
+- A limit for one file says nothing of several at once. The repair held for each file alone and not for six workers
+  together, so files over 64 KB now take turns by the memory the machine has.
+
+**What was built (#2179, `662ae086`, first released in 0.2.21).** RFC 0004, addition of 2026-12-30, has every limit
+with its reason; `docs/security.md` and `docs/parsing.md` have those a user meets. In short:
+
+- One clock, one count of rows and text, and one bound on the parser's memory for a source file in every language.
+- The size of a lock or project file is asked from git before its content is read, and its keys and values are
+  counted before it is decoded.
+- Large files, syntax trees, blame, history and searches without an index take turns. Who gets no turn is told to try
+  again, and holds nothing meanwhile.
+- The answers of one request share one bound in bytes.
+- A file over a limit is listed with the reason, and the rest of the repository is read.
+
+Of 171,487 real files in 13 languages all give the same rows as before; the slowest took 0.6 s. Tests, among others:
+`TestParseNestedDeep`, `TestDeepStackEnds`, `TestParseHeld`, `TestKeyLimits`, `TestLargeManifests`,
+`TestLargeFilesTakeTurns`, `TestHistoryReadsAreBounded`, `TestRequestAnswersTogether` and `TestGraphQLAnswerSize`.
+
+**Checked after the release.** Every archive and installer of 0.2.21 against its sums and its attestation, and the two
+public notices against the texts we had read. Not read: the inside of the Windows installer.
+
+**What stays.** The limits lower the memory that files and calls take. They do not promise that every push, or any
+number of calls, fits into a gateway with 4 GB or less: keep public mode off there, and read only repositories whose
+writers you trust.
+
+**Lesson.** Ask of each step what it holds, not only how long it takes, and ask it again for as many at once as the
+program allows. And when the thing that fails is read again by itself after a start, a crash is not one crash.
+
 ## Red team (2026-12-30): a page that could be framed, a search that took the engine's memory, and a short text that held a long line
 
 Diagram: art-ca346304e811ad3a9910 (artifacts/diagrams/page-frame-headers.json)
