@@ -375,6 +375,10 @@ func TestDialSkipsClientMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	nd := start(t, s, net)
+	// The expire tick runs the dial loop too, which reads lg and owns tried and skipped: take its
+	// place, so that no run of its own overlaps the ones below, and forget what an earlier run noted.
+	testwait.Eventually(t, "the test takes the dial loop's place", func() bool { return nd.dialing.CompareAndSwap(false, true) })
+	nd.tried, nd.skipped = nil, nil
 	var buf bytes.Buffer
 	nd.lg = zerolog.New(&buf).Level(zerolog.DebugLevel)
 	nd.setDialOK(func(ma.Multiaddr) bool { return true }) // a refused loopback port stands for an unreachable address

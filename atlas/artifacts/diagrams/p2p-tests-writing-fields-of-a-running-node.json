@@ -1,0 +1,140 @@
+{
+  "artifact": "art-5fa4e5ca27c0b7e0b18f",
+  "edges": [
+    {
+      "from": "relayT",
+      "label": "lock, write",
+      "state": "ok",
+      "style": "lease",
+      "to": "nodeMu"
+    },
+    {
+      "from": "admitT",
+      "label": "lock, write",
+      "state": "ok",
+      "style": "lease",
+      "to": "pair"
+    },
+    {
+      "from": "dhtT",
+      "label": "claim, write",
+      "state": "ok",
+      "style": "lease",
+      "to": "claim"
+    },
+    {
+      "from": "loop",
+      "label": "reads under mu",
+      "style": "data",
+      "to": "nodeMu"
+    },
+    {
+      "from": "tick",
+      "label": "settle reads",
+      "style": "data",
+      "to": "pair"
+    },
+    {
+      "from": "tick",
+      "label": "starts",
+      "style": "call",
+      "to": "loop"
+    },
+    {
+      "from": "loop",
+      "label": "skips if claimed",
+      "style": "flow",
+      "to": "claim"
+    }
+  ],
+  "height": 296,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "nat.bootMin, under mu",
+      "h": 60,
+      "id": "relayT",
+      "kind": "test",
+      "name": "relay_test write",
+      "state": "changed",
+      "w": 220,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "pair.now, under mu",
+      "h": 60,
+      "id": "admitT",
+      "kind": "test",
+      "name": "admit test write",
+      "state": "changed",
+      "w": 220,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "claims dialing first",
+      "h": 60,
+      "id": "dhtT",
+      "kind": "test",
+      "name": "dht_test writes",
+      "state": "changed",
+      "w": 220,
+      "x": 20,
+      "y": 220
+    },
+    {
+      "detail": "bootMin, guarded by mu",
+      "h": 60,
+      "id": "nodeMu",
+      "kind": "app",
+      "name": "Node",
+      "w": 220,
+      "x": 340,
+      "y": 20
+    },
+    {
+      "detail": "now, read under mu",
+      "h": 60,
+      "id": "pair",
+      "kind": "app",
+      "name": "pairing",
+      "w": 220,
+      "x": 340,
+      "y": 120
+    },
+    {
+      "detail": "lg, tried, skipped",
+      "h": 60,
+      "id": "claim",
+      "kind": "app",
+      "name": "Node",
+      "w": 220,
+      "x": 340,
+      "y": 220
+    },
+    {
+      "detail": "dht.go:248",
+      "h": 60,
+      "id": "loop",
+      "kind": "gateway",
+      "name": "dial loop",
+      "w": 200,
+      "x": 660,
+      "y": 60
+    },
+    {
+      "detail": "every 30 s",
+      "h": 60,
+      "id": "tick",
+      "kind": "gateway",
+      "name": "expire tick",
+      "w": 200,
+      "x": 660,
+      "y": 180
+    }
+  ],
+  "text": "relay_test write (nat.bootMin, under mu) (changed)\nadmit test write (pair.now, under mu) (changed)\ndht_test writes (claims dialing first) (changed)\nNode (bootMin, guarded by mu)\npairing (now, read under mu)\nNode (lg, tried, skipped)\ndial loop (dht.go:248)\nexpire tick (every 30 s)\nrelay_test write → Node: lock, write (ok)\nadmit test write → pairing: lock, write (ok)\ndht_test writes → Node: claim, write (ok)\ndial loop → Node: reads under mu\nexpire tick → pairing: settle reads\nexpire tick → dial loop: starts\ndial loop → Node: skips if claimed",
+  "title": "p2p tests writing fields of a running node",
+  "width": 876
+}
