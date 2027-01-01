@@ -1,0 +1,90 @@
+{
+  "artifact": "art-47b58a0889efeff56306",
+  "edges": [
+    {
+      "from": "caller",
+      "label": "call",
+      "style": "call",
+      "to": "invoke"
+    },
+    {
+      "from": "times",
+      "label": "time by method",
+      "state": "new",
+      "style": "data",
+      "to": "invoke"
+    },
+    {
+      "from": "invoke",
+      "label": "at most 65 s",
+      "state": "changed",
+      "style": "flow",
+      "to": "query"
+    },
+    {
+      "from": "invoke",
+      "label": "at most 30 s",
+      "style": "flow",
+      "to": "other"
+    }
+  ],
+  "height": 320,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "asks for a timeout, at most 60 s",
+      "h": 64,
+      "id": "caller",
+      "kind": "app",
+      "name": "Caller",
+      "w": 200,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "the one place a call gets its time",
+      "h": 64,
+      "id": "invoke",
+      "kind": "gateway",
+      "name": "Gateway: Invoke",
+      "state": "changed",
+      "w": 220,
+      "x": 300,
+      "y": 120
+    },
+    {
+      "detail": "RunQuery: 60 s and 5 s more",
+      "h": 64,
+      "id": "times",
+      "kind": "key",
+      "name": "Local.Times",
+      "state": "new",
+      "w": 220,
+      "x": 300,
+      "y": 240
+    },
+    {
+      "detail": "ends at the asked time, 10 s when none",
+      "h": 64,
+      "id": "query",
+      "kind": "agent",
+      "name": "RunQuery",
+      "w": 240,
+      "x": 620,
+      "y": 40
+    },
+    {
+      "detail": "30 s, as before",
+      "h": 64,
+      "id": "other",
+      "kind": "agent",
+      "name": "Every other call",
+      "w": 240,
+      "x": 620,
+      "y": 200
+    }
+  ],
+  "text": "Caller (asks for a timeout, at most 60 s)\nGateway: Invoke (the one place a call gets its time) (changed)\nLocal.Times (RunQuery: 60 s and 5 s more) (new)\nRunQuery (ends at the asked time, 10 s when none)\nEvery other call (30 s, as before)\nCaller → Gateway: Invoke: call\nLocal.Times → Gateway: Invoke: time by method (new)\nGateway: Invoke → RunQuery: at most 65 s (changed)\nGateway: Invoke → Every other call: at most 30 s",
+  "title": "The time one call may take in the gateway",
+  "width": 876
+}

@@ -45,7 +45,7 @@ func (s *Service) Local() (protocol.Local, error) {
 	if err != nil {
 		return protocol.Local{}, err
 	}
-	return protocol.Local{Name: Name, Desc: &sourcev1.SourceService_ServiceDesc, Impl: s, Files: files}, nil
+	return protocol.Local{Name: Name, Desc: &sourcev1.SourceService_ServiceDesc, Impl: s, Files: files, Times: selectlimits.CallTimes()}, nil
 }
 
 // Surfaces is the Arrow surface, which replaces none of the others.

@@ -36,6 +36,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/selectlimits"
 	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
@@ -300,7 +301,7 @@ func (s *Server) Local() (protocol.Local, error) {
 	if err != nil {
 		return protocol.Local{}, err
 	}
-	return protocol.Local{Name: Name, Desc: &sourcev1.SourceService_ServiceDesc, Impl: s, Files: files}, nil
+	return protocol.Local{Name: Name, Desc: &sourcev1.SourceService_ServiceDesc, Impl: s, Files: files, Times: selectlimits.CallTimes()}, nil
 }
 
 // Surfaces are /raw/v1/ and the REST surface with the immutable cache headers.

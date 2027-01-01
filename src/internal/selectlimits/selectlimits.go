@@ -18,6 +18,12 @@ const (
 	MaxTime     = 60 * time.Second
 )
 
+// CallTimes are the gateway's times (protocol.Local.Times) of the calls that end at the timeout their caller asks for: the
+// longest one, and a little for the answer. The usual time of a call is shorter than MaxTime (#2188).
+func CallTimes() map[string]time.Duration {
+	return map[string]time.Duration{"RunQuery": MaxTime + 5*time.Second}
+}
+
 // MaxQueryBytes is the largest SQL a query route reads from a POST body.
 const MaxQueryBytes = 1 << 20
 

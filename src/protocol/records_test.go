@@ -716,30 +716,37 @@ func TestStuckRecordWriteEndsAtItsBound(t *testing.T) {
 }
 
 // BenchmarkInvoke is one unary call through Gateway.Invoke, unkeyed and keyed, as a client the call
-// limiter counts by address ("limited") and, on a gateway that names testers, by person ("tester").
+// limiter counts by address ("limited") and, on a gateway that names testers, by person ("tester"), and a method with a time of its
+// own ("timed").
 func BenchmarkInvoke(b *testing.B) {
 	var runs atomic.Int32
 	var set Settings
 	set.Limits.Idempotency.MaxKeys, set.Limits.Idempotency.MaxKeysPerCaller = 1<<30, 1<<30
 	set.Limits.Calls = Rate{PerSecond: 1e9, Burst: 1 << 30}
 	set.Limits.Global = Rate{Off: true}
-	g, err := New(b.Context(), set, Options{Local: []Local{echoCounting(b, "echo", &runs)}, Version: "test", Environment: "development", Logger: zerolog.Nop()})
+	timed := echoGated(b, "timed", &runs, nil, "timed")
+	timed.Times = map[string]time.Duration{"Say": DefaultTimeout}
+	g, err := New(b.Context(), set, Options{Local: []Local{echoCounting(b, "echo", &runs), timed}, Version: "test", Environment: "development", Logger: zerolog.Nop()})
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.Cleanup(g.Close)
-	rpc, ok := g.Lookup("echo.Say")
-	if !ok {
-		b.Fatal("echo.Say not found")
-	}
-	req := sayMsg(rpc, "a")
 	var seq atomic.Int64
 	for _, c := range []struct {
 		name           string
 		keyed          bool
 		client, tester string
-	}{{"unkeyed", false, "", ""}, {"keyed", true, "", ""}, {"limited", false, "203.0.113.1", ""}, {"tester", false, "203.0.113.1", "alice"}} {
+	}{{"unkeyed", false, "", ""}, {"keyed", true, "", ""}, {"limited", false, "203.0.113.1", ""}, {"tester", false, "203.0.113.1", "alice"}, {"timed", false, "", ""}} {
 		b.Run(c.name, func(b *testing.B) {
+			name := "echo.Say"
+			if c.name == "timed" {
+				name = "timed.Say"
+			}
+			rpc, ok := g.Lookup(name)
+			if !ok {
+				b.Fatal(name + " not found")
+			}
+			req := sayMsg(rpc, "a")
 			b.ReportAllocs()
 			for b.Loop() {
 				ctx := b.Context()

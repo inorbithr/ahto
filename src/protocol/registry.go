@@ -191,6 +191,8 @@ type Local struct {
 	Files *protoregistry.Files
 	// Timeout bounds one unary call. Zero means DefaultTimeout.
 	Timeout time.Duration
+	// Times are the unary methods of the service, by name, whose calls have a time of their own in place of Timeout.
+	Times map[string]time.Duration
 	// NoTools are methods of the service, by name, that no MCP tool offers to an agent: a person or
 	// a program of theirs calls them.
 	NoTools []string
@@ -237,6 +239,7 @@ type Gateway struct {
 type backend struct {
 	name, address, descriptors string
 	timeout                    time.Duration
+	times                      map[string]time.Duration // Local.Times
 	conn                       *grpc.ClientConn
 	unary                      grpc.ClientConnInterface         // a Local's unary calls: inproc.Direct, in the caller's goroutine
 	local                      []protoreflect.ServiceDescriptor // set for a Local
@@ -623,7 +626,12 @@ func (l Local) backend(pipe *inproc.Pipe) (*backend, error) {
 	if !ok {
 		return nil, errors.New(l.Desc.ServiceName + " is not a service")
 	}
-	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, conn: pipe.Conn, unary: pipe.Direct, local: []protoreflect.ServiceDescriptor{sd}, here: l.ThisMachineOnly, noTools: l.NoTools}
+	for name, t := range l.Times {
+		if m := sd.Methods().ByName(protoreflect.Name(name)); m == nil || m.IsStreamingServer() || m.IsStreamingClient() || t <= 0 {
+			return nil, fmt.Errorf("the time %s of %s: it takes a unary method of %s and a time above 0", t, name, l.Desc.ServiceName)
+		}
+	}
+	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, times: l.Times, conn: pipe.Conn, unary: pipe.Direct, local: []protoreflect.ServiceDescriptor{sd}, here: l.ThisMachineOnly, noTools: l.NoTools}
 	if b.timeout <= 0 {
 		b.timeout = DefaultTimeout
 	}
