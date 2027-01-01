@@ -20,7 +20,7 @@ import { CHIP, useLake } from "./lake.tsx";
 import { dayText, plural } from "../format.ts";
 import { AgentAsk, useAgentAvailability } from "./agent-picker.tsx";
 import { type AskMode, askUsed, modeOf, readMode, writeMode } from "../agents.ts";
-import { Finder, Hits, useFind, useHitKeys, type FinderItem } from "./workbench.tsx";
+import { Finder, Hits, HitsFooter, useFind, useHitKeys, type FinderItem } from "./workbench.tsx";
 import { shortName, type At, type RailItem } from "./shell.tsx";
 
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
@@ -444,7 +444,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
               ) : s.note ? null : (
                 <p className="text-muted-foreground px-3 py-3 text-[13px]">{s.searching ? "Searching…" : `Nothing in the lake matches “${text.trim()}”.`}</p>
               )}
-              <p className="text-muted-foreground border-t px-3 py-1.5 font-mono text-[10.5px]">{footerOf(text, s)}</p>
+              <HitsFooter>{footerOf(text, s)}</HitsFooter>
             </div>
           ) : null}
         </div>

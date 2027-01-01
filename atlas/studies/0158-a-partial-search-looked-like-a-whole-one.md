@@ -45,8 +45,14 @@ cut an answer, or a new reader of it, and no test made an answer partial for the
 **Tests.** `TestSearchTextSaysPartial` (`cli/sourceread_test.go`) and `ui/app/test/search-partial.test.ts`. Both fail
 without the change: the command wrote nothing on the error output, and the box said "Nothing in the lake matches".
 
-**Not proven.** No run against a large lake where the 150 ms limit cuts the search, and no look in a browser. The field
-does not ask again with more time, so the line stays until the words change. A question about commits is offered for three
+**The look in a browser** (2027-01-01, the page on a stub that answers a cut search, Chrome, 390 and 1440 px). Two faults in
+the footer, both repaired: without hits its top border lay on the border of the box, two lines instead of one; and a long
+name without a hyphen was cut off at 390 px (485 px of text in 318). The box on Home and the ⌘K box wrote the same footer
+each for itself; both use `HitsFooter` now (`ui/app/src/views/workbench.tsx`), with no border when it is first, and it
+breaks long names.
+
+**Not proven.** No run against a large lake where the 150 ms limit cuts the search. The field does not ask again with more
+time, so the line stays until the words change. A question about commits is offered for three
 or more letters, so a box without any hit comes only with one or two.
 
 **Left as found.** When the gateway has no search service the field falls back to a file search per repository and takes a
