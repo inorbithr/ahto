@@ -444,6 +444,9 @@ func TestParseNestedDeep(t *testing.T) {
 // through all the items again for each one. Four times the items take about four times as long,
 // on any machine; with such a look they take about sixteen times as long.
 func TestTablesOfManyItems(t *testing.T) {
+	old := parseTime
+	t.Cleanup(func() { parseTime = old })
+	parseTime = 10 * time.Minute // the clock on the wall says nothing here: a busy machine took over 20 s (#2186)
 	const n = 50000
 	for name, c := range map[string]struct {
 		src     func(n int) string

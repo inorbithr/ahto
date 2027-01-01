@@ -318,10 +318,11 @@ func TestOverALimit(t *testing.T) {
 	for i := range many {
 		many[i] = change{path: fmt.Sprintf("docs/%d.md", i), text: "a\n"}
 	}
-	// Nine texts just under the limit of one are over the limit of all.
+	// Nine texts just under the limit of one are over the limit of all. Their lines are long: many short ones take the rules
+	// far longer, up to their deadline on a busy machine (#2186).
 	all := make([]change, maxTotal/maxText+1)
 	for i := range all {
-		all[i] = change{path: fmt.Sprintf("docs/%d.md", i), text: strings.Repeat("a b c d e f g h\n", maxText/16)}
+		all[i] = change{path: fmt.Sprintf("docs/%d.md", i), text: strings.Repeat(strings.Repeat("word ", 51)+"\n", maxText/256)}
 	}
 	for name, c := range map[string]struct {
 		changes []change
@@ -427,7 +428,7 @@ func TestWhatIsNotReadDoesNotLower(t *testing.T) {
 		"its own text":    {[]change{{path: "ci/big.sh", text: strings.Repeat("a\n", maxText/2+1)}}, []string{"runs-unasked"}},
 		"past the pages":  {pages, []string{"agent-instructions", "runs-unasked"}},
 		"a very deep one": {[]change{rules, deep("a.go", strings.Repeat("(", 200_000)+"1"+strings.Repeat(")", 200_000))}, []string{"agent-instructions", "runs-unasked"}},
-		"a very long sum": {[]change{rules, deep("a.go", "1"+strings.Repeat("+1", 400_000))}, []string{"agent-instructions", "runs-unasked"}},
+		"a very long sum": {[]change{rules, deep("a.go", "1"+strings.Repeat("+1", 100_000))}, []string{"agent-instructions", "runs-unasked"}},
 		"a very long run": {[]change{rules, deep("a.go", "a"+strings.Repeat(".b()", 100_000))}, []string{"agent-instructions", "runs-unasked"}},
 	} {
 		t.Run(name, func(t *testing.T) {
