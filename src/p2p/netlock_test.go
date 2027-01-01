@@ -17,11 +17,11 @@ func TestSetPeersWhileSaving(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for {
+			nd.SetPeers(n) // before the look at stop: the saves may be over before the first turn
 			select {
 			case <-stop:
 				return
 			default:
-				nd.SetPeers(n)
 			}
 		}
 	})

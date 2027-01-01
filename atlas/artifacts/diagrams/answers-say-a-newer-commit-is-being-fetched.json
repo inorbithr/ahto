@@ -1,0 +1,97 @@
+{
+  "artifact": "art-8e46e2759b1f7bac5f42",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "agent",
+      "id": "agent",
+      "label": "Agent"
+    },
+    {
+      "icon": "gateway",
+      "id": "tools",
+      "label": "Tools"
+    },
+    {
+      "icon": "queue",
+      "id": "sync",
+      "label": "Sync job"
+    },
+    {
+      "icon": "file",
+      "id": "remote",
+      "label": "Repository"
+    },
+    {
+      "icon": "db",
+      "id": "lake",
+      "label": "Index"
+    }
+  ],
+  "steps": [
+    {
+      "from": "sync",
+      "text": "which commit is newest?",
+      "to": "remote"
+    },
+    {
+      "from": "remote",
+      "reply": true,
+      "text": "the new commit",
+      "to": "sync"
+    },
+    {
+      "from": "sync",
+      "mark": "new",
+      "text": "keeps it as coming",
+      "to": "sync"
+    },
+    {
+      "from": "agent",
+      "text": "explain a symbol",
+      "to": "tools"
+    },
+    {
+      "from": "tools",
+      "mark": "new",
+      "text": "is a commit coming?",
+      "to": "sync"
+    },
+    {
+      "from": "tools",
+      "mark": "changed",
+      "reply": true,
+      "text": "answer of the old commit, and that a newer one is being fetched",
+      "to": "agent"
+    },
+    {
+      "from": "sync",
+      "text": "publishes the new commit",
+      "to": "lake"
+    },
+    {
+      "from": "agent",
+      "text": "explain a symbol",
+      "to": "tools"
+    },
+    {
+      "from": "tools",
+      "reply": true,
+      "text": "files still being read, as before",
+      "to": "agent"
+    },
+    {
+      "from": "sync",
+      "text": "files read",
+      "to": "lake"
+    },
+    {
+      "from": "tools",
+      "reply": true,
+      "text": "answer of the new commit",
+      "to": "agent"
+    }
+  ],
+  "text": "1. Sync job → Repository: which commit is newest?\n2. Repository → Sync job (reply): the new commit\n3. Sync job → Sync job: keeps it as coming (new)\n4. Agent → Tools: explain a symbol\n5. Tools → Sync job: is a commit coming? (new)\n6. Tools → Agent (reply): answer of the old commit, and that a newer one is being fetched (changed)\n7. Sync job → Index: publishes the new commit\n8. Agent → Tools: explain a symbol\n9. Tools → Agent (reply): files still being read, as before\n10. Sync job → Index: files read\n11. Tools → Agent (reply): answer of the new commit",
+  "title": "Answers say that a newer commit is being fetched"
+}

@@ -154,7 +154,7 @@ func (r *Repo) samePackage(pkg string) bool {
 // counts, a floor (a tag is cut before the commits that follow it). A crawl of the default
 // branch alone still lists every advertised tag with the commit it peels to, so tags work
 // without being selected. Neither: false, and the commit ranges decide alone.
-func (r *Repo) headVersion(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error), g *graph, s *reached) (headVer, bool, error) {
+func (r *Repo) headVersion(ctx context.Context, commit git.OID, read ReadBlob, g *graph, s *reached) (headVer, bool, error) {
 	var tags []string // the release tags the commit reaches
 	best, perPackage := "", false
 	err := r.e.Each(ctx, `SELECT name, coalesce(peeled_oid, target_oid) FROM refs
@@ -187,7 +187,7 @@ WHERE snapshot_id = ? AND name LIKE 'refs/tags/%'`, []any{r.Snapshot}, func(row 
 			if !ok {
 				continue
 			}
-			b, err := read(oid)
+			b, err := read(oid, deps.MaxBytes(vf.file))
 			if err != nil { // a lost blob: try the next source
 				continue
 			}
@@ -229,7 +229,7 @@ func fixedBelow(eco, v string, rg *deps.Range) bool {
 // vulnerable to a flaw its own version says is fixed (the kernel's records, which list stable
 // backports, on the demo, 2026-12-07). The version ranges can clear a match but not make one:
 // the commit ranges say whether the flaw's introducing commit is in this history.
-func (r *Repo) byVersion(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error), g *graph, s *reached, ids []string) ([]string, error) {
+func (r *Repo) byVersion(ctx context.Context, commit git.OID, read ReadBlob, g *graph, s *reached, ids []string) ([]string, error) {
 	if len(ids) == 0 {
 		return ids, nil
 	}

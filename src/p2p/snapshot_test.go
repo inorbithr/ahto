@@ -1127,7 +1127,11 @@ func TestGrantExpiry(t *testing.T) {
 	f, _, _ := admitted(t)
 	key, _ := KeyV2(f.admin)
 	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key, nil, nil}})
+	// The clock stands still, or an entry the log stamps itself can be a second later than the
+	// grant with now's time that follows it, which the log refuses.
 	now := time.Now()
+	still := func() time.Time { return now }
+	clock = still
 	t.Cleanup(func() { clock = time.Now })
 	held := func() (RoleSet, []Scope) { g, _ := f.log.Snapshot().Credential(key); return g.Roles, g.Scoped }
 	at := func(d time.Duration) uint64 { return uint64(now.Add(d).Unix()) }
@@ -1143,7 +1147,7 @@ func TestGrantExpiry(t *testing.T) {
 	if r, _ := held(); r != roleRead|4 {
 		t.Fatalf("before the fence: %b, want the grant to hold (the field was ignored)", r)
 	}
-	clock = time.Now
+	clock = still
 	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ExpiryReader})
 	for name, err := range map[string]error{
 		"expiring before it starts": grant(8, "", at(-time.Hour)),

@@ -26,7 +26,7 @@ import (
 )
 
 // The phone.link grant (atlas/rfc/0047, atlas/rfc/0052, issue 1580): the calls of
-// PhoneLinkService (PublishAgents, PublishStatus, PublishShares and PushTerminalFrame are publisher calls like PublishItems), met by its bit or by network.admin. read alone does not meet them, and
+// PhoneLinkService (PublishAgents, PublishStatus, PublishShares, PushTerminalFrame, PublishViews and PushViewPart are publisher calls like PublishItems), met by its bit or by network.admin. read alone does not meet them, and
 // nothing in P2PService is reachable by the bit. The two picture calls declare it too
 // (TestPhoneLinkAloneMakesAPicture, which also checks the rest of the catalog).
 func TestPhoneLinkGrant(t *testing.T) {
@@ -39,7 +39,7 @@ func TestPhoneLinkGrant(t *testing.T) {
 	// Every call is a publisher or phone call and carries the one phone.link grant (the loop
 	// below asserts it per method); a new call must be added here on purpose, so it is
 	// never granted by accident.
-	want := []string{"ListPhones", "PublishAgents", "PublishDetail", "PublishItems", "PublishOffers", "PublishShares", "PublishStatus", "PushTerminalFrame", "ResolveAnswer", "ResolvePhoneRequest", "WatchLink"}
+	want := []string{"ListPhones", "PublishAgents", "PublishDetail", "PublishItems", "PublishOffers", "PublishShares", "PublishStatus", "PublishViews", "PushTerminalFrame", "PushViewPart", "ResolveAnswer", "ResolvePhoneRequest", "WatchLink"}
 	var have []string
 	for i := 0; i < pl.Len(); i++ {
 		have = append(have, string(pl.Get(i).Name()))

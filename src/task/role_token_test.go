@@ -17,6 +17,7 @@ import (
 
 // The lease token, not the session label, makes a session the holder.
 func TestRoleTokenDecidesWhoHolds(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	ctx := t.Context()
@@ -62,10 +63,11 @@ func TestRoleTokenDecidesWhoHolds(t *testing.T) {
 
 // The token is in the response of the claim and the takeover and nowhere else.
 func TestRoleTokenIsShownOnceAndNeverKept(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	ctx := t.Context()
-	first, err := st.ClaimRole(ctx, claim("s-one"))
+	first, err := st.ClaimRole(ctx, claim(t, "s-one"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +77,7 @@ func TestRoleTokenIsShownOnceAndNeverKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, refused := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "note", Epoch: 1, Text: "a line", Token: tok1 + "x"})
-	tk, err := st.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim("s-two"), Reason: "test"})
+	tk, err := st.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim(t, "s-two"), Reason: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,14 +178,15 @@ func TestRoleFoldKeepsTheLiveRulesOnImport(t *testing.T) {
 // Two nodes claim one free role while apart: after the sync both holders are shown as a
 // conflict, and the first in log order holds it.
 func TestRoleSameEpochIsAConflict(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	a, b := roleStore(t, "", clk), roleStore(t, "", clk)
 	ctx := t.Context()
-	if _, err := claimT(a, ctx, claim("s-a")); err != nil {
+	if _, err := claimT(t, a, ctx, claim(t, "s-a")); err != nil {
 		t.Fatal(err)
 	}
 	clk.add(time.Second)
-	if _, err := b.ClaimRole(ctx, claim("s-b")); err != nil {
+	if _, err := b.ClaimRole(ctx, claim(t, "s-b")); err != nil {
 		t.Fatal(err)
 	}
 	ex, _ := b.Export(ctx, &taskv1.ExportRequest{})
@@ -196,12 +199,13 @@ func TestRoleSameEpochIsAConflict(t *testing.T) {
 		t.Fatalf("role = %v, %v", got, err)
 	}
 	// This node keeps its own lease row, and with it the token hash: its holder renews.
-	if out, err := claimT(a, ctx, claim("s-a")); err != nil || !out.GetRenewed() {
+	if out, err := claimT(t, a, ctx, claim(t, "s-a")); err != nil || !out.GetRenewed() {
 		t.Fatalf("renew after the import = %v, %v", out, err)
 	}
 }
 
 func TestRoleRefusesControlCharacters(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	ctx := t.Context()
@@ -218,10 +222,10 @@ func TestRoleRefusesControlCharacters(t *testing.T) {
 			}
 		}
 	}
-	if _, err := st.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim("s"), Reason: "a\nb"}); err == nil {
+	if _, err := st.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim(t, "s"), Reason: "a\nb"}); err == nil {
 		t.Error("a takeover with a control character in its reason was taken")
 	}
-	out, err := st.ClaimRole(ctx, claim("s-one"))
+	out, err := st.ClaimRole(ctx, claim(t, "s-one"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +251,7 @@ func TestRoleRefusesControlCharacters(t *testing.T) {
 
 // A caller with the read grant only sees the holder's name, the epoch and the lease times.
 func TestRoleReadOnlyView(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	ctx := t.Context()
@@ -299,6 +304,7 @@ func TestRoleReadOnlyView(t *testing.T) {
 // The epoch is required with the token on a note, a release and a renewal: 0, or a wrong one,
 // is stale.
 func TestRoleEpochIsRequired(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	ctx := t.Context()
@@ -335,10 +341,11 @@ func TestRoleEpochIsRequired(t *testing.T) {
 // An import with an op dated ahead of the wall clock is refused whole, for any op kind, before
 // the node's clock sees it; the local holder goes on renewing with its token.
 func TestImportRefusesFutureOps(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	a := roleStore(t, "", clk)
 	ctx := t.Context()
-	first, err := a.ClaimRole(ctx, claim("s-one"))
+	first, err := a.ClaimRole(ctx, claim(t, "s-one"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,10 +354,10 @@ func TestImportRefusesFutureOps(t *testing.T) {
 	// A node whose clock is in 2100 writes a role takeover and a plain task.
 	far := &fakeNow{t: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}
 	b := roleStore(t, "", far)
-	if _, err := b.ClaimRole(ctx, claim("s-x")); err != nil {
+	if _, err := b.ClaimRole(ctx, claim(t, "s-x")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim("s-evil"), Reason: "x"}); err != nil {
+	if _, err := b.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim(t, "s-evil"), Reason: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	add(t, b, "", "a task from the future")
@@ -395,6 +402,7 @@ func TestImportRefusesFutureOps(t *testing.T) {
 
 // A repository-scoped tasks.write caller is refused for roles.
 func TestRoleWritesNeedUnscopedGrant(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	ctx := t.Context()
@@ -402,14 +410,14 @@ func TestRoleWritesNeedUnscopedGrant(t *testing.T) {
 	var ok bool
 	srv := NewServer(st, nil).WithRoleView(func(context.Context) bool { return ok })
 	ok = true
-	out, err := srv.ClaimRole(ctx, claim("s-one"))
+	out, err := srv.ClaimRole(ctx, claim(t, "s-one"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	tok = out.GetToken()
 	ok = false
 	calls := map[string]func() error{
-		"claim": func() error { _, err := srv.ClaimRole(ctx, claim("s-two")); return err },
+		"claim": func() error { _, err := srv.ClaimRole(ctx, claim(t, "s-two")); return err },
 		"note": func() error {
 			_, err := srv.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "note", Text: "x", Token: tok, Epoch: 1})
 			return err
@@ -419,7 +427,7 @@ func TestRoleWritesNeedUnscopedGrant(t *testing.T) {
 			return err
 		},
 		"takeover": func() error {
-			_, err := srv.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim("s-two"), Reason: "x"})
+			_, err := srv.TakeOverRole(ctx, &taskv1.TakeOverRoleRequest{Claim: claim(t, "s-two"), Reason: "x"})
 			return err
 		},
 	}

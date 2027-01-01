@@ -68,8 +68,12 @@ func (s *agentSetup) tapBase(name string, st tapSetting) error {
 	case have == want && want != "":
 		s.say("%s: already sends its model calls through the agent tap at %s", name, s.tapAddr)
 		return nil
+	case have == want && s.removing:
+		return nil
 	case have == want:
 		s.say("%s: does not send its model calls through the agent tap", name)
+		return nil
+	case have != "" && !isTapURL(have) && s.removing:
 		return nil
 	case have != "" && !isTapURL(have):
 		s.say("%s: %s has a base URL of its own; left it as it is", name, show)

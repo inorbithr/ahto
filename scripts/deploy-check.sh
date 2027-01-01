@@ -90,9 +90,9 @@ ansible_check() {
   # shellcheck disable=SC2064
   trap "rm -rf '$cols'" EXIT
   export ANSIBLE_COLLECTIONS_PATH=$cols ANSIBLE_CONFIG=$PWD/deploy/ansible/ansible.cfg
-  ansible-galaxy collection install -r deploy/ansible/requirements.yml -p "$cols" >/dev/null
+  ansible-galaxy collection install --no-deps -r deploy/ansible/requirements.yml -p "$cols" >/dev/null
   yamllint -c deploy/ansible/.yamllint deploy/ansible
-  (cd deploy/ansible && ansible-lint -c .ansible-lint playbooks roles tests)
+  (cd deploy/ansible && ansible-lint --offline -c .ansible-lint playbooks roles tests)
   ansible-playbook -i deploy/ansible/inventory.example.ini --syntax-check deploy/ansible/playbooks/ahto.yml
   # The rendered ahto.yaml has no p2p section by default and the relay's with the vars files.
   (cd deploy/ansible && ansible-playbook -i localhost, tests/render-p2p.yml)
@@ -170,7 +170,7 @@ ansible_docker() {
     export DEBIAN_FRONTEND=noninteractive
     apt_setup() {
       apt-get update -qq -o APT::Update::Error-Mode=any &&
-        apt-get install -y -qq systemd systemd-sysv dbus python3 python3-apt python3-venv curl ca-certificates \
+        apt-get install -y -qq systemd systemd-sysv dbus python3 python3-apt python3-venv curl ca-certificates git \
           gnupg openssh-server apt-transport-https >/dev/null
     }
     retry apt_setup
@@ -190,7 +190,7 @@ ansible_docker() {
   docker cp scripts/health-probe.sh "$c:/scripts/" && docker cp scripts/unit-failed.sh "$c:/scripts/"
   docker exec "$c" sh -c 'mkdir -p /opt/stub && cp /work/tests/stub-ahto.py /opt/stub/ahto && chmod +x /opt/stub/ahto
     printf "[ahto]\nlocalhost ansible_connection=local\n" >/inv.ini; sleep 3'
-  retry docker exec "$c" /v/bin/ansible-galaxy collection install -r /work/requirements.yml -p /col >/dev/null
+  retry docker exec "$c" /v/bin/ansible-galaxy collection install --no-deps -r /work/requirements.yml -p /col >/dev/null
   local run='cd /work && ANSIBLE_COLLECTIONS_PATH=/col ANSIBLE_CONFIG=/work/ansible.cfg /v/bin/ansible-playbook -i /inv.ini playbooks/ahto.yml -e ahto_binary_source=path -e ahto_binary_path=/opt/stub/ahto -e ahto_caddy_repo=true'
   local out
   out=$(docker exec "$c" sh -c "$run" 2>&1) || { echo "$out" | tail -30 >&2; exit 1; }

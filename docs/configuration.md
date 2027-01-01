@@ -217,10 +217,12 @@ A task can link a GitHub issue (`ahto task add --issue owner/repo#123`). The lin
 whatever `issues.repos` says, but the node reads or writes an issue only on a repository the
 globs match, and makes no request at all while the list is empty. A pass moves the task as the
 issue moved: an open pull request puts it in review, a merged one marks it done, closed as not
-planned drops it, a reopen reopens it. It mirrors two things back: a task a person drops closes
-the issue as not planned, and a task set done with a pull request that is merged in the issue's
-repository closes it as completed ("Done with #N."). Without such a pull request the issue is
-left as it is. The task's own words, such as its evidence or the reason, never go to the issue.
+planned drops it, a reopen reopens it. It mirrors three things back: a task a person drops closes
+the issue as not planned; a task set done with a pull request that is merged in the issue's
+repository closes it as completed ("Done with #N."); and a task set done without a pull request
+there leaves it open with the comment "The work on this is finished." While a pull request there
+is not merged, nothing is written. With several tasks on one issue, all of this waits until the last
+of them has ended. The task's own words, such as its evidence or the reason, never go to the issue.
 The first read of a link only records what the issue looks like; it changes nothing ([RFC 0046](../atlas/rfc/0046-task-to-forge-issue-link.md)).
 
 The node holds the GitHub token and makes the calls itself. It looks for the token in this

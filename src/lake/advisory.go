@@ -56,6 +56,8 @@ type AdvisoryEventRow struct {
 	Repo        string `parquet:"repo,dict" doc:"the repository URL of a GIT range"`
 	Event       string `parquet:"event,dict" doc:"introduced, fixed, last_affected or limit"`
 	Value       string `parquet:"value" doc:"a version, a commit id, or 0 for the beginning of history"`
+	// Informational is per affected entry; NULL in rows stored before the column.
+	Informational string `parquet:"informational,dict" doc:"unmaintained, unsound or notice when RustSec marks that entry as not a vulnerability, else empty; NULL in rows synced before it was read"`
 }
 
 // AdvisoryVersionRow is a row of advisory_versions: one version an affected entry lists
@@ -66,6 +68,8 @@ type AdvisoryVersionRow struct {
 	Ecosystem   string `parquet:"ecosystem,dict" doc:"the package's ecosystem"`
 	Package     string `parquet:"package,dict" doc:"the package name"`
 	Version     string `parquet:"version" doc:"an affected version"`
+	// Informational is per affected entry, as in AdvisoryEventRow.
+	Informational string `parquet:"informational,dict" doc:"as in advisory_events"`
 }
 
 // AdvisoryRefRow is a row of advisory_refs: one reference of an advisory.

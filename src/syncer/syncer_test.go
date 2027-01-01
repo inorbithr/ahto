@@ -15,6 +15,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
@@ -550,12 +551,28 @@ func TestSyncPushWhileContinuationQueued(t *testing.T) {
 	gittest.Commit(t, long, "f.go", "package p\n", "c")
 	short := gittest.Init(t)
 	gittest.Commit(t, short, "s.go", "package s\n", "x")
-	y, err := New(settings(t), Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, ParseSlice: 1})
+	y, err := New(settings(t), Options{Version: "test", Logger: zerolog.Nop(), Tick: time.Hour, LockWait: time.Second, ParseSlice: 1,
+		Watch: -1}) // the commits below must not queue a sync of their own
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(y.Close)
 	y.AllowLocal(true)
+	// The second job stops at a slice end while the first one waits to continue, until release:
+	// the push reaches a waiting job however late this goroutine runs.
+	release := make(chan struct{})
+	y.afterSlice = func() {
+		y.mu.Lock()
+		waits := slices.ContainsFunc(y.order, func(id string) bool { return y.jobs[id].State == StateQueued && y.jobs[id].resume })
+		y.mu.Unlock()
+		if !waits {
+			return
+		}
+		select {
+		case <-release:
+		case <-y.ctx.Done():
+		}
+	}
 	y.Start()
 	a, _ := y.Add(AddRequest{URL: long})
 	wait(t, y, a.ID)
@@ -569,7 +586,9 @@ func TestSyncPushWhileContinuationQueued(t *testing.T) {
 	}
 	rs, _ := y.Find(t.Context(), short)
 	rl, _ := y.Find(t.Context(), long)
-	// The long repository first, so it finds the other one queued and yields.
+	// The long repository first, so it finds the other one queued and yields. The write slot
+	// is taken until both are queued: the first job cannot end before there is a second one.
+	y.write <- struct{}{}
 	ja, err := y.Sync(t.Context(), rl.RepoID)
 	if err != nil {
 		t.Fatal(err)
@@ -578,10 +597,12 @@ func TestSyncPushWhileContinuationQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	<-y.write
 	waitQueuedContinuation(t, y, ja.ID)
 	if j, err := y.follow(rl, TriggerWebhook); err != nil || j.ID != ja.ID {
 		t.Fatalf("follow got %s (%v), want the waiting job %s", j.ID, err, ja.ID)
 	}
+	close(release)
 	_, steps := watch(t, y, ja.ID)
 	wait(t, y, jb.ID)
 	var last int64
@@ -1075,5 +1096,83 @@ func TestStoppedTextKeepsTheCause(t *testing.T) {
 	}
 	if IsStopped("fetch: no route") || !IsStopped(ErrStopped.Error()) {
 		t.Fatal("IsStopped must match only stop texts")
+	}
+}
+
+// TestComing says which commit a sync brings in: from its fetch until a moment after the job, and not after
+// a job that failed.
+func TestComing(t *testing.T) {
+	src := threeBlobs(t)
+	y := newSyncer(t, settings(t))
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src, Interval: new(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := wait(t, y, j.ID).Repo
+	gittest.Commit(t, src, "new.go", "package p\n\nfunc New() {}\n", "new")
+	head := git.OID(strings.TrimSpace(gittest.Git(t, src, "rev-parse", "HEAD")))
+	sync := func() Job {
+		t.Helper()
+		j, err := y.Sync(t.Context(), repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wait(t, y, j.ID)
+	}
+	if j := sync(); j.State != StateDone || y.Coming(repo) != head {
+		t.Errorf("after the sync: %s %s, coming %q; want %s", j.State, j.Error, y.Coming(repo), head)
+	}
+	y.mu.Lock()
+	y.coming[repo] = coming{head, time.Now().Add(-time.Second)}
+	y.mu.Unlock()
+	if c := y.Coming(repo); c != "" {
+		t.Errorf("long after the sync: coming %s", c)
+	}
+	y.mu.Lock()
+	y.coming[repo] = coming{commit: head}
+	y.mu.Unlock()
+	if err := os.RemoveAll(src); err != nil {
+		t.Fatal(err)
+	}
+	if j := sync(); j.State != StateFailed || y.Coming(repo) != "" {
+		t.Errorf("after a failed sync: %s, coming %q; want failed and none", j.State, y.Coming(repo))
+	}
+}
+
+// A sync that finds nothing new brings nothing in, also when an earlier one did.
+func TestUnchangedSyncBringsNothing(t *testing.T) {
+	src := threeBlobs(t)
+	y := newSyncer(t, settings(t))
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src, Interval: new(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := wait(t, y, j.ID).Repo
+	sync := func() Job {
+		t.Helper()
+		j, err := y.Sync(t.Context(), repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wait(t, y, j.ID)
+	}
+	if j := sync(); j.State != StateDone || y.Coming(repo) != "" {
+		t.Fatalf("control, nothing new after the add: %s, coming %q", j.State, y.Coming(repo))
+	}
+	gittest.Commit(t, src, "new.go", "package p\n\nfunc New() {}\n", "new")
+	head := git.OID(strings.TrimSpace(gittest.Git(t, src, "rev-parse", "HEAD")))
+	if j := sync(); j.State != StateDone || y.Coming(repo) != head {
+		t.Fatalf("control, a new commit: %s, coming %q", j.State, y.Coming(repo))
+	}
+	time.Sleep(comingFor + 200*time.Millisecond)
+	if c := y.Coming(repo); c != "" {
+		t.Fatalf("control, after %s: coming %s", comingFor, c)
+	}
+	if j := sync(); j.State != StateDone || y.Coming(repo) != "" {
+		t.Errorf("a sync that found nothing new: %s, coming %q; want none", j.State, y.Coming(repo))
 	}
 }

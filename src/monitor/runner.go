@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,6 +40,14 @@ type mon struct {
 	health  Health
 	misses  int
 	lastRun int64 // unix ns, 0 before the first run
+	failed  failure
+}
+
+// failure is the last failed check of a monitor, in memory only: Replace makes a new mon, so any
+// change ends it, and so does a restart.
+type failure struct {
+	at  time.Time // zero when there is none
+	res Result
 }
 
 // observe moves the state machine by one result: up after one pass, down after fail_after
@@ -218,8 +227,8 @@ func (r *Runner) Once(ctx context.Context, m *mon) (Result, time.Time, error) {
 	return res, at, nil
 }
 
-// ErrGone says the monitor was removed, or the call ended, before its result was kept.
-var ErrGone = errors.New("monitor: the monitor was removed or the call ended")
+// ErrGone says the monitor was removed or changed, or the call ended, before its result was kept.
+var ErrGone = errors.New("monitor: the monitor was removed or changed, or the call ended")
 
 // Test checks a monitor once and keeps nothing: the prober and private rule of run.
 func (r *Runner) Test(ctx context.Context, it *Item) Result {
@@ -236,7 +245,17 @@ func (r *Runner) keep(m *mon, res Result, at time.Time, src Source) {
 	if res.OK {
 		s.Flags = 1
 	}
-	if err := m.ring.Record(s); err != nil && !m.gone.Load() && m.recErr.CompareAndSwap(false, true) {
+	m.mu.Lock()
+	if m.gone.Load() { // removed or changed: the file is gone or holds another target's checks
+		m.mu.Unlock()
+		return
+	}
+	err := m.ring.Record(s)
+	if !res.OK {
+		m.failed = failure{at, res}
+	}
+	m.mu.Unlock()
+	if err != nil && m.recErr.CompareAndSwap(false, true) {
 		log.Warn().Err(err).Msg("monitor: cannot keep a run in the history file")
 	}
 	from, to := m.observe(res.OK, at.UnixNano())
@@ -250,7 +269,7 @@ func (r *Runner) keep(m *mon, res Result, at time.Time, src Source) {
 	if m.gone.Load() {
 		return
 	}
-	r.fan.emit(event{kind: evRun, m: m, res: res, at: at, src: src})
+	r.fan.emit(event{kind: evRun, m: m, run: s, at: at, src: src})
 	if from != to {
 		r.fan.emit(event{kind: evChanged, m: m})
 	}
@@ -291,13 +310,13 @@ func (r *Runner) Add(it Item) error {
 // machine so the health survives a restart.
 func (r *Runner) open(it Item) (*mon, error) {
 	m := &mon{item: it, interval: int64(it.IntervalSecs) * int64(time.Second), health: Unknown}
-	ring, err := OpenRing(r.path(it.ID), uint32(Retention/time.Second)/uint32(it.IntervalSecs))
+	ring, err := OpenRing(r.path(it.ID), it.room(), it.targetHash())
 	if err != nil {
 		return nil, err
 	}
 	m.ring = ring
 	if ss, err := ring.Samples(nil); err == nil {
-		for _, s := range ss[max(0, len(ss)-MaxFailAfter):] {
+		for _, s := range ss[max(0, len(ss)-min(MaxFailAfter, ring.Telling())):] {
 			m.observe(s.OK(), int64(s.At)*int64(time.Second))
 		}
 	}
@@ -308,11 +327,15 @@ func (r *Runner) path(id string) string { return filepath.Join(r.dir, id+".ring"
 
 // offset is a hash of id modulo the interval, in ns.
 func offset(id string, interval int64) int64 {
+	return int64(fnv32(id)) % interval
+}
+
+func fnv32(s string) uint32 {
 	h := uint32(2166136261)
-	for i := range len(id) {
-		h = (h ^ uint32(id[i])) * 16777619
+	for i := range len(s) {
+		h = (h ^ uint32(s[i])) * 16777619
 	}
-	return int64(h) % interval
+	return h
 }
 
 // Remove stops the monitor and deletes its history file by exact path. It reports whether
@@ -343,6 +366,52 @@ func (r *Runner) Remove(id string) bool {
 	if err := os.Remove(r.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Warn().Err(err).Msg("monitor: cannot delete a history file")
 	}
+	return true
+}
+
+// Replace puts it, already normalized and valid, in the place of the monitor with its id. The
+// history goes on in the same file; with another target it starts anew, because the old
+// answers came from somewhere else. When what passes is another, the health is unknown, also after
+// a restart. A check that runs meanwhile is not kept. It reports whether the monitor was there.
+func (r *Runner) Replace(it Item) bool {
+	r.mu.Lock()
+	next := slices.Clone(*r.list.Load())
+	i := slices.IndexFunc(next, func(m *mon) bool { return m.item.ID == it.ID })
+	if i < 0 {
+		r.mu.Unlock()
+		return false
+	}
+	old := next[i]
+	m := &mon{item: it, interval: int64(it.IntervalSecs) * int64(time.Second), ring: old.ring}
+	old.mu.Lock()
+	old.gone.Store(true) // from here on nothing of the old one is written
+	m.health, m.misses, m.lastRun = old.health, old.misses, old.lastRun
+	old.mu.Unlock()
+	again := !it.judgesAs(&old.item)
+	var err error
+	if again {
+		m.health, m.misses = Unknown, 0
+		err = m.ring.Mark()
+	}
+	if it.Target != old.item.Target {
+		m.lastRun = 0
+		err = m.ring.Reset(it.targetHash())
+	}
+	if err != nil {
+		log.Warn().Err(err).Msg("monitor: cannot write to a history file that a monitor was changed: it still counts the checks before")
+	}
+	if err := m.ring.Grow(it.room()); err != nil {
+		log.Warn().Err(err).Msg("monitor: cannot give a history file more room: it holds fewer days")
+	}
+	if again || old.item.Paused || m.interval != old.interval {
+		m.nextDue.Store(r.now().UnixNano() + offset(it.ID, m.interval))
+	} else {
+		m.nextDue.Store(old.nextDue.Load())
+	}
+	next[i] = m
+	r.list.Store(&next)
+	r.mu.Unlock()
+	r.fan.emit(event{kind: evChanged, m: m})
 	return true
 }
 

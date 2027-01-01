@@ -124,7 +124,9 @@ not install them (it says so); the one-line install script does. `ahto upgrade -
 It keeps the old binary as `ahto.previous`: `ahto upgrade --rollback` puts it back after checking
 the statement it was installed under. A release older than your ahto is refused;
 `--version v0.2.0 --allow-downgrade` installs it on purpose. `ahto upgrade --verify-only --from
-<folder>` checks a copy of the release files and installs nothing. The one-line install script
+<folder>` checks a copy of the release files and installs nothing. With `-o json` an upgrade and a
+rollback answer `binary_sha256`, the sum of the program now in place as the signed statement has it:
+a script compares the file with it before it starts it. The one-line install script
 takes `--version` too, and does not check the signature (the first install is TLS and GitHub; run
 `gh attestation verify` or `ahto upgrade --verify-only` to check it by hand).
 
@@ -293,6 +295,14 @@ docker exec ahto ahto crawl https://github.com/golang/example   # then open http
 docker exec ahto ahto security sync                             # optional: serve already does the first sync
 docker run --rm ghcr.io/inorbithr/ahto:latest version
 ```
+
+To connect other devices, a phone or a second computer, add `-p 4100:4100 -p 4100:4100/udp` to the first
+command. That opens the peer-to-peer port to every machine that can reach this computer, on a computer with a
+public address to the internet, and only a device that you let in gets past it. On Linux, Docker opens a
+published port past `ufw` and similar firewalls. To open it on one address only, write
+`-p <its address>:4100:4100 -p <its address>:4100:4100/udp`. The container knows only its own address, so name the computer's in
+[`p2p.announce`](networking.md), or an invite made there leads nowhere: `/ip4/<its address>/udp/4100/quic-v1`
+and `/ip4/<its address>/tcp/4100`. Keep 8080 on 127.0.0.1.
 
 A new volume has no advisory feeds: until `ahto security sync` has run, a posture answer says
 `feeds: never_synced` and a repository with no finding is unknown, not all clear (see

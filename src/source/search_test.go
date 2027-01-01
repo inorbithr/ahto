@@ -2,10 +2,14 @@ package source
 
 import (
 	"bytes"
+	"cmp"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -15,9 +19,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -508,5 +515,463 @@ func TestLineOf(t *testing.T) {
 		if got := lineOf(c.data, c.n); got != c.want {
 			t.Errorf("lineOf(%q, %d) = %q, want %q", c.data, c.n, got, c.want)
 		}
+	}
+}
+
+// TestSearchPathAndOrMatchesGitGrep: a search in one file or folder, and with a|b, gives the
+// lines git grep gives, at the head (code index) and at an older commit (git grep).
+func TestSearchPathAndOrMatchesGitGrep(t *testing.T) {
+	t.Parallel()
+	w := gittest.Init(t)
+	lines := "foo\nbar\nfoo bar baz\nfoo|bar\nif a || b {\nx := a | b\nabs |x| here\n|x\nc(d)*[e]+ ^f$ g.h\nUPPER Foo BAR\n" +
+		"héllo wörld HÉLLO\nabc_foo|2\ngrep 'foo\\|bar'\nbaz only\nqux foo\n\ttab\tbar\na|b\nstraße\n"
+	files := []string{"a.go", "a/x.go", "a/sub/y.go", "a-b/z.go", "a0/z.go", "w*.txt", "wab.txt", ":(top).txt", "b/[x]/q.txt", "b/x/q.txt"}
+	write := func(msg, content string) {
+		for _, p := range files {
+			if err := os.MkdirAll(filepath.Join(w, filepath.Dir(p)), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(w, p), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		gittest.Git(t, w, "add", "-A")
+		gittest.Git(t, w, "commit", "-q", "-m", msg)
+	}
+	write("one", "foo old\nbar|x\n"+lines)
+	old := gittest.Git(t, w, "rev-parse", "HEAD")
+	write("two", lines)
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	id := gittest.Git(t, w, "rev-parse", "HEAD")
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var repo string
+	for k := range st.repos {
+		repo = k
+	}
+	release()
+	waitCodeIndex(t, f.srv, repo)
+
+	one := func(words ...string) [][]string {
+		var out [][]string
+		for _, w := range words {
+			out = append(out, []string{w})
+		}
+		return out
+	}
+	cases := []struct {
+		text  string
+		terms [][]string // each a line must hold one of
+		read  string
+	}{
+		{"foo", one("foo"), ""},
+		{"FOO Bar", one("foo", "bar"), ""},
+		{"foo|bar", [][]string{{"foo", "bar"}}, "foo or bar"},
+		{`foo\|bar`, [][]string{{"foo", "bar"}}, "foo or bar"},
+		{"foo|bar|baz", [][]string{{"foo", "bar", "baz"}}, "foo or bar or baz"},
+		{"foo|baz only", [][]string{{"foo", "baz"}, {"only"}}, "(foo or baz) and only"},
+		{"tab|qux foo|bar", [][]string{{"tab", "qux"}, {"foo", "bar"}}, "(tab or qux) and (foo or bar)"},
+		{"a || b", one("a", "||", "b"), ""},
+		{"a | b", one("a", "|", "b"), ""},
+		{"||", one("||"), ""},
+		{"|", one("|"), ""},
+		{"|x|", one("|x|"), ""},
+		{"|x", one("|x"), ""},
+		{"c(d)*[e]+", one("c(d)*[e]+"), ""},
+		{"^f$|g.h", [][]string{{"^f$|g.h"}}, ""},
+		{"g.h|zzz", [][]string{{"g.h", "zzz"}}, "g.h or zzz"},
+		{"héllo|qux", [][]string{{"héllo", "qux"}}, "héllo or qux"},
+		{"straße", one("straße"), ""},
+		{"upper|absent", [][]string{{"upper", "absent"}}, "upper or absent"},
+		{"ab|bar", [][]string{{"ab", "bar"}}, "ab or bar"},
+		{"--or|-e", [][]string{{"--or|-e"}}, ""},
+		{"nothing|nowhere", [][]string{{"nothing", "nowhere"}}, "nothing or nowhere"},
+	}
+	paths := []string{"", "a", "a/", "a/x.go", "a.go", "a/sub", "w*.txt", ":(top).txt", "b/[x]"}
+	for _, commit := range []string{"", old} {
+		for _, c := range cases {
+			for _, p := range paths {
+				args := []string{"-c", "core.quotePath=false", "grep", "-I", "-n", "-i", "-F", "--no-color"}
+				for i, alts := range c.terms {
+					if i > 0 {
+						args = append(args, "--and")
+					}
+					args = append(args, "(")
+					for j, a := range alts {
+						if j > 0 {
+							args = append(args, "--or")
+						}
+						args = append(args, "-e", a)
+					}
+					args = append(args, ")")
+				}
+				args = append(args, cmp.Or(commit, id), "--")
+				if p != "" {
+					args = append(args, ":(literal)"+strings.TrimSuffix(p, "/"))
+				}
+				cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", w}, args...)...) //nolint:gosec // test
+				out, err := cmd.Output()
+				if exit := new(exec.ExitError); err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+					t.Fatalf("git %q: %v", args, err)
+				}
+				var want []string
+				for l := range strings.Lines(string(out)) {
+					// <commit>:<path>:<line>:<text>; the path ".:(top).txt" holds a colon itself.
+					_, rest, _ := strings.Cut(l, ":")
+					for _, file := range files {
+						if after, ok := strings.CutPrefix(rest, file+":"); ok {
+							n, _, _ := strings.Cut(after, ":")
+							want = append(want, file+":"+n)
+						}
+					}
+				}
+				res, err := f.srv.Search(t.Context(), &sourcev1.SearchRequest{Text: c.text, Path: p, Commit: commit, Repo: repo,
+					Kinds: []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_CODE}, Limit: 100})
+				if err != nil {
+					t.Fatalf("%q in %q at %q: %v", c.text, p, commit, err)
+				}
+				var got []string
+				var total int64
+				for _, g := range res.GetGroups() {
+					got, total = hitNames(g), g.GetTotal()
+				}
+				if len(want) <= 100 {
+					slices.Sort(got)
+					slices.Sort(want)
+					if !slices.Equal(got, want) {
+						t.Errorf("%q in %q at %q:\n got  %v\n want %v", c.text, p, commit, got, want)
+					}
+				} else if total != int64(len(want)) && len(got) != 100 {
+					t.Errorf("%q in %q at %q: %d hits of %d, want %d", c.text, p, commit, len(got), total, len(want))
+				}
+				if res.GetReadAs() != c.read {
+					t.Errorf("%q: read as %q, want %q", c.text, res.GetReadAs(), c.read)
+				}
+			}
+		}
+		// The files and symbols of a path are those of it and below it, "a0" and "a.go" not.
+		res, err := f.srv.Search(t.Context(), &sourcev1.SearchRequest{Text: "go|txt", Path: "a", Commit: commit, Repo: repo, Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range res.GetGroups() {
+			switch g.GetKind() {
+			case sourcev1.SearchKind_SEARCH_KIND_FILE:
+				if got := hitNames(g); !slices.Equal(sorted(got), []string{"a/sub/y.go", "a/x.go"}) {
+					t.Errorf("files in a at %q: %v", commit, got)
+				}
+			case sourcev1.SearchKind_SEARCH_KIND_COMMIT, sourcev1.SearchKind_SEARCH_KIND_PERSON:
+				t.Errorf("a path search answered %s", g.GetKind())
+			}
+		}
+	}
+	for _, c := range []struct {
+		req  *sourcev1.SearchRequest
+		code codes.Code
+		say  string
+	}{
+		{&sourcev1.SearchRequest{Text: "foo", Path: "nowhere", Repo: repo}, codes.NotFound, "nowhere"},
+		{&sourcev1.SearchRequest{Text: "foo", Path: "nowhere", Repo: repo, Commit: old}, codes.NotFound, "nowhere"},
+		{&sourcev1.SearchRequest{Text: "foo", Path: "nowhere"}, codes.NotFound, "nowhere"},
+		{&sourcev1.SearchRequest{Text: "foo", Path: ":(glob)**"}, codes.NotFound, "**"},
+		{&sourcev1.SearchRequest{Text: "foo", Path: "a/../b", Repo: repo}, codes.InvalidArgument, ".."},
+		{&sourcev1.SearchRequest{Text: "foo", Path: "a", Kinds: []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_COMMIT}}, codes.InvalidArgument, "path limits"},
+		{&sourcev1.SearchRequest{Text: "foo", Path: "a", Kinds: []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_PERSON}}, codes.InvalidArgument, "path limits"},
+	} {
+		_, err := f.srv.Search(t.Context(), c.req)
+		if status.Code(err) != c.code || !strings.Contains(status.Convert(err).Message(), c.say) {
+			t.Errorf("%v: %v, want %s with %q", c.req, err, c.code, c.say)
+		}
+	}
+}
+
+func sorted(s []string) []string { slices.Sort(s); return s }
+
+// TestSearchWords: which | reads as "or".
+func TestSearchWords(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		text  string
+		words []string
+		read  string
+	}{
+		{"Foo|Bar", []string{"foo\nbar"}, "foo or bar"},
+		{`a\|b c`, []string{"a\nb", "c"}, "(a or b) and c"},
+		{"é|_x|9", []string{"é\n_x\n9"}, "é or _x or 9"},
+		{"a || b", []string{"a", "||", "b"}, ""},
+		{"a||b", []string{"a||b"}, ""},
+		{"|x|", []string{"|x|"}, ""},
+		{"a|", []string{"a|"}, ""},
+		{"f(x)|g", []string{"f(x)|g"}, ""},
+		{`a\\|b`, []string{`a\\|b`}, ""},
+	} {
+		words, read := query.SearchWords(c.text)
+		if !slices.Equal(words, c.words) || read != c.read {
+			t.Errorf("%q: %q %q, want %q %q", c.text, words, read, c.words, c.read)
+		}
+	}
+}
+
+// The engine's words for a lack of memory name its limits and settings: a caller gets a sentence of ours. It is no
+// refusal, since a write may have taken effect before the read that failed (SetSyncSchedule saves, then reads).
+func TestLackOfMemory(t *testing.T) {
+	t.Parallel()
+	engine := errors.New("out of memory error: could not allocate block of size 256.0 KiB (2.7 GiB/2.7 GiB used)")
+	err := StatusOf(engine)
+	if status.Code(err) != codes.Internal || strings.Contains(err.Error(), "GiB") {
+		t.Errorf("a lack of memory is %v, want Internal in our words", err)
+	}
+	if !lacksMemory(err) || !lacksMemory(errQueryMemory) || !lacksMemory(engine) {
+		t.Error("the answer is no longer known as a lack of memory, so no tool asks again with more room")
+	}
+	// The same words in a query of the caller's own are not the engine's lack.
+	if err := StatusOf(&query.QueryError{Kind: "conversion", Message: "Could not convert string 'out of memory' to INT32"}); lacksMemory(err) {
+		t.Errorf("a wrong query is %v", err)
+	}
+}
+
+// A search of every repository names the one it could not read, answers with the others, and keeps nothing: once the
+// repository can be read again, the same question finds it.
+func TestSearchNamesARepositoryItCouldNotRead(t *testing.T) {
+	t.Parallel()
+	f := serveParsed(t, searchFixture(t))
+	other := gittest.Init(t)
+	gittest.Commit(t, other, "über.go", "package other // ü\n", "other: first")
+	gittest.Git(t, other, "tag", "v1")
+	crawlParsed(t, f.s, other)
+	ctx := t.Context()
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	// git grep answers for a word outside ASCII, from the repository's own folder.
+	search := func() *sourcev1.SearchGroup {
+		t.Helper()
+		r, err := f.srv.Search(ctx, &sourcev1.SearchRequest{Text: "ü", Kinds: []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_CODE}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.GetGroups()[0]
+	}
+	var lost *query.Repo
+	for _, r := range st.repos {
+		if strings.Contains(r.Row.DisplayName, filepath.Base(other)) {
+			lost = r
+		}
+	}
+	if lost == nil {
+		t.Fatal("the second repository is not there")
+	}
+	dir, err := st.engine.MirrorDir(lost.Row.RepoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	g := search()
+	if !g.GetPartial() || len(g.GetPartialRepos()) != 1 || g.GetPartialRepos()[0] != st.nameOf(lost.Row) || g.GetTotal() == 0 {
+		t.Errorf("without its folder: partial %v %q, %d hits", g.GetPartial(), g.GetPartialRepos(), g.GetTotal())
+	}
+	n := g.GetTotal()
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	if g := search(); g.GetPartial() || g.GetTotal() <= n {
+		t.Errorf("with its folder again: partial %v, %d hits, %d before", g.GetPartial(), g.GetTotal(), n)
+	}
+}
+
+// Without its index a search reads the lake as every other heavy query does: in a turn.
+func TestSearchWithoutAnIndexTakesATurn(t *testing.T) {
+	t.Parallel()
+	f := serveParsed(t, searchFixture(t))
+	f.srv.warming.Store(false)
+	for _, kind := range []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_SYMBOL, sourcev1.SearchKind_SEARCH_KIND_PERSON} {
+		r := func() *query.Repo {
+			st, release, err := f.srv.acquire(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			for _, r := range st.repos {
+				return r
+			}
+			return nil
+		}()
+		if err := f.srv.turns.sem.Acquire(t.Context(), f.srv.turns.n); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			var err error
+			if kind == sourcev1.SearchKind_SEARCH_KIND_SYMBOL {
+				_, _, err = searchOf(t.Context(), f.srv, nil, nil, func() ([]query.SymbolHit, int64, error) { return nil, 0, nil })
+			} else {
+				var head git.OID
+				if head, err = r.Head(t.Context(), "commit"); err == nil {
+					_, _, err = f.srv.searchPeople(t.Context(), r, nil, head, []string{"a"}, 5)
+				}
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Errorf("%v: it did not wait for a turn (%v)", kind, err)
+			done <- err
+		case <-time.After(150 * time.Millisecond):
+		}
+		f.srv.turns.sem.Release(f.srv.turns.n)
+		if err := <-done; err != nil {
+			t.Errorf("%v: %v", kind, err)
+		}
+	}
+}
+
+// While a repository cannot be read, nobody is given another one as the only one that defines a name, and nothing is
+// kept: once all can be read the question finds it.
+func TestHoldersOfNameWithAnUnreadRepository(t *testing.T) {
+	t.Parallel()
+	f := serveParsed(t, searchFixture(t))
+	f.srv.warming.Store(false) // no index: the names are read from the lake
+	ctx := t.Context()
+	have := map[string]bool{}
+	ids := func() (added string) {
+		t.Helper()
+		st, release, err := f.srv.acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		for id := range st.repos {
+			if !have[id] {
+				have[id], added = true, id
+			}
+		}
+		return added
+	}
+	ids()
+	add := func(file, text string) string {
+		t.Helper()
+		w := gittest.Init(t)
+		gittest.Commit(t, w, file, text, "first")
+		gittest.Git(t, w, "tag", "v1")
+		crawlParsed(t, f.s, w)
+		if err := f.srv.refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return ids()
+	}
+	inA := add("a.go", "package a\n\nfunc OnlyInA() {}\n\nfunc InBoth() {}\n")
+	old, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := old.repos[inA] // its engine closes with the state, so nothing of it can be read then
+	release()
+	inB := add("b.go", "package b\n\nfunc InBoth() {}\n")
+	for i := 0; ; i++ {
+		if err := gone.Each(ctx, "SELECT count(*) FROM symbols", nil, func([]any) error { return nil }); err != nil {
+			break
+		}
+		if i == 500 {
+			t.Fatal("the old state can still be read")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	short := &state{lakeID: st.lakeID, snaps: st.snaps, engine: st.engine, catalog: st.catalog, live: st.live, repos: maps.Clone(st.repos)}
+	short.repos[inA] = gone
+	ask := func(st *state, name string) ([]string, error) { return f.srv.holdersOfName(ctx, st, name, "", false) }
+
+	found, err := ask(short, "OnlyInA")
+	if _, told := oneHolder(short, "", found, err, "OnlyInA is in"); !isStillReading(told) {
+		t.Errorf("a name only the unread repository defines: %v, %v", found, told)
+	}
+	name := short.repos[inB].Row.DisplayName
+	if ids, err := ask(short, "InBoth"); !isStillReading(err) || !strings.Contains(err.Error(), "only "+name+" defines") {
+		t.Errorf("a name another repository defines too: %v, %v, want to be told of %s", ids, err, name)
+	}
+	if ids, err := ask(st, "OnlyInA"); err != nil || !slices.Equal(ids, []string{inA}) {
+		t.Errorf("when all can be read: %v, %v, want %s", ids, err, inA)
+	}
+	want := []string{inA, inB}
+	slices.Sort(want)
+	if ids, err := ask(st, "InBoth"); err != nil || !slices.Equal(ids, want) {
+		t.Errorf("when all can be read: %v, %v, want %v", ids, err, want)
+	}
+	// Then it is kept, and a name that is nowhere is an answer, not an error.
+	if ids, err := ask(short, "InBoth"); err != nil || !slices.Equal(ids, want) {
+		t.Errorf("the kept answer: %v, %v, want %v", ids, err, want)
+	}
+	if ids, err := ask(st, "Nowhere"); err != nil || len(ids) != 0 {
+		t.Errorf("a name that is nowhere: %v, %v", ids, err)
+	}
+}
+
+// A repository whose one crawled tip is a tag on a tree has no commit, for good: a search of all is whole without it, and
+// a name or a path is found in the others.
+func TestSearchBesideARepositoryWithoutACommit(t *testing.T) {
+	t.Parallel()
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.go", "package a\n\nfunc OnlyHere() {}\n", "first")
+	gittest.Git(t, w, "tag", "v1")
+	f := serveParsed(t, w)
+	f.srv.warming.Store(false)
+	other := gittest.Init(t)
+	gittest.Commit(t, other, "b.go", "package b\n", "first")
+	gittest.Git(t, other, "tag", "tree", "HEAD^{tree}")
+	l := laketest.OpenWrite(t, f.s)
+	in, err := crawl.ResolveInputs(f.s, []string{other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{Selection: crawl.Selection{Tags: []string{"tree"}, Baseline: "none"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, release, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	bare := 0
+	for _, r := range st.repos {
+		if _, err := r.Head(ctx, "commit"); errors.Is(err, query.ErrInvalid) {
+			bare++
+		}
+	}
+	if len(st.repos) != 2 || bare != 1 {
+		t.Fatalf("%d repositories, %d with a tree as their only tip", len(st.repos), bare)
+	}
+	r, err := f.srv.Search(ctx, &sourcev1.SearchRequest{Text: "OnlyHere", Kinds: []sourcev1.SearchKind{sourcev1.SearchKind_SEARCH_KIND_SYMBOL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := r.GetGroups()[0]; g.GetPartial() || g.GetTotal() != 1 {
+		t.Errorf("a search of all: partial %v %q, %d hits", g.GetPartial(), g.GetPartialRepos(), g.GetTotal())
+	}
+	if ids, err := f.srv.holdersOfName(ctx, st, "OnlyHere", "", false); err != nil || len(ids) != 1 {
+		t.Errorf("the holders of a name: %v, %v", ids, err)
+	}
+	if ids, err := f.srv.holdersOfPath(ctx, st, "a.go"); err != nil || len(ids) != 1 {
+		t.Errorf("the holders of a path: %v, %v", ids, err)
 	}
 }

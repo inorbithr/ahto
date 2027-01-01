@@ -34,6 +34,7 @@ type Result struct {
 	LatencyMS   uint16
 	StatusClass uint8 // the hundreds digit of the HTTP status
 	Class       uint8
+	Detail      *Detail // nil when the prober says no more
 }
 
 // Prober runs one check. The Runner calls it from its workers, never two at once for one
@@ -61,6 +62,9 @@ type NetProber struct {
 	strict, open *http.Client
 	dialStrict   *net.Dialer
 	dialOpen     *net.Dialer
+	roots        *x509.CertPool // of a gRPC check; nil is the system's. Set by a test.
+	// showable says whether the text of an answer from this address may be kept. A test changes it.
+	showable func(netip.Addr) bool
 }
 
 // NewNetProber returns the prober the gateway uses. Connections are never kept alive (a
@@ -70,6 +74,7 @@ func NewNetProber() *NetProber {
 	p := &NetProber{
 		dialStrict: &net.Dialer{Control: guard, KeepAlive: -1},
 		dialOpen:   &net.Dialer{KeepAlive: -1},
+		showable:   func(a netip.Addr) bool { return egress.Special(a) == "" && !egress.HostNetwork(a) },
 	}
 	mk := func(d *net.Dialer) *http.Client {
 		return &http.Client{
@@ -94,36 +99,42 @@ func (p *NetProber) Probe(ctx context.Context, it *Item, private bool) Result {
 	if private {
 		d, c = p.dialOpen, p.open
 	}
-	if it.Kind == KindTCP {
-		start := time.Now()
-		conn, err := d.DialContext(ctx, "tcp", it.Target)
-		lat := since(start)
+	switch it.Kind {
+	case KindGRPC:
+		return p.probeGRPC(ctx, it, d)
+	case KindTCP:
+		c := newStopwatch()
+		conn, err := d.DialContext(c.trace(ctx), "tcp", it.Target)
+		r := Result{OK: err == nil, LatencyMS: since(c.start), Detail: &Detail{Parts: c.parts()}}
 		if err != nil {
-			return Result{LatencyMS: lat, Class: classify(err)}
+			r.Class = classify(err)
+			return r
 		}
 		_ = conn.Close()
-		return judge(it, Result{OK: true, LatencyMS: lat})
+		return judge(it, r)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, it.Target, nil)
 	if err != nil {
 		return Result{Class: ClassOther}
 	}
-	start := time.Now()
-	resp, err := c.Do(req)
-	lat := since(start)
+	clk := newStopwatch()
+	resp, err := c.Do(req.WithContext(clk.trace(ctx)))
+	r := Result{LatencyMS: since(clk.start), Detail: &Detail{}}
 	if err != nil {
-		return Result{LatencyMS: lat, Class: classify(err)}
+		r.Class, r.Detail.Parts = classify(err), clk.parts()
+		return r
+	}
+	defer func() { _ = resp.Body.Close() }()
+	r.StatusClass, r.Detail.HTTPStatus = uint8(resp.StatusCode/100), uint16(resp.StatusCode)
+	if it.ExpectStatus != 0 && resp.StatusCode != it.ExpectStatus || it.ExpectStatus == 0 && (resp.StatusCode < 200 || resp.StatusCode > 299) {
+		r.Class = ClassStatus
+		r.Detail.Text = p.textOf(resp, private, clk.peer.Load())
+		r.Detail.Parts = clk.parts()
+		return r
 	}
 	// The body is dropped, at most 512 bytes, through io.Discard's pooled buffer.
 	_, _ = io.CopyN(io.Discard, resp.Body, 512)
-	_ = resp.Body.Close()
-	r := Result{LatencyMS: lat, StatusClass: uint8(resp.StatusCode / 100)}
-	switch {
-	case it.ExpectStatus != 0 && resp.StatusCode != it.ExpectStatus,
-		it.ExpectStatus == 0 && (resp.StatusCode < 200 || resp.StatusCode > 299):
-		r.Class = ClassStatus
-		return r
-	}
+	r.Detail.Parts = clk.parts()
 	r.OK = true
 	return judge(it, r)
 }
@@ -137,6 +148,10 @@ func judge(it *Item, r Result) Result {
 }
 
 func since(t time.Time) uint16 { return uint16(min(time.Since(t).Milliseconds(), 65535)) }
+
+// wsaRefused is a refused connection on Windows (WSAECONNREFUSED), which syscall.ECONNREFUSED
+// is not there. No other system has an error of this number.
+const wsaRefused = syscall.Errno(10061)
 
 // classify names why a call failed, never keeping its text.
 func classify(err error) uint8 {
@@ -156,7 +171,7 @@ func classify(err error) uint8 {
 		return ClassTimeout
 	case errors.As(err, &dns):
 		return ClassDNS
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, wsaRefused):
 		return ClassRefused
 	case errors.As(err, &ua), errors.As(err, &hn), errors.As(err, &ci), errors.As(err, &cv), errors.As(err, &rec):
 		return ClassTLS

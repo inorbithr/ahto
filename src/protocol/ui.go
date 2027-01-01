@@ -159,6 +159,8 @@ func uiFile(ui fs.FS, name, token string, w http.ResponseWriter, r *http.Request
 	}
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "frame-ancestors 'self'") // no other origin shows the page inside its own
+	h.Set("X-Frame-Options", "SAMEORIGIN")
 	if strings.HasPrefix(name, "assets/") {
 		h.Set("Cache-Control", ImmutableCache)
 	} else {

@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,6 +47,13 @@ type Blame struct {
 	Commits []BlameCommit
 }
 
+// ErrBlameTooLarge is a blame over maxBlame.
+var ErrBlameTooLarge = errors.New("git blame: more than an answer can carry")
+
+// maxBlame is the most a blame may hold, with 128 bytes and its path for each hunk: at most 131,072 hunks. The gateway carries answers of up
+// to 4 MiB (protocol.MaxBodyBytes) and a hunk takes over 40 bytes there, so a larger one reached no caller whole.
+const maxBlame = 16 << 20
+
 // Blame runs `git blame --porcelain` on path at commit. Path is a file of the commit's
 // tree; a path git does not find is an *Error.
 func (r *Runner) Blame(ctx context.Context, gitDir string, commit OID, path string) (Blame, error) {
@@ -72,6 +80,7 @@ func (r *Runner) Blame(ctx context.Context, gitDir string, commit OID, path stri
 // git names it, then the line itself after a tab.
 type blameParser struct {
 	out   Blame
+	held  int // bytes, see maxBlame
 	index map[OID]int
 	cur   *BlameCommit
 	// line is whether a header waits for its tab-led content.
@@ -97,6 +106,9 @@ func (p *blameParser) feed(rec []byte) error {
 		return fmt.Errorf("git blame: a detail outside a header")
 	}
 	c, v := p.cur, string(val)
+	if p.held += len(v); p.held > maxBlame {
+		return ErrBlameTooLarge
+	}
 	switch string(key) {
 	case "author":
 		c.Author = v
@@ -155,6 +167,9 @@ func (p *blameParser) header(oid OID, val string) error {
 				path = p.out.Hunks[j].Path
 				break
 			}
+		}
+		if p.held += 128 + len(path); p.held > maxBlame {
+			return ErrBlameTooLarge
 		}
 		p.out.Hunks = append(p.out.Hunks, BlameHunk{Commit: oid, Path: path, OrigLine: n[0], Line: n[1], Lines: n[2]})
 	case len(p.out.Hunks) == 0 || p.out.Hunks[len(p.out.Hunks)-1].Commit != oid:

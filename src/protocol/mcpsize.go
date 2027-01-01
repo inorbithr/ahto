@@ -58,9 +58,10 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`tools take the repository id it answers. Most questions are one call: explain_symbol, impact, relevant_tests or another built-in through function_call (its args are `+
 	`strings; a built-in that ranks takes args.limit, the most rows it answers, so set it to the number the `+
 	`question asks for). Where a symbol is defined (line is its func line, after the doc comment), who calls `+
-	`it (one caller row per call, tests included; a more row says how many were left out), its tests and `+
-	`history: explain_symbol with args.name; args.section asks only the parts the question needs, which is `+
-	`smaller and faster (section=definition for where it is, section=caller,test to count its calls: the caller `+
+	`it (one caller row per call, tests included; a more row says how many were left out) and its `+
+	`tests: explain_symbol with args.name (up to 8 names at once). args.section asks only the parts the question `+
+	`needs: code for the definitions' lines, history or owner (left out unless named), `+
+	`(section=definition for where it is, section=caller,test to count its calls: the caller `+
 	`and test rows plus what a more row adds). The most changed files: hot_files, args.last=N for the last N `+
 	`commits, since and until for a window (RFC 3339 times, as 2020-01-01T00:00:00Z). The exported methods of a type: exported_api with args.container `+
 	`and args.path. Files and lines under a directory, at any depth: language_breakdown with args.path. The `+
@@ -121,7 +122,7 @@ var coreDescriptions = map[string]string{
 		`start_line and end_line read part; match (a regex): only matching lines, as grep -n.`,
 	"source_list_history": `Commits that change a path, newest first, first-parent. ` +
 		`Page with page_token.`,
-	"source_search":           `Finds files, symbols, commits, people and code lines holding all words of text.`,
+	"source_search":           `Finds files, symbols, commits, people, code with all words of text (a|b: or), in path.`,
 	"source_get_file_summary": `Totals under a path at any depth: files, bytes, lines, folders, per language, the most-changed files.`,
 	"source_get_commit":       `One commit: author, message, parents and the files it changes.`,
 	"source_find_files":       `Files whose path contains text, ignoring case; all for empty text.`,

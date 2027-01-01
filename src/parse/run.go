@@ -248,6 +248,31 @@ func (b *budget) release(w int64) {
 	}
 }
 
+// steps is how long each part of a run took, for one debug line at its end: a parse of 2 files
+// took 18 s on a gateway (2026-12-30), and no line said where. The lake's write lock is held before Run
+// starts, so a wait for it is in none of them but between, where RunOptions.Between may give it back.
+type steps struct {
+	last                                 time.Time
+	engine, count, oneRange, list        time.Duration
+	seen, locate, space, slices, between time.Duration
+	ranges, candidates                   int
+	oneRangeFailed                       error // why the ranges followed the try of one
+}
+
+// done adds the time since the last part ended to d.
+func (s *steps) done(d *time.Duration) {
+	now := time.Now()
+	*d += now.Sub(s.last)
+	s.last = now
+}
+
+func (s *steps) log(took time.Duration) {
+	log.Debug().Dur("open_engine", s.engine).Dur("count_rows", s.count).Dur("list_one_range", s.oneRange).
+		AnErr("one_range_failed", s.oneRangeFailed).Dur("list_ranges", s.list).Int("ranges", s.ranges).
+		Int("candidates", s.candidates).Dur("seen", s.seen).Dur("locate_blobs", s.locate).Dur("check_space", s.space).
+		Dur("slices", s.slices).Dur("between_slices", s.between).Dur("took", took).Msg("parse: the parts of the run")
+}
+
 // Run parses the blobs of the lake that the seen index "parsed" does not hold, and those
 // an older Version parsed (every blob with o.Rebuild). It parses them in two lake runs: first
 // the blobs at a crawled ref tip or head (tree_files), then the rest of the history. Each
@@ -267,7 +292,9 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if err != nil || len(repos) == 0 {
 		return st, err
 	}
-	cands, err := candidates(ctx, l, o.Repos, o.Rebuild)
+	at := steps{last: t0}
+	defer func() { at.log(time.Since(t0)) }()
+	cands, err := candidates(ctx, l, o.Repos, o.Rebuild, &at)
 	if err != nil || len(cands) == 0 {
 		st.Duration = time.Since(t0)
 		return st, err
@@ -297,6 +324,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 			rest = append(rest, c)
 		}
 	}
+	at.done(&at.seen)
 	runner, err := git.NewRunner(l.Settings().Git, git.Target{})
 	if err != nil {
 		return st, err
@@ -315,6 +343,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if err != nil {
 		return st, fmt.Errorf("parse: %w", err)
 	}
+	at.done(&at.locate)
 	total, done := int64(len(tips)+len(rest)), int64(0)
 	slice := o.Slice
 	if slice <= 0 {
@@ -332,9 +361,11 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 				st.Duration = time.Since(t0)
 				return st, err
 			}
+			at.done(&at.space)
 			if err := runOnce(ctx, l, o, &st, runner, homes, todo[:n], old, progress); err != nil {
 				return st, err
 			}
+			at.done(&at.slices)
 			done += int64(n)
 			todo = todo[n:]
 			if done < total && o.Between != nil {
@@ -342,6 +373,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 					st.Duration = time.Since(t0)
 					return st, err
 				}
+				at.done(&at.between)
 			}
 		}
 	}
@@ -574,7 +606,7 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 		workers, rule = small, "small run"
 	}
 	log.Info().Int("workers", workers).Int("procs", runtime.GOMAXPROCS(0)).Uint64("host_memory", lake.HostMemory()).
-		Int64("go_memory_limit", rtdebug.SetMemoryLimit(-1)).Str("chosen_by", rule).Int("source_files", len(todo)).
+		Int64("go_memory_limit", rtdebug.SetMemoryLimit(-1)).Bool("gives_trees_back", GivesBack()).Str("chosen_by", rule).Int("source_files", len(todo)).
 		Msg("parse: workers")
 	jobs := make(chan job, 4*workers)
 	inFlight := newBudget(set.MaxBytes)
@@ -661,12 +693,57 @@ func repoList(m lake.Manifest, want []string) ([]string, error) {
 // when the lake fits), and keeps one row per blob that may need parsing, so its memory does not grow
 // with the lake: a blob parsed already is never listed. With repos only the blobs of those
 // repositories are listed.
-func candidates(ctx context.Context, l *lake.Lake, repos []string, rebuild bool) ([]candidate, error) {
+//
+// BucketCount goes by the rows of the whole lake, and each range reads the tables again. The blobs of some
+// of the repositories mostly fit in one range, so that is tried first (2026-12-30: 12.5 s in 16 ranges, 1.2 s
+// in one, on a lake of 14 million tree_files rows).
+func candidates(ctx context.Context, l *lake.Lake, repos []string, rebuild bool, at *steps) ([]candidate, error) {
 	e, err := query.OpenStage(ctx, l)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = e.Close() }()
+	at.done(&at.engine)
+	ranges, err := e.BlobRanges(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
+	}
+	at.done(&at.count)
+	some := len(repos) > 0 && len(repos) < len(l.Current().LiveRepos())
+	out, err := oneRangeFirst(ctx, ranges, some, at, func(ranges []query.BlobRange) ([]candidate, error) {
+		return listCandidates(ctx, e, ranges, repos, rebuild)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
+	}
+	at.candidates = len(out)
+	return out, nil
+}
+
+// oneRangeFirst is list over ranges. With try it lists every blob in one range first and, when that fails, goes on
+// to ranges with nothing of the first try: they need less memory and no room to spill, and a real fault comes back
+// from them.
+func oneRangeFirst(ctx context.Context, ranges []query.BlobRange, try bool, at *steps, list func([]query.BlobRange) ([]candidate, error)) ([]candidate, error) {
+	if try && len(ranges) > 1 {
+		out, err := list(query.BlobBuckets(1))
+		at.done(&at.oneRange)
+		if err == nil {
+			at.ranges = 1
+			return out, nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		at.oneRangeFailed = err
+	}
+	at.ranges = len(ranges)
+	out, err := list(ranges)
+	at.done(&at.list)
+	return out, err
+}
+
+// listCandidates reads the candidates of each of the ranges, in order.
+func listCandidates(ctx context.Context, e *query.Engine, ranges []query.BlobRange, repos []string, rebuild bool) ([]candidate, error) {
 	var out []candidate
 	each := func(row []any) error {
 		c := candidate{oid: git.OID(row[0].(string))}
@@ -686,8 +763,8 @@ func candidates(ctx context.Context, l *lake.Lake, repos []string, rebuild bool)
 		out = append(out, c)
 		return nil
 	}
-	if err := e.EachBlobRange(ctx, func(b query.BlobRange) string { return candidatesQuery(b, repos, rebuild) }, each); err != nil {
-		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
+	if err := e.EachInRanges(ctx, ranges, func(b query.BlobRange) string { return candidatesQuery(b, repos, rebuild) }, each); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -767,6 +844,14 @@ type tables struct {
 	calls    locked[lake.CallRow]
 	comments locked[lake.CommentRow]
 	syntax   locked[lake.SyntaxNodeRow]
+	all      []tableShard // of all of them
+}
+
+// tableShard is a shard of any table.
+type tableShard interface {
+	text() int64
+	end(least int64) error
+	close() error
 }
 
 func newTables(l *lake.Lake, r *lake.Run, workers int) *tables {
@@ -774,13 +859,13 @@ func newTables(l *lake.Lake, r *lake.Run, workers int) *tables {
 	// tables one per four.
 	nodes, small := max(1, (workers+1)/2), max(1, (workers+3)/4)
 	t := &tables{}
-	t.status.open(l, r, lake.TableParseStatus, small)
-	t.symbols.open(l, r, lake.TableSymbols, small)
-	t.imports.open(l, r, lake.TableImports, small)
-	t.refs.open(l, r, lake.TableSymbolRefs, small)
-	t.calls.open(l, r, lake.TableCalls, small)
-	t.comments.open(l, r, lake.TableComments, small)
-	t.syntax.open(l, r, lake.TableSyntaxNodes, nodes)
+	t.all = append(t.all, t.status.open(l, r, lake.TableParseStatus, small)...)
+	t.all = append(t.all, t.symbols.open(l, r, lake.TableSymbols, small)...)
+	t.all = append(t.all, t.imports.open(l, r, lake.TableImports, small)...)
+	t.all = append(t.all, t.refs.open(l, r, lake.TableSymbolRefs, small)...)
+	t.all = append(t.all, t.calls.open(l, r, lake.TableCalls, small)...)
+	t.all = append(t.all, t.comments.open(l, r, lake.TableComments, small)...)
+	t.all = append(t.all, t.syntax.open(l, r, lake.TableSyntaxNodes, nodes)...)
 	return t
 }
 
@@ -788,21 +873,38 @@ func newTables(l *lake.Lake, r *lake.Run, workers int) *tables {
 // what its writer still buffers; one after another they left the other cores idle for
 // 0.25 to 0.35 s at the end of each runOnce on tokio (8 cores, 2026-11-30).
 func (t *tables) close() error {
-	var fns []func() error
-	fns = t.status.closers(fns)
-	fns = t.symbols.closers(fns)
-	fns = t.imports.closers(fns)
-	fns = t.refs.closers(fns)
-	fns = t.calls.closers(fns)
-	fns = t.comments.closers(fns)
-	fns = t.syntax.closers(fns)
-	errs := make([]error, len(fns))
+	errs := make([]error, len(t.all))
 	var wg sync.WaitGroup
-	for i, f := range fns {
-		wg.Go(func() { errs[i] = f() })
+	for i, s := range t.all {
+		wg.Go(func() { errs[i] = s.close() })
 	}
 	wg.Wait()
 	return errors.Join(errs...)
+}
+
+// mostRunText is how much text the open files of all tables of a run hold together before those with leastText or more of it
+// are ended. With six workers kubernetes had 31 MB at most, linux 29 and node 24. Elasticsearch had 52: it gets 36 files
+// instead of 22, in the same time (2026-12-31).
+var mostRunText int64 = 48 << 20
+
+const leastText = 1 << 20
+
+// trim ends the files that hold much text once all hold mostRunText. It waits for none: the worker that writes to one
+// trims after it.
+func (t *tables) trim() error {
+	all := int64(0)
+	for _, s := range t.all {
+		all += s.text()
+	}
+	if all < mostRunText {
+		return nil
+	}
+	for _, s := range t.all {
+		if err := s.end(leastText); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // locked is one table's writers, which every worker shares. Each shard is its own
@@ -818,19 +920,25 @@ type shard[T any] struct {
 	w  *lake.TableWriter[T]
 }
 
-func (l *locked[T]) open(lk *lake.Lake, r *lake.Run, table string, n int) {
+func (l *locked[T]) open(lk *lake.Lake, r *lake.Run, table string, n int) (all []tableShard) {
 	l.shards = make([]*shard[T], n)
 	for i := range l.shards {
 		l.shards[i] = &shard[T]{w: lake.NewTableWriter[T](lk, r, table)}
+		all = append(all, l.shards[i])
 	}
+	return all
 }
 
-// closers appends each shard's Close to fns.
-func (l *locked[T]) closers(fns []func() error) []func() error {
-	for _, s := range l.shards {
-		fns = append(fns, s.w.Close)
+func (s *shard[T]) text() int64  { return s.w.Text() }
+func (s *shard[T]) close() error { return s.w.Close() }
+
+// end ends the shard's file when it holds least bytes of text and no worker writes to it.
+func (s *shard[T]) end(least int64) error {
+	if s.w.Text() < least || !s.mu.TryLock() {
+		return nil
 	}
-	return fns
+	defer s.mu.Unlock()
+	return s.w.End()
 }
 
 // write appends one blob's rows as a group: in one file and in their order. It takes the
@@ -968,7 +1076,7 @@ func (w *worker) write(blob string, res *Result) error {
 		}
 		w.stats.Rows[lake.TableSyntaxNodes] += int64(len(res.Nodes))
 	}
-	return nil
+	return w.out.trim()
 }
 
 // nodeChunk is the rows of syntax_nodes a worker makes at a time.

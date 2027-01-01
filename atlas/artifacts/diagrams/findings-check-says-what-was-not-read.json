@@ -1,0 +1,97 @@
+{
+  "artifact": "art-725dfe1c0a27fb0648a8",
+  "edges": [
+    {
+      "from": "lock",
+      "label": "read",
+      "style": "data",
+      "to": "parse"
+    },
+    {
+      "from": "parse",
+      "label": "packages",
+      "style": "data",
+      "to": "match"
+    },
+    {
+      "from": "match",
+      "label": "findings",
+      "style": "data",
+      "to": "check"
+    },
+    {
+      "from": "parse",
+      "label": "cannot read",
+      "state": "new",
+      "style": "fail",
+      "to": "unread"
+    },
+    {
+      "from": "unread",
+      "label": "never good",
+      "state": "new",
+      "style": "event",
+      "to": "check"
+    }
+  ],
+  "height": 300,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "of the product",
+      "h": 64,
+      "id": "lock",
+      "kind": "file",
+      "name": "Lock files",
+      "w": 160,
+      "x": 20,
+      "y": 90
+    },
+    {
+      "detail": "pnpm 5: version without its peers",
+      "h": 64,
+      "id": "parse",
+      "kind": "app",
+      "name": "Parser",
+      "state": "changed",
+      "w": 190,
+      "x": 240,
+      "y": 90
+    },
+    {
+      "detail": "match by name and version",
+      "h": 64,
+      "id": "match",
+      "kind": "db",
+      "name": "Advisories",
+      "w": 180,
+      "x": 500,
+      "y": 90
+    },
+    {
+      "detail": "counted in the reason",
+      "h": 64,
+      "id": "unread",
+      "kind": "file",
+      "name": "Not read",
+      "state": "new",
+      "w": 190,
+      "x": 240,
+      "y": 220
+    },
+    {
+      "detail": "good only when all was read",
+      "h": 64,
+      "id": "check",
+      "kind": "app",
+      "name": "Findings check",
+      "state": "changed",
+      "w": 190,
+      "x": 750,
+      "y": 90
+    }
+  ],
+  "text": "Lock files (of the product)\nParser (pnpm 5: version without its peers) (changed)\nAdvisories (match by name and version)\nNot read (counted in the reason) (new)\nFindings check (good only when all was read) (changed)\nLock files → Parser: read\nParser → Advisories: packages\nAdvisories → Findings check: findings\nParser → Not read: cannot read (new)\nNot read → Findings check: never good (new)",
+  "title": "The findings check says what was not read",
+  "width": 956
+}

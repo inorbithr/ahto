@@ -30,7 +30,7 @@ const banner = {
 const quote = ["We want to revive", "golang.org/x/example as a", "test case for an", "experiment with a 'gonew'", "command."];
 const about =
   "One question about the function String of github.com/golang/example. The agent calls explain_symbol once. The answer: " +
-  "main calls it in hello/hello.go, line 68, and two tests use it. Russ Cox added it on 2023-07-28, and his commit says why. " +
+  "main calls it in hello/hello.go, line 68, and two tests use it. Russ Cox changed it last, on 2023-07-28, and that commit says why. " +
   "A second call, relevant_tests, gives the command that tests it.";
 const scene = cards([
   ["The agent asks once", (x, y, c) => [

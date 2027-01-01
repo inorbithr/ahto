@@ -62,7 +62,8 @@ func SearchCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:  "search",
 		Usage: "find files, symbols, commits, people and code lines",
-		Description: "Every word must match, ignoring case, as source_search finds them. --kind picks what to find. " +
+		Description: "Every word must match, ignoring case, as source_search finds them; foo|bar matches either. " +
+			"--path limits files, symbols and code to a file or folder. --kind picks what to find. " +
 			"A commit hit is a commit whose message holds the words (fix commits: `search --kind commit fix`). " +
 			"To find the commits whose diff added or removed an exact text, call `function call introduced_by text=...` (add `match=regex` for a regular expression).",
 		Category:  "Ask the lake",
@@ -70,6 +71,7 @@ func SearchCommand() *ucli.Command {
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "repo", Usage: "the repository, an id or a name from `ahto repo list`; default every repository"},
 			&ucli.StringFlag{Name: "at", Usage: "a commit id, branch or tag to search at; needs one repository"},
+			&ucli.StringFlag{Name: "path", Usage: "a file or folder, from the repository root"},
 			&ucli.StringSliceFlag{Name: "kind", Usage: "file, symbol, commit, person or code; repeat or separate with commas; default all"},
 			&ucli.IntFlag{Name: "limit", Usage: "the most hits of each kind (at most 100)", Value: 8},
 			outputFlag()},
@@ -216,7 +218,7 @@ func search(ctx context.Context, cmd *ucli.Command) error {
 		return errors.New("search takes words: ahto search <words...>")
 	}
 	req := &sourcev1.SearchRequest{Text: strings.Join(cmd.Args().Slice(), " "), Repo: cmd.String("repo"), Commit: cmd.String("at"),
-		Limit: int32(min(cmd.Int("limit"), 100))} //nolint:gosec // clamped
+		Path: cmd.String("path"), Limit: int32(min(cmd.Int("limit"), 100))} //nolint:gosec // clamped
 	for _, k := range cmd.StringSlice("kind") {
 		for _, name := range strings.Split(k, ",") {
 			kind, ok := searchKinds[strings.ToLower(strings.TrimSpace(name))]

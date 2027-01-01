@@ -1,8 +1,10 @@
 package parquet_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	pq "github.com/parquet-go/parquet-go"
@@ -113,5 +115,36 @@ func TestWriterSchemaMaps(t *testing.T) {
 	}
 	if len(rows) != 3 || *rows[0].Name != "a" || *rows[0].N != 1 || rows[1].Name != nil || *rows[1].N != 2 || *rows[2].Name != "c" || rows[2].N != nil {
 		t.Fatalf("rows = %+v", rows)
+	}
+}
+
+// A large text stands in its compressed page. Beside it only the bounds of the row group hold it, unless the column has none.
+func TestWriterBounds(t *testing.T) {
+	type row struct {
+		ID   int64  `parquet:"id"`
+		Name string `parquet:"name"`
+		Text string `parquet:"text"`
+	}
+	store := open(t, "zstd")
+	name, text := strings.Repeat("name", 1000), strings.Repeat("text", 1000)
+	w, err := parquet.Create[row](store, "t.parquet", parquet.NoBounds("text"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(row{1, name, text}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(store.Dir(), "t.parquet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, m := bytes.Count(b, []byte(name)), bytes.Count(b, []byte(text)); n != 2 || m != 0 {
+		t.Errorf("the name stands %d times in the file and the text %d times; want 2 and 0", n, m)
+	}
+	if got, err := parquet.Read[row](store, "t.parquet"); err != nil || len(got) != 1 || got[0].Text != text {
+		t.Errorf("read %d rows, %v", len(got), err)
 	}
 }

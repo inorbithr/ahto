@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -38,7 +37,7 @@ func (f *fakeNow) add(d time.Duration) {
 func roleStore(t testing.TB, path string, clk *fakeNow) *Store {
 	t.Helper()
 	if path == "" {
-		path = filepath.Join(t.TempDir(), "tasks.duckdb")
+		path = newPath(t)
 	}
 	st, err := Open(t.Context(), Settings{Path: path}, Options{Now: clk.now})
 	if err != nil {
@@ -50,7 +49,7 @@ func roleStore(t testing.TB, path string, clk *fakeNow) *Store {
 
 func newClock() *fakeNow { return &fakeNow{t: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)} }
 
-// tokens are the lease tokens the tests were given, by session label: claim and note send the
+// tokens are the lease tokens the tests were given, by test and session label: claim and note send the
 // session's latest, as a real client keeps its token.
 var tokens sync.Map
 
@@ -59,55 +58,66 @@ type lease struct {
 	epoch int64
 }
 
-func leaseOf(session string) lease { v, _ := tokens.Load(session); l, _ := v.(lease); return l }
-
-func tokenOfSession(session string) string { return leaseOf(session).token }
-
-func epochOfSession(session string) int64 { return leaseOf(session).epoch }
-
-func claim(session string) *taskv1.ClaimRoleRequest {
-	return &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: session, HolderName: "agent " + session, Token: tokenOfSession(session), Epoch: epochOfSession(session)}
+// sessionOf names a session of one test: tests that run beside each other use the same labels.
+func sessionOf(t testing.TB, session string) [2]string {
+	name, _, _ := strings.Cut(t.Name(), "/")
+	return [2]string{name, session}
 }
 
-func note(session, kind, text string) *taskv1.NoteRoleRequest {
-	return &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: session, Kind: kind, Text: text, Token: tokenOfSession(session), Epoch: epochOfSession(session)}
+func leaseOf(t testing.TB, session string) lease {
+	v, _ := tokens.Load(sessionOf(t, session))
+	l, _ := v.(lease)
+	return l
+}
+
+func tokenOfSession(t testing.TB, session string) string { return leaseOf(t, session).token }
+
+func epochOfSession(t testing.TB, session string) int64 { return leaseOf(t, session).epoch }
+
+func claim(t testing.TB, session string) *taskv1.ClaimRoleRequest {
+	return &taskv1.ClaimRoleRequest{Project: "term", Name: "lead", Session: session, HolderName: "agent " + session, Token: tokenOfSession(t, session), Epoch: epochOfSession(t, session)}
+}
+
+func note(t testing.TB, session, kind, text string) *taskv1.NoteRoleRequest {
+	return &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: session, Kind: kind, Text: text, Token: tokenOfSession(t, session), Epoch: epochOfSession(t, session)}
 }
 
 // claimT is ClaimRole that keeps the token it is given.
-func claimT(st *Store, ctx context.Context, req *taskv1.ClaimRoleRequest) (*taskv1.ClaimRoleResponse, error) {
+func claimT(t testing.TB, st *Store, ctx context.Context, req *taskv1.ClaimRoleRequest) (*taskv1.ClaimRoleResponse, error) {
 	out, err := st.ClaimRole(ctx, req)
 	if out.GetToken() != "" {
-		tokens.Store(req.GetSession(), lease{out.GetToken(), out.GetRole().GetLease().GetEpoch()})
+		tokens.Store(sessionOf(t, req.GetSession()), lease{out.GetToken(), out.GetRole().GetLease().GetEpoch()})
 	}
 	return out, err
 }
 
-func takeT(st *Store, ctx context.Context, req *taskv1.TakeOverRoleRequest) (*taskv1.TakeOverRoleResponse, error) {
+func takeT(t testing.TB, st *Store, ctx context.Context, req *taskv1.TakeOverRoleRequest) (*taskv1.TakeOverRoleResponse, error) {
 	out, err := st.TakeOverRole(ctx, req)
 	if out.GetToken() != "" {
-		tokens.Store(req.GetClaim().GetSession(), lease{out.GetToken(), out.GetRole().GetLease().GetEpoch()})
+		tokens.Store(sessionOf(t, req.GetClaim().GetSession()), lease{out.GetToken(), out.GetRole().GetLease().GetEpoch()})
 	}
 	return out, err
 }
 
 func TestRoleOneHolderThenExpiry(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	ctx := t.Context()
 
-	first, err := claimT(st, ctx, claim("s-one"))
+	first, err := claimT(t, st, ctx, claim(t, "s-one"))
 	if err != nil || first.GetRole().GetLease().GetEpoch() != 1 || first.GetRenewed() {
 		t.Fatalf("first claim = %v, %v", first, err)
 	}
 	clk.add(40 * time.Second)
-	_, err = claimT(st, ctx, claim("s-two"))
+	_, err = claimT(t, st, ctx, claim(t, "s-two"))
 	if guardOf(err) != ruleRoleHeld || !strings.Contains(err.Error(), "held by agent s-one (session s-one), alive 40s ago") {
 		t.Fatalf("second claim while live = %v", err)
 	}
 
 	// A renewal pushes the end out and writes no op.
 	clk.add(60 * time.Second)
-	renewed, err := claimT(st, ctx, claim("s-one"))
+	renewed, err := claimT(t, st, ctx, claim(t, "s-one"))
 	if err != nil || !renewed.GetRenewed() || !renewed.GetRole().GetLive() {
 		t.Fatalf("renewal = %v, %v", renewed, err)
 	}
@@ -115,34 +125,35 @@ func TestRoleOneHolderThenExpiry(t *testing.T) {
 		t.Fatalf("a renewal wrote an op: %d ops, then %d", first.GetRole().GetOps(), got.GetRole().GetOps())
 	}
 	clk.add(100 * time.Second) // 200 s after the claim, 100 after the renewal
-	if _, err := claimT(st, ctx, claim("s-two")); guardOf(err) != ruleRoleHeld {
+	if _, err := claimT(t, st, ctx, claim(t, "s-two")); guardOf(err) != ruleRoleHeld {
 		t.Fatalf("claim 100 s after a renewal = %v", err)
 	}
 
 	clk.add(21 * time.Second) // 121 s after the renewal
-	took, err := claimT(st, ctx, claim("s-two"))
+	took, err := claimT(t, st, ctx, claim(t, "s-two"))
 	if err != nil || !took.GetTookOver() || took.GetRole().GetHolder().GetSession() != "s-two" ||
 		took.GetRole().GetLease().GetEpoch() != 2 || took.GetRole().GetHop() != 1 {
 		t.Fatalf("claim after expiry = %v, %v", took, err)
 	}
 	// The one that lost it is fenced.
-	_, err = st.NoteRole(ctx, note("s-one", "note", "still here"))
+	_, err = st.NoteRole(ctx, note(t, "s-one", "note", "still here"))
 	if guardOf(err) != ruleRoleNotHolder {
 		t.Fatalf("note by the old holder = %v", err)
 	}
 }
 
 func TestRoleForcedTakeoverIsLogged(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
-	if _, err := claimT(st, t.Context(), claim("s-one")); err != nil {
+	if _, err := claimT(t, st, t.Context(), claim(t, "s-one")); err != nil {
 		t.Fatal(err)
 	}
 	owner := metadata.NewIncomingContext(t.Context(), metadata.Pairs(protocol.MDPerson, "owner@example.org"))
-	if _, err := takeT(st, owner, &taskv1.TakeOverRoleRequest{Claim: claim("s-two")}); err == nil {
+	if _, err := takeT(t, st, owner, &taskv1.TakeOverRoleRequest{Claim: claim(t, "s-two")}); err == nil {
 		t.Fatal("a takeover without a reason was taken")
 	}
-	out, err := takeT(st, owner, &taskv1.TakeOverRoleRequest{Claim: claim("s-two"), Reason: "s-one is stuck"})
+	out, err := takeT(t, st, owner, &taskv1.TakeOverRoleRequest{Claim: claim(t, "s-two"), Reason: "s-one is stuck"})
 	if err != nil || out.GetFromSession() != "s-one" || out.GetRole().GetHolder().GetSession() != "s-two" || !out.GetRole().GetLive() {
 		t.Fatalf("takeover = %v, %v", out, err)
 	}
@@ -159,20 +170,21 @@ func TestRoleForcedTakeoverIsLogged(t *testing.T) {
 		t.Fatalf("takeover event = %+v", ev)
 	}
 	// The loser's next write names who holds the role.
-	if _, err := st.NoteRole(t.Context(), note("s-one", "note", "x")); guardOf(err) != ruleRoleNotHolder || !strings.Contains(err.Error(), "agent s-two") {
+	if _, err := st.NoteRole(t.Context(), note(t, "s-one", "note", "x")); guardOf(err) != ruleRoleNotHolder || !strings.Contains(err.Error(), "agent s-two") {
 		t.Fatalf("note by the loser = %v", err)
 	}
 }
 
 func TestRoleLogSurvivesRestartAndReadsBack(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
-	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	path := newPath(t)
 	st, err := Open(t.Context(), Settings{Path: path}, Options{Now: clk.now})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	if _, err := claimT(st, ctx, claim("s-one")); err != nil {
+	if _, err := claimT(t, st, ctx, claim(t, "s-one")); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []*taskv1.NoteRoleRequest{
@@ -184,7 +196,7 @@ func TestRoleLogSurvivesRestartAndReadsBack(t *testing.T) {
 		{Kind: "note", Key: "n-1", Text: "temporary"},
 		{Kind: "drop", Key: "n-1"},
 	} {
-		n.Project, n.Name, n.Session, n.Token, n.Epoch = "term", "lead", "s-one", tokenOfSession("s-one"), epochOfSession("s-one")
+		n.Project, n.Name, n.Session, n.Token, n.Epoch = "term", "lead", "s-one", tokenOfSession(t, "s-one"), epochOfSession(t, "s-one")
 		if _, err := st.NoteRole(ctx, n); err != nil {
 			t.Fatalf("note %s: %v", n.Kind, err)
 		}
@@ -215,39 +227,41 @@ func TestRoleLogSurvivesRestartAndReadsBack(t *testing.T) {
 	if e := r.GetEntries()[2]; e.GetBlockedOn() != "apr_123" || e.GetBy() != "s-one" || e.GetEpoch() != 1 {
 		t.Fatalf("pending entry = %v", e)
 	}
-	next, err := claimT(st2, ctx, claim("s-two"))
+	next, err := claimT(t, st2, ctx, claim(t, "s-two"))
 	if err != nil || !next.GetTookOver() || len(next.GetRole().GetEntries()) != 4 {
 		t.Fatalf("next holder = %v, %v", next, err)
 	}
 }
 
 func TestRoleRestartKeepsARenewedLease(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
-	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	path := newPath(t)
 	st, err := Open(t.Context(), Settings{Path: path}, Options{Now: clk.now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := claimT(st, t.Context(), claim("s-one")); err != nil {
+	if _, err := claimT(t, st, t.Context(), claim(t, "s-one")); err != nil {
 		t.Fatal(err)
 	}
 	clk.add(100 * time.Second)
-	if _, err := claimT(st, t.Context(), claim("s-one")); err != nil {
+	if _, err := claimT(t, st, t.Context(), claim(t, "s-one")); err != nil {
 		t.Fatal(err)
 	}
 	_ = st.Close()
 	clk.add(100 * time.Second)
 	st2 := roleStore(t, path, clk)
-	if _, err := claimT(st2, t.Context(), claim("s-two")); guardOf(err) != ruleRoleHeld {
+	if _, err := claimT(t, st2, t.Context(), claim(t, "s-two")); guardOf(err) != ruleRoleHeld {
 		t.Fatalf("claim 100 s after a renewal that a restart came between = %v", err)
 	}
 }
 
 func TestRoleLogNeverKeepsASecret(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	ctx := t.Context()
-	if _, err := claimT(st, ctx, claim("s-one")); err != nil {
+	if _, err := claimT(t, st, ctx, claim(t, "s-one")); err != nil {
 		t.Fatal(err)
 	}
 	// Built at run time: the repository's own secret scan reads this file too.
@@ -260,7 +274,7 @@ func TestRoleLogNeverKeepsASecret(t *testing.T) {
 		"Authorization: Bearer " + token,
 	}
 	for _, l := range lines {
-		out, err := st.NoteRole(ctx, note("s-one", "note", l))
+		out, err := st.NoteRole(ctx, note(t, "s-one", "note", l))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -268,7 +282,7 @@ func TestRoleLogNeverKeepsASecret(t *testing.T) {
 			t.Errorf("%q was not masked: %q", l, out.GetEntry().GetText())
 		}
 	}
-	out, err := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "decision", Token: tokenOfSession("s-one"), Epoch: epochOfSession("s-one"),
+	out, err := st.NoteRole(ctx, &taskv1.NoteRoleRequest{Project: "term", Name: "lead", Session: "s-one", Kind: "decision", Token: tokenOfSession(t, "s-one"), Epoch: epochOfSession(t, "s-one"),
 		Text: "use the vault", Why: "the token was " + token, Refs: []*taskv1.RoleRef{{Kind: "commit", Ref: "abc1234", Title: "uses " + token}}})
 	if err != nil || !out.GetMasked() {
 		t.Fatalf("why and a reference title: %v, %v", out, err)
@@ -285,61 +299,63 @@ func TestRoleLogNeverKeepsASecret(t *testing.T) {
 		}
 	}
 	// What is not a secret stays as written, and a long text is cut.
-	ok, _ := st.NoteRole(ctx, note("s-one", "done", "merged abc1234567 as PR #12"))
+	ok, _ := st.NoteRole(ctx, note(t, "s-one", "done", "merged abc1234567 as PR #12"))
 	if ok.GetMasked() || ok.GetEntry().GetText() != "merged abc1234567 as PR #12" {
 		t.Fatalf("plain text changed: %v", ok)
 	}
-	long, _ := st.NoteRole(ctx, note("s-one", "note", strings.Repeat("word ", 200)))
+	long, _ := st.NoteRole(ctx, note(t, "s-one", "note", strings.Repeat("word ", 200)))
 	if n := len([]rune(long.GetEntry().GetText())); n != 400 {
 		t.Fatalf("text is %d characters", n)
 	}
 }
 
 func TestRoleRefusals(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	ctx := t.Context()
-	if _, err := st.NoteRole(ctx, note("s-one", "note", "x")); guardOf(err) != ruleRoleNotHolder {
+	if _, err := st.NoteRole(ctx, note(t, "s-one", "note", "x")); guardOf(err) != ruleRoleNotHolder {
 		t.Fatalf("note on a role nobody holds = %v", err)
 	}
-	if _, err := claimT(st, ctx, claim("s-one")); err != nil {
+	if _, err := claimT(t, st, ctx, claim(t, "s-one")); err != nil {
 		t.Fatal(err)
 	}
-	stale := note("s-one", "note", "x")
+	stale := note(t, "s-one", "note", "x")
 	stale.Epoch = 9
 	if _, err := st.NoteRole(ctx, stale); guardOf(err) != ruleRoleStale {
 		t.Fatalf("a note at the wrong epoch = %v", err)
 	}
-	for _, bad := range []*taskv1.NoteRoleRequest{note("s-one", "poem", "x"), note("s-one", "note", ""), {Project: "term", Name: "lead", Session: "s-one", Kind: "drop"},
+	for _, bad := range []*taskv1.NoteRoleRequest{note(t, "s-one", "poem", "x"), note(t, "s-one", "note", ""), {Project: "term", Name: "lead", Session: "s-one", Kind: "drop"},
 		{Project: "term", Name: "lead", Session: "s-one", Kind: "pending", Text: "x", State: "someday"}} {
 		if _, err := st.NoteRole(ctx, bad); err == nil {
 			t.Errorf("accepted %v", bad)
 		}
 	}
-	if _, err := claimT(st, ctx, &taskv1.ClaimRoleRequest{Project: "a/b", Name: "lead", Session: "s"}); err == nil {
+	if _, err := claimT(t, st, ctx, &taskv1.ClaimRoleRequest{Project: "a/b", Name: "lead", Session: "s"}); err == nil {
 		t.Error("a slash in the project was accepted")
 	}
 	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-two"}); guardOf(err) != ruleRoleNotHolder {
 		t.Fatalf("release by a stranger = %v", err)
 	}
-	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tokenOfSession("s-one"), Epoch: epochOfSession("s-one")}); err != nil {
+	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tokenOfSession(t, "s-one"), Epoch: epochOfSession(t, "s-one")}); err != nil {
 		t.Fatal(err)
 	}
 	// Released: the next claim needs no expiry, and is not a takeover.
-	out, err := claimT(st, ctx, claim("s-two"))
+	out, err := claimT(t, st, ctx, claim(t, "s-two"))
 	if err != nil || out.GetTookOver() || out.GetRole().GetLease().GetEpoch() != 2 {
 		t.Fatalf("claim after release = %v, %v", out, err)
 	}
 }
 
 func TestRoleOpsTravelAndRebuildTheLease(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	src := roleStore(t, "", clk)
 	ctx := t.Context()
-	if _, err := claimT(src, ctx, claim("s-one")); err != nil {
+	if _, err := claimT(t, src, ctx, claim(t, "s-one")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := src.NoteRole(ctx, note("s-one", "decision", "keep it small")); err != nil {
+	if _, err := src.NoteRole(ctx, note(t, "s-one", "decision", "keep it small")); err != nil {
 		t.Fatal(err)
 	}
 	// A role is no task: no list of work holds it.
@@ -368,6 +384,7 @@ func TestRoleOpsTravelAndRebuildTheLease(t *testing.T) {
 
 // Many sessions claim at once: exactly one holds.
 func TestRoleOneWinnerUnderRace(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	var wg sync.WaitGroup
@@ -377,7 +394,7 @@ func TestRoleOneWinnerUnderRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := claimT(st, t.Context(), claim(string(rune('a'+i)))); err == nil {
+			if _, err := claimT(t, st, t.Context(), claim(t, string(rune('a'+i)))); err == nil {
 				mu.Lock()
 				won++
 				mu.Unlock()
@@ -396,10 +413,10 @@ func TestRoleOneWinnerUnderRace(t *testing.T) {
 func BenchmarkRoleRenew(b *testing.B) {
 	clk := newClock()
 	st := roleStore(b, "", clk)
-	if _, err := claimT(st, b.Context(), claim("s-one")); err != nil {
+	if _, err := claimT(b, st, b.Context(), claim(b, "s-one")); err != nil {
 		b.Fatal(err)
 	}
-	req := claim("s-one") // with the token the claim gave
+	req := claim(b, "s-one") // with the token the claim gave
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := st.ClaimRole(b.Context(), req); err != nil {
@@ -411,10 +428,10 @@ func BenchmarkRoleRenew(b *testing.B) {
 func BenchmarkRoleNote(b *testing.B) {
 	clk := newClock()
 	st := roleStore(b, "", clk)
-	if _, err := claimT(st, b.Context(), claim("s-one")); err != nil {
+	if _, err := claimT(b, st, b.Context(), claim(b, "s-one")); err != nil {
 		b.Fatal(err)
 	}
-	req := note("s-one", "note", "short state line with a pull request #12")
+	req := note(b, "s-one", "note", "short state line with a pull request #12")
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := st.NoteRole(b.Context(), req); err != nil {
@@ -443,7 +460,7 @@ func BenchmarkRoleGet100Children20(b *testing.B) { benchRoleGet(b, 20) }
 func benchRoleGet(b *testing.B, children int) {
 	clk := newClock()
 	st := roleStore(b, "", clk)
-	if _, err := claimT(st, b.Context(), claim("s-one")); err != nil {
+	if _, err := claimT(b, st, b.Context(), claim(b, "s-one")); err != nil {
 		b.Fatal(err)
 	}
 	for i := range children {
@@ -453,7 +470,7 @@ func benchRoleGet(b *testing.B, children int) {
 		}
 	}
 	for i := range 100 {
-		n := note("s-one", "note", "line")
+		n := note(b, "s-one", "note", "line")
 		n.Key = "n-" + string(rune('a'+i%26)) + string(rune('a'+i/26))
 		if _, err := st.NoteRole(b.Context(), n); err != nil {
 			b.Fatal(err)
@@ -471,6 +488,7 @@ func benchRoleGet(b *testing.B, children int) {
 // Over MCP: two sessions claim a role, the second is refused with who holds it, the holder
 // writes the log, and the next reader gets it back.
 func TestRoleOverMCP(t *testing.T) {
+	t.Parallel()
 	local, err := NewServer(openStore(t), nil).Local()
 	if err != nil {
 		t.Fatal(err)
@@ -508,9 +526,9 @@ func TestRoleOverMCP(t *testing.T) {
 	}
 }
 
-func claimUnder(st *Store, name, session, parent string) (*taskv1.ClaimRoleResponse, error) {
-	return claimT(st, context.Background(), &taskv1.ClaimRoleRequest{Project: "term", Name: name, Session: session, HolderName: "agent " + session, Parent: parent,
-		Token: tokenOfSession(session), Epoch: epochOfSession(session)})
+func claimUnder(t testing.TB, st *Store, name, session, parent string) (*taskv1.ClaimRoleResponse, error) {
+	return claimT(t, st, context.Background(), &taskv1.ClaimRoleRequest{Project: "term", Name: name, Session: session, HolderName: "agent " + session, Parent: parent,
+		Token: tokenOfSession(t, session), Epoch: epochOfSession(t, session)})
 }
 
 func childrenOf(t *testing.T, st *Store, name string, subtree bool) *taskv1.GetRoleResponse {
@@ -523,26 +541,27 @@ func childrenOf(t *testing.T, st *Store, name string, subtree bool) *taskv1.GetR
 }
 
 func TestRoleParentAndChildren(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
-	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	path := newPath(t)
 	st := roleStore(t, path, clk)
 	ctx := t.Context()
-	if _, err := claimT(st, ctx, claim("lead-1")); err != nil {
+	if _, err := claimT(t, st, ctx, claim(t, "lead-1")); err != nil {
 		t.Fatal(err)
 	}
 	// Two workers under the lead, one grandchild under the first.
-	if out, err := claimUnder(st, "w1", "p-w1", "term/lead"); err != nil || out.GetRole().GetParent() != "term/lead" {
+	if out, err := claimUnder(t, st, "w1", "p-w1", "term/lead"); err != nil || out.GetRole().GetParent() != "term/lead" {
 		t.Fatalf("claim with parent = %v, %v", out, err)
 	}
 	clk.add(10 * time.Second)
-	if _, err := claimUnder(st, "w2", "p-w2", "term/lead"); err != nil {
+	if _, err := claimUnder(t, st, "w2", "p-w2", "term/lead"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := claimUnder(st, "sub1", "p-sub1", "term/w1"); err != nil {
+	if _, err := claimUnder(t, st, "sub1", "p-sub1", "term/w1"); err != nil {
 		t.Fatal(err)
 	}
 	clk.add(5 * time.Second)
-	n := &taskv1.NoteRoleRequest{Project: "term", Name: "w1", Session: "p-w1", Kind: "note", Text: "going", Token: tokenOfSession("p-w1"), Epoch: epochOfSession("p-w1")}
+	n := &taskv1.NoteRoleRequest{Project: "term", Name: "w1", Session: "p-w1", Kind: "note", Text: "going", Token: tokenOfSession(t, "p-w1"), Epoch: epochOfSession(t, "p-w1")}
 	if _, err := st.NoteRole(ctx, n); err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +582,7 @@ func TestRoleParentAndChildren(t *testing.T) {
 
 	// Lease expiry shows on the children: w1 renewed nothing since its claim.
 	clk.add(2 * time.Minute)
-	if _, err := claimUnder(st, "w2", "p-w2", ""); err != nil { // renews w2
+	if _, err := claimUnder(t, st, "w2", "p-w2", ""); err != nil { // renews w2
 		t.Fatal(err)
 	}
 	got = childrenOf(t, st, "lead", false).GetRole().GetChildren()
@@ -582,35 +601,36 @@ func TestRoleParentAndChildren(t *testing.T) {
 }
 
 func TestRoleParentRefusals(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	ctx := t.Context()
-	if _, err := claimUnder(st, "w1", "p-w1", "term/ghost"); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if _, err := claimUnder(t, st, "w1", "p-w1", "term/ghost"); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("unknown parent = %v", err)
 	}
 	if got := childrenOf(t, st, "w1", false).GetRole(); got.GetLease().GetEpoch() != 0 {
 		t.Fatalf("a refused claim took the role: %v", got)
 	}
 	for _, bad := range []string{"lead", "term/", "/lead", "a/b/c"} {
-		if _, err := claimUnder(st, "w1", "p-w1", bad); err == nil {
+		if _, err := claimUnder(t, st, "w1", "p-w1", bad); err == nil {
 			t.Errorf("parent %q accepted", bad)
 		}
 	}
-	if _, err := claimT(st, ctx, claim("lead-1")); err != nil {
+	if _, err := claimT(t, st, ctx, claim(t, "lead-1")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := claimUnder(st, "self", "p-self", "term/self"); err == nil {
+	if _, err := claimUnder(t, st, "self", "p-self", "term/self"); err == nil {
 		t.Fatal("a role under itself was accepted")
 	}
 	// lead -> w1 -> w2, then lead names w2 as its parent: a cycle.
-	if _, err := claimUnder(st, "w1", "p-w1", "term/lead"); err != nil {
+	if _, err := claimUnder(t, st, "w1", "p-w1", "term/lead"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := claimUnder(st, "w2", "p-w2", "term/w1"); err != nil {
+	if _, err := claimUnder(t, st, "w2", "p-w2", "term/w1"); err != nil {
 		t.Fatal(err)
 	}
 	clk.add(3 * time.Minute) // lead's lease lapses, its next claim is a new one
-	cyc := claim("lead-2")
+	cyc := claim(t, "lead-2")
 	cyc.Parent = "term/w2"
 	if _, err := st.ClaimRole(ctx, cyc); err == nil || !strings.Contains(err.Error(), "cycle") {
 		t.Fatalf("cycle = %v", err)
@@ -621,6 +641,7 @@ func TestRoleParentRefusals(t *testing.T) {
 }
 
 func TestRoleParentIsKeptNotMoved(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	st := roleStore(t, "", clk)
 	for _, n := range []string{"a", "b"} {
@@ -628,46 +649,47 @@ func TestRoleParentIsKeptNotMoved(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := claimUnder(st, "w", "p-w", "term/a"); err != nil {
+	if _, err := claimUnder(t, st, "w", "p-w", "term/a"); err != nil {
 		t.Fatal(err)
 	}
 	// A renewal with another parent is refused; the same one, or none, is fine.
-	if _, err := claimUnder(st, "w", "p-w", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
+	if _, err := claimUnder(t, st, "w", "p-w", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
 		t.Fatalf("renewal with another parent = %v", err)
 	}
-	if _, err := claimUnder(st, "w", "p-w", "term/a"); err != nil {
+	if _, err := claimUnder(t, st, "w", "p-w", "term/a"); err != nil {
 		t.Fatal(err)
 	}
 	// A later holder, after expiry: another parent is refused, none keeps the first.
 	clk.add(3 * time.Minute)
-	if _, err := claimUnder(st, "w", "p-w2", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
+	if _, err := claimUnder(t, st, "w", "p-w2", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
 		t.Fatalf("new holder with another parent = %v", err)
 	}
-	if out, err := claimUnder(st, "w", "p-w2", ""); err != nil || out.GetRole().GetParent() != "term/a" {
+	if out, err := claimUnder(t, st, "w", "p-w2", ""); err != nil || out.GetRole().GetParent() != "term/a" {
 		t.Fatalf("new holder with no parent = %v, %v", out, err)
 	}
 }
 
 func TestRoleRenewalGivesAParentToAParentlessRole(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
-	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	path := newPath(t)
 	st := roleStore(t, path, clk)
 	for _, n := range []string{"a", "b"} {
 		if _, err := st.ClaimRole(t.Context(), &taskv1.ClaimRoleRequest{Project: "term", Name: n, Session: "s-" + n}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := claimUnder(st, "w", "p-w", ""); err != nil {
+	if _, err := claimUnder(t, st, "w", "p-w", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := claimUnder(st, "w", "p-w", "term/ghost"); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if _, err := claimUnder(t, st, "w", "p-w", "term/ghost"); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("renewal naming an unknown parent = %v", err)
 	}
-	out, err := claimUnder(st, "w", "p-w", "term/a")
+	out, err := claimUnder(t, st, "w", "p-w", "term/a")
 	if err != nil || !out.GetRenewed() || out.GetRole().GetParent() != "term/a" {
 		t.Fatalf("renewal with a parent = %v, %v", out, err)
 	}
-	if _, err := claimUnder(st, "w", "p-w", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
+	if _, err := claimUnder(t, st, "w", "p-w", "term/b"); err == nil || !strings.Contains(err.Error(), "not moved") {
 		t.Fatalf("renewal naming another parent = %v", err)
 	}
 	if kids := childrenOf(t, st, "a", false).GetRole().GetChildren(); len(kids) != 1 || kids[0].GetRole() != "term/w" {
@@ -686,9 +708,10 @@ func TestRoleRenewalGivesAParentToAParentlessRole(t *testing.T) {
 // A log at its limit refuses the next line as role_full, whoever holds the role: the
 // counts only go up. The lease row is set just short of the limit, not written up to it.
 func TestRoleFull(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := roleStore(t, "", newClock())
-	first, err := claimT(st, ctx, claim("s-one"))
+	first, err := claimT(t, st, ctx, claim(t, "s-one"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -710,8 +733,8 @@ func TestRoleFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	add := func(session string, epoch int64) error {
-		req := note(session, "note", "a line")
-		req.Epoch, req.Token = epoch, tokenOfSession(session)
+		req := note(t, session, "note", "a line")
+		req.Epoch, req.Token = epoch, tokenOfSession(t, session)
 		_, err := st.NoteRole(ctx, req)
 		return err
 	}
@@ -727,10 +750,10 @@ func TestRoleFull(t *testing.T) {
 	}
 	refused(add("s-one", epoch))
 
-	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tokenOfSession("s-one"), Epoch: epoch}); err != nil {
+	if _, err := st.ReleaseRole(ctx, &taskv1.ReleaseRoleRequest{Project: "term", Name: "lead", Session: "s-one", Token: tokenOfSession(t, "s-one"), Epoch: epoch}); err != nil {
 		t.Fatal(err)
 	}
-	next, err := claimT(st, ctx, claim("s-two"))
+	next, err := claimT(t, st, ctx, claim(t, "s-two"))
 	if err != nil {
 		t.Fatal(err)
 	}

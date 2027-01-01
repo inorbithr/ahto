@@ -8,6 +8,7 @@ import (
 	"golang.org/x/mod/module"
 
 	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -68,7 +69,7 @@ func TargetOf(repo, commit string, a *query.Analysis, files map[string][]byte) (
 	for _, p := range paths {
 		ds, err := deps.ParsePins(p, files[p])
 		if err != nil {
-			skipped = append(skipped, err.Error())
+			skipped = append(skipped, words.Clip(err.Error(), 400))
 			continue
 		}
 		for _, d := range ds {

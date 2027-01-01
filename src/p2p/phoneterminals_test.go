@@ -138,6 +138,19 @@ func noEvent(t *testing.T, a *fakeApp) {
 	}
 }
 
+// The app's word on typing reaches the phone as it was said: yes, no, or nothing at all, which
+// is not a no (an app from before the field).
+func TestPhoneTerminalsSayWhetherThePhoneMayType(t *testing.T) {
+	r := newTermRig(t)
+	if err := r.h.PublishShares([]*p2pv1.PhoneTerminal{{TerminalId: "yes", MayType: new(true)}, {TerminalId: "no", MayType: new(false)}, {TerminalId: "unsaid"}}); err != nil {
+		t.Fatal(err)
+	}
+	l := termOf(t, r.phone).GetTerminals().GetTerminals()
+	if len(l) != 3 || l[0].MayType == nil || !*l[0].MayType || l[1].MayType == nil || *l[1].MayType || l[2].MayType != nil {
+		t.Errorf("the phone got %v", l)
+	}
+}
+
 // RFC 0052 step 9: the whole path. Off by default; a shared tab opens, streams in order and
 // closes; the app is told who watches and when it ends.
 func TestPhoneTerminalsOpenStreamClose(t *testing.T) {

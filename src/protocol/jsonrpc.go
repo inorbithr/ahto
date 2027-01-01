@@ -24,7 +24,7 @@ const (
 	BackendError   = -32000
 )
 
-// MaxBatch is the largest JSON-RPC batch.
+// MaxBatch is the largest JSON-RPC batch, and the most calls of one GraphQL request.
 const MaxBatch = 50
 
 // DiscoverMethod is the JSON-RPC method that answers the OpenRPC document.
@@ -79,7 +79,7 @@ func (g *Gateway) jsonrpcHandler() http.Handler {
 		}
 
 		if !bytes.HasPrefix(body, []byte("[")) {
-			if res := g.jsonrpc(r.Context(), body); res != nil {
+			if res := g.jsonrpc(withRoom(r.Context(), maxCollected), body); res != nil {
 				out, _ := json.Marshal(res)
 				WriteJSON(w, http.StatusOK, out)
 				return
@@ -97,9 +97,9 @@ func (g *Gateway) jsonrpcHandler() http.Handler {
 			fail(InvalidRequest, fmt.Sprintf("the batch has more than %d calls", MaxBatch))
 			return
 		}
-		answers := []*rpcResponse{}
+		answers, ctx := []*rpcResponse{}, withRoom(r.Context(), maxCollected)
 		for _, raw := range batch {
-			if res := g.jsonrpc(r.Context(), raw); res != nil {
+			if res := g.jsonrpc(ctx, raw); res != nil {
 				answers = append(answers, res)
 			}
 		}
@@ -130,9 +130,9 @@ func (g *Gateway) jsonrpc(ctx context.Context, raw json.RawMessage) *rpcResponse
 
 func (g *Gateway) jsonrpcCall(ctx context.Context, req rpcRequest) (json.RawMessage, *rpcError) {
 	if req.Method == DiscoverMethod {
-		out, err := json.Marshal(g.OpenRPC())
+		out, err := inRoom(ctx, func() ([]byte, error) { return json.Marshal(g.OpenRPC()) })
 		if err != nil {
-			return nil, &rpcError{Code: InternalError, Message: err.Error()}
+			return nil, &rpcError{Code: InternalError, Message: status.Convert(err).Message()}
 		}
 		return out, nil
 	}
@@ -151,7 +151,7 @@ func (g *Gateway) jsonrpcCall(ctx context.Context, req rpcRequest) (json.RawMess
 	if err != nil {
 		return nil, &rpcError{Code: InvalidParams, Message: status.Convert(err).Message()}
 	}
-	out, err := g.Call(ctx, SurfaceJSONRPC, rpc, msg)
+	out, err := inRoom(ctx, func() ([]byte, error) { return g.Call(ctx, SurfaceJSONRPC, rpc, msg) })
 	if err != nil {
 		p := FromError(err)
 		return nil, &rpcError{Code: BackendError, Message: p.Message, Data: &p}
@@ -203,7 +203,7 @@ func collectedSchema(item map[string]any) map[string]any {
 		"properties": map[string]any{
 			"items":     map[string]any{"type": "array", "items": item},
 			"truncated": map[string]any{"type": "boolean"},
-			"reason":    map[string]any{"type": "string", "enum": []any{"max_items", "timeout"}},
+			"reason":    map[string]any{"type": "string", "enum": []any{"max_items", "max_bytes", "timeout"}},
 		},
 	}
 }

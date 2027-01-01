@@ -31,6 +31,8 @@ import {
   underFeeds,
   severityCounts,
   severityKey,
+  countedRows,
+  developmentNote,
   type Check,
   type Level,
   type SeverityKey,
@@ -72,7 +74,7 @@ export function OverviewTab({
   const findings = useFindings(gradedQuery(here));
   const vuln = useDependencies(vulnerableQuery(here));
   const graded = findings.data;
-  const rows = graded?.findings ?? [];
+  const rows = countedRows(graded?.findings ?? []); // an accepted finding shown in the list is in none of these
   // The charts on advisories and dependencies read the advisory findings; a code finding has neither.
   const advised = rows.filter((f) => !CODE_KINDS.includes(f.kind));
   const depRows = rows.filter((f) => f.kind === "vulnerable_dependency");
@@ -170,10 +172,10 @@ export function OverviewTab({
           {worst.length ? (
             <HBars rows={worst} className="pt-1" />
           ) : (
-            <p className="text-muted-foreground py-6 text-center text-[12.5px]">{vuln.data ? "No dependency has a known flaw." : (vuln.error ?? "Reading…")}</p>
+            <p className="text-muted-foreground py-6 text-center text-[12.5px]">{vuln.data ? "No counted finding in a dependency." : (vuln.error ?? "Reading…")}</p>
           )}
         </Panel>
-        <Panel title="Can it be fixed, and by whom" description={rows.length ? `Over ${partial}` : "Reading…"} pad>
+        <Panel title="Can it be fixed, and by whom" description={graded ? (rows.length ? `Over ${partial}` : "No counted finding.") : "Reading…"} pad>
           <div className={cn("flex flex-col gap-2.5 pt-1", !findings.data && "opacity-60")}>
             <ShareRow label="A fixed version exists" n={fixable} of={total} color={LEVEL_COLOR.good} icon={<Wrench className="text-success size-3.5 shrink-0" />} />
             <ShareRow label="Exploited (KEV)" n={kev} of={total} color={LEVEL_COLOR.risk} icon={<ShieldAlert className="text-destructive size-3.5 shrink-0" />} />
@@ -220,7 +222,7 @@ export function OverviewTab({
               ))}
             </ul>
           ) : (
-            <Note>{findings.data ? "No advisory on this commit's dependencies." : findings.error ? couldNot("list the findings", findings.error) : "Reading…"}</Note>
+            <Note>{findings.data ? "No counted advisory on this commit's dependencies." : findings.error ? couldNot("list the findings", findings.error) : "Reading…"}</Note>
           )}
         </Panel>
         <Panel title="Exposure by ecosystem" description="Packages this commit uses, and the advisories on them" pad>
@@ -384,7 +386,7 @@ export function PostureKpis({
         label="Open findings"
         value={g ? num(total) : "…"}
         level={g && p ? checks.find((c) => c.key === "vulns")?.level : undefined}
-        sub={g && p ? `${num(inDeps)} in dependencies · ${num(Math.max(0, total - inDeps))} in the code` : "ListFindings"}
+        sub={g && p ? [`${num(inDeps)} in dependencies · ${num(Math.max(0, total - inDeps))} in the code`, developmentNote(int(g.development), severityCounts(g.developmentBySeverity))].filter(Boolean).join(" · ") : "ListFindings"}
         chart={g ? <SeverityBar counts={counts} height={8} what="findings" /> : null}
         onOpen={go(findingsHref(base, {}))}
       />

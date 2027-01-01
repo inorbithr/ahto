@@ -135,6 +135,7 @@ type runningNode struct {
 	id  string
 	nd  *p2p.Node
 	key string
+	cfg p2p.Network // its settings as the node runs them: what a reload does not change stays as it was
 }
 
 // restartKey is what makes a running node of network n out of date: the pre-shared key
@@ -235,6 +236,9 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 				if nm != nil {
 					return fmt.Errorf("network %s would run a second authority member; at most one network may", n.ID)
 				}
+				if err := freshFounding(s, n); err != nil {
+					return err
+				}
 				if nm, err = authorityMember(s, n, nd); err != nil {
 					return err
 				}
@@ -242,7 +246,7 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 			st := nd.Self()
 			log.Info().Str("network", n.ID).Str("peer", st.ID.String()).Str("mode", st.Mode).
 				Interface("listen", st.Listen).Bool("dht", *s.DHT).Int("peer_list", len(n.Peers)).Msg("p2p: node up")
-			slots = append(slots, slot{runningNode: runningNode{id: n.ID, nd: nd, key: key}, n: n})
+			slots = append(slots, slot{runningNode: runningNode{id: n.ID, nd: nd, key: key, cfg: n}, n: n})
 		case cur.key != key:
 			if n.Authority.Member {
 				log.Warn().Str("network", n.ID).Msg("p2p: reload: the pre-shared key file changed, and the old key is still in use: this network carries sign-in, so the new one applies at the next restart")
@@ -258,7 +262,7 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 					return &p2p.StartError{Network: n.ID, Err: err}
 				}
 			}
-			slots = append(slots, slot{runningNode: runningNode{id: n.ID, key: key}, n: n, restart: true})
+			slots = append(slots, slot{runningNode: runningNode{id: n.ID, key: key, cfg: n}, n: n, restart: true})
 		default:
 			slots = append(slots, slot{runningNode: cur, n: n})
 		}
@@ -340,18 +344,26 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 		})
 	}
 	r.run = r.run[:0]
+	inUse := make(map[string]p2p.Network, len(slots))
 	for _, sl := range slots {
 		if sl.nd == nil {
 			continue
 		}
 		if !slices.Contains(started, sl.nd) {
 			refreshNode(sl.nd, sl.n)
+			sl.cfg.Peers, sl.cfg.Share = sl.n.Peers, sl.n.Share
 		}
 		r.run = append(r.run, sl.runningNode)
+		inUse[sl.id] = sl.cfg
 	}
 	r.srv.Swap(live())
 	applied := cfg.P2P // without what waits for a restart
 	applied.Networks = slices.DeleteFunc(slices.Clone(s.Networks), func(n p2p.Network) bool { return slices.Contains(waiting, n.ID) })
+	for i, n := range applied.Networks {
+		if cur, ok := inUse[n.ID]; ok {
+			applied.Networks[i] = cur
+		}
+	}
 	r.srv.SetApplied(applied)
 	return restartErr
 }
@@ -360,7 +372,7 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 // The push sender and App Attest are made when the link starts and stay until it stops; the
 // switches of what it carries apply at each reload.
 func (r *p2pRuntime) setPhone(s p2p.Settings) {
-	c := p2p.PhoneSetup{Agents: s.Phone.Agents, Terminals: s.Phone.Terminals, Requests: s.Phone.Requests, Dir: s.Dir}
+	c := p2p.PhoneSetup{Agents: s.Phone.Agents, Terminals: s.Phone.Terminals, Requests: s.Phone.Requests, Views: s.Phone.ViewsOn(), Dir: s.Dir}
 	switch {
 	case !s.Phone.Enabled:
 		c.Off = p2p.PhoneOff

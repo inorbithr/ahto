@@ -4005,9 +4005,36 @@ answered 504 keep running inside DuckDB.
 - `CompactSmall` and `smallFile` in `src/syncer/syncer.go`, called from `Run` and from
   `ahto crawl` (`cli/crawl.go`). Each table it
   compacts logs one line, `crawl: compacted the small files`, with the file counts before
-  and after.
+  and after. Since 2026-12-30 `took` on that line is the table's own time, and one more line has the time of
+  the whole. Before, each table's line had the time of the whole: 21 lines of 86 s for one compaction of 86 s.
 - `TestSyncCompactsSmallFiles` in `src/syncer/compact_test.go`.
 - docs/lake.md says that syncs compact the small tables themselves.
+
+### Only the small files count (2026-12-29)
+
+Diagram: art-a9229acba75489e8bdc0 (artifacts/diagrams/only-the-small-files-of-a-table-are-put-together.json)
+
+**Found.** The rule above looked at the average of all files of a table. On a laptop's lake `calls` had
+668 files: 23 over 8 MB, and 635 under 1 MB, one for each parse. The big ones lifted the average to
+1.7 MB, so the small ones were never put together, and every question about a call opened all 668. The same
+held for `comments` (707 files), `symbols` (498), `symbol_refs` (441) and `blob_contents` (1,130).
+
+On a small lake, 16 to 41 more files in each table made a whole `explain_symbol` answer 40 ms slower
+(125 ms against 83, middle of 5 names, three rounds).
+
+**Decided.** The files under 1 MiB are counted, and those are put together (`query.CompactSmall`); the
+larger files of a table are neither read nor written. It is due once a table has more than 64 of them, or
+one of the six tables that questions about a symbol open (`headTables`) more than 16. Every table with more
+than 16 then goes into the same manifest, because kept answers do not outlive a merge (ADR 0096). Those six
+get a file for a parse, not for a sync, so this is rare. The work stays small on
+a big table, and "a table of big files is left to `ahto storage compact`" above now holds for its big files only.
+The new file takes the place of the small ones in one manifest (`ManifestChange.Drop`), after the row
+counts were compared, as before.
+
+**Measured.** On a copy of a lake with seven repositories, `syntax_nodes` (1.29 billion rows, 4 GB) went
+from 276 files to 198 in 1.1 s; a second run found nothing to do.
+
+`TestCompactSmallLeavesBigFiles` holds that the big file stays the same file and that no row is lost.
 
 ### Proof
 
@@ -5231,3 +5258,235 @@ has to hold before it reads a folder an agent worked in; nothing calls it on one
 Tests: `TestGitRunsNothingOfTheFolder` plants all five, `TestApplyRunsNothingOfTheFolder` plants a converter, an
 `ssh` command and a nested repository from an update's own tool, `TestChangeRunsNothingOfANestedRepository` does
 the last for `check affected`, `TestChangeInAPartialClone` covers the missing objects.
+
+## Search in a path, and either of several words (2026-12-29)
+
+Diagram: art-dec3d0aa360a9f33e9d2 (artifacts/diagrams/search-in-a-path-and-either-of-several-words.json)
+
+### Asked
+
+`source_search` should be at least as fast as `git grep`, and better, so an agent has no reason to leave it.
+Three gaps: no way to search one file or folder, no way to ask for either of two words, and a call with a
+wrong argument name failed.
+
+### Decided
+
+- `path` (field 7) is one file or folder, relative to the repository. It is that file or everything below that
+  folder, never a pattern. A trailing slash is fine. It limits files, symbols and code, at the head and at another
+  commit. Commits and people have no path: with `path` and no `kinds` the answer holds only the three kinds, and
+  asking for one of the other two with a path is `InvalidArgument`. A path that does not exist at the commit is
+  `NotFound`, so no lines never means a mistyped path. With several repositories, those without the path are
+  left out, and `NotFound` comes only when none has it.
+- `a|b` means either, by one written rule: a `|` with a letter, digit or `_` on both sides means "or", and grep's
+  `a\|b` is read the same way. Every other `|` is ordinary text, so `||`, `a || b`, a lone `|` and `|x|` still
+  search for themselves. Words separated by spaces must all match a line; each may now be alternatives. The answer
+  says how the text was read in `read_as` ("foo or bar"), only when an "or" was read.
+- The MCP tools take `query` and `pattern` for `text` in `source_search`, and `symbol` for `name`. The real name
+  wins when both are given. One table holds these names.
+
+### Built
+
+- One reading of the words (`query.SearchWords`), used by the matcher, the code index, `git grep`, the search
+  index and the SQL path. The last two are compared by a test, with alternatives and with paths.
+- The code index skips the files outside the path before it reads them. A file passes its trigram filter for
+  alternatives when one of them can be in it.
+- `git grep` gets the path as `:(literal)` after `--`, and each word as a fixed string after `-e`.
+- `--path` on the command line's search.
+
+### Measured
+
+Against `git grep -n -i -F -I <words> HEAD` on a snapshot of ahto itself (3226 files, 48 MB, packed), code kind,
+limit 100, at the same moment, 30 warm runs in turns. "Cold" is the first search after the server starts; the
+operating system's file cache was not emptied. The machine was shared and busy (load about 14).
+
+| case | cold ahto | cold git grep | warm ahto, median / p90 | warm git grep, median / p90 | lines |
+|---|---|---|---|---|---|
+| plain `context` | 22.8 ms | 54.3 ms | 6.27 / 6.50 ms | 45.6 / 48.2 ms | git 11463; ahto counts to 1000 and returns 100 |
+| rare name | 41.7 ms | 45.5 ms | 0.33 / 0.37 ms | 41.5 / 46.5 ms | 4, 4 |
+| `singleflight\|errgroup` | 46.0 ms | 45.5 ms | 4.12 / 4.32 ms | 45.9 / 53.9 ms | 21, 21 |
+| `context` in `src/source` | 22.8 ms | 16.5 ms | 1.56 / 1.83 ms | 17.4 / 29.0 ms | 692, 692 |
+| two words `func ctx` | 29.3 ms | 60.2 ms | 4.11 / 4.28 ms | 48.0 / 54.4 ms | git 3719; ahto counts to 1000 |
+
+ahto is slower in one place: the first search with a path after a start, by 6 ms (5 ms in an earlier run). The
+slow-call log puts it all in the code part (22.7 of 22.8 ms). That search most likely runs `git grep` while the
+code index is still being built; the two were not measured apart.
+
+Plain searches against the code before this change (`go test -bench`, 400 iterations, 5 rounds in turns, median,
+load 13 to 20, so differences in time under a tenth or two say little):
+
+| benchmark | before: ns, B, allocs | after: ns, B, allocs |
+|---|---|---|
+| code at the head, plain | 7391, 4535, 75 | 7430, 4644, 75 |
+| code at the head, with `path` | none | 6165, 4559, 77 |
+| code at the head, `a\|b` | none | 12246, 6787, 127 |
+| code, cached answer | 604, 321, 8 | 719, 338, 8 |
+| code at another commit (`git grep`) | 11.1 ms, 126849, 271 | 11.9 ms, 127097, 270 |
+| all kinds at the head | 40462, 10601, 177 | 29951, 11738, 197 |
+| all kinds at another commit | 20.3 ms, 309815, 893 | 23.0 ms, 310717, 906 |
+| code index alone | 1713, 920, 7 | 1608, 919, 7 |
+
+The number of allocations of a plain search did not change (the runs of "all kinds" fall between 173 and 197 both
+before and after). It allocates about 110 bytes more per uncached answer and 17 more per cached one: the two new
+message fields and the alternatives the matcher now keeps. The arguments `git grep` gets for plain words are the
+same as before.
+
+## Addition (2026-12-30): the files to parse are listed in one range first
+
+Diagram: art-5539ad06e3bdc60f4fa1 (artifacts/diagrams/parse-candidates-in-one-range-first.json)
+
+Asked (owner): find where a gateway loses time. On a working gateway (four processors, 11 repositories) a sync with 2 to 4 new source files
+waited 18 s, the median of 59 in 4.6 hours, before the parse of under a second.
+
+Found: `candidates` in `src/parse/run.go` reads the lake in the ranges of `query.BucketCount`, which goes by the rows of the whole lake. With
+14 million `tree_files` rows it is 16 ranges, also for a run over one repository, and each range reads the tables again. A wait for the
+lake's write lock is not in the 18 s: the lock is held before `parse.Run` starts.
+
+Decided:
+- A run over some of the repositories lists their blobs in one range first. When that fails, what came is dropped and the ranges
+  of the lake follow, as before. That holds for any error, not only for a lack of memory: one range may have to spill where the ranges do not,
+  so a spill folder that cannot be written would fail a run that worked before. A real fault comes back from the ranges. A cancel ends the run.
+- A run over every repository, and one that names none, uses the ranges at once: there the try is a sure loss.
+- Not a count of the repository's own rows: it needs one more figure of bytes per row, which would be wrong for some lake. The limit is the test.
+- The try is in `src/parse`. The other caller of `BlobRanges`, `src/function/derive`, has no filter on repositories. `Engine.EachBlobRange`
+  had no caller left and is gone.
+- `parse: the parts of the run` is one debug line per run with the time of each part.
+
+Measured (2026-12-30, the built code on a copy of the seven tables of a working lake: 14.3 million `tree_files` rows, 12 repositories; macOS,
+GOMAXPROCS=4, load 12 to 18, one process per run). Peak is the resident memory of the process.
+
+| Repository | Stage memory | 16 ranges | One range first | Peak, 16 ranges | Peak, one range first |
+|---|---|---|---|---|---|
+| 69,347 commits, 3 rounds | 732 MB | 12.4 to 12.9 s | 1.1 to 1.2 s | 414 to 428 MB | 668 to 703 MB |
+| 355 commits, 3 rounds | 732 MB | 7.8 to 8.1 s | 0.60 to 0.76 s | 373 to 409 MB | 371 to 387 MB |
+| 69,347 commits, 3 rounds | 256 MB | 22.9 to 23.6 s | 2.3 to 2.5 s | 322 to 342 MB | 434 to 579 MB |
+| 69,347 commits, once | 128 MB | 23.9 s | 4.6 s | 336 MB | 368 MB |
+| the same, no room to spill, once | 256 MB | 23.2 s | 24.6 s, the try failed after 0.84 s | 343 MB | 453 MB |
+| the same, no room to spill, once | 128 MB | 24.7 s | 24.3 s, the try failed after 0.06 s | 331 MB | 363 MB |
+
+The rows and their order were the same in every pair. One range takes more memory, about 270 MB for the largest repository at
+732 MB: the engine stays within its `memory_limit`, which 16 ranges did not fill. In these runs it failed only when it could not spill
+either (`lake.limits.spill_max` of 1 MB); a spill let it pass at 128 MB. The runs with 16 ranges use the listing of main 08655558a, unchanged.
+
+Not known: the rest of the 18 s. The next log of a working gateway at debug level says it.
+
+**Tests** in `src/parse/candidates_test.go`: `TestCandidatesOneRangeFirst` (300,000 files: the same candidates in the same order from one range,
+from the ranges and after a try that ran out of memory; the whole lake is not tried first; the stage engine answers after the failure, the
+engine of the queries during it) and `TestOneRangeFirstFailure` (nothing of a failed try stays; the ranges follow any error but a cancel, and
+their own error ends the run).
+
+**Hot path**: the parse after each sync with new commits.
+
+## Addition (2026-12-30): limits for one file of a repository
+
+Diagram: art-fdfd61cd0aae06bbe102 (artifacts/diagrams/limits-for-one-file-of-a-repository.json)
+
+The parser of source files and the readers of lock, project and policy files have limits for what one file may cost. A file over a limit is
+listed with the reason, and the next one is read.
+
+Decided:
+
+| Reader | Limit | Over it |
+|---|---|---|
+| Tree-sitter (every language but Go) | by the size of the file: work, as before; what tree-sitter holds, 80 MB + 128 bytes a byte (`parseHeld`). 130,000 levels | `syntax_error`, with the reason, no rows |
+| Go | 100,000 levels, of Go's own parser | `syntax_error` |
+| All the work on one source, every language (`parseTimely`) | one clock of 20 s, 5 s for a source of up to 64 KB and none for one of up to 4 KB, from the moment it has its turn to its last row: the parse, the copy of the tree, the walks and the rows (`extractor.tick`). The work itself ends, not only the wait of the others | `syntax_error`, with the reason, no rows, also none of those already made. The status is kept, so the next run does not parse it again |
+| The rows of one source | 2,000 and one for every 4 bytes (`mostRows`); the text they keep 1 MB and 4 bytes a byte (`mostText`). For every size of file | the same |
+| A row group of a table in work | as before by its rows, and by 24 MB of text that its rows hold (`mostGroupText`); its file ends with it | the group goes to disk, the run goes on |
+| The open files of all tables of a run | 48 MB of text together (`mostRunText`) | the files that hold 1 MB or more are ended (`tables.trim`), those in use by another worker aside |
+| Lock files, project files, pins, policy, VEX | the size, asked from git before the content is read (`deps.MaxBytes`) | "not read", with both sizes |
+| TOML and YAML of a repository | the comparisons of keys, counted before the file is decoded (`deps.ReadTOML`, `deps.ReadYAML`); a key of 1,000 parts; 200,000 keys and lists held at one time and 1,500,000 marks in TOML; YAML 10,000 levels and, for one file, 750,000 marks and 50,000 visits behind references | the error of that file |
+| Values in a `Cargo.toml` or an audit list | 1,000 levels | taken for one that ahto cannot read |
+| All manifests of one commit, and all its files of pins and policy | 64 MB; 1,000,000 packages | each that is left out is named, by the order of the paths |
+| Commits read for callers at one time | a few, for the manifests and for the code scan each, in every mode (`Server.place`). A kept or shared answer takes no place; the warm-up, one at a time already, and a dependency sync take none | after 30 s "try again in a moment" |
+| A syntax tree for one caller (`GetSyntax`) | files up to `lake.parse.max_bytes`, as in `ahto parse`; at most 300,000 nodes in an answer (`maxSyntaxNodes`: more never fit into the 4 MiB that the gateway carries, but were read and built first), known from `parse_status` before a stored tree is read. A tree that is parsed for the call is given up as soon as it shows (`Options.MaxNodes`): tree-sitter may hold 96 MB for it (`treeHeld`; of 152,000 real files none with up to 600,000 nodes, named or not, held more than 59 MB, 2026-12-30), its nodes are counted before they are copied, and Go code is refused by its tokens, at more than four for each node. One tree is read or parsed at a time (`Server.place`), and a call that waited looks for a kept tree first | `FailedPrecondition` with the size and the setting, or the number of nodes; `ResourceExhausted` after 30 s without a turn |
+| Sources in the parser at the same time | those over 64 KB are together at most 2 MiB with 4 GiB of memory, and a 2,048th of the memory above that (`sourceTurns`), a larger one goes alone, and a Go file counts at least 24 bytes for each level of its nesting (`goLevels`, an estimate made before the parse; of 32,600 files of Kubernetes, Go and ahto three count more for it, 2026-12-31); each file over 4 KB is parsed on a goroutine of its own, so its stack ends a moment after its turn; for the workers of a run and for a caller together, so the number of workers does not raise it. From 8 GiB on nothing waits but a Go file of very deep nesting: a run holds at most `lake.parse.max_bytes` of source anyway. Parsing alone with 2 MiB, four workers, 2026-12-30: Linux 24.5 to 26.6 s, Node.js 12.0 to 13.0 s, the same rows. The estimate of the levels, Kubernetes, 18,413 files, four workers, five rounds in turns, 2026-12-31: 5.04 to 5.42 s, the same rows | it waits |
+| Large files that callers read whole (`wholeFile`) | over 1 MB each takes its size of a budget of 128 MB over all repositories, a larger one goes alone: one budget for `GetFile` and `read_blob`, one for `/raw`, where the client sets the pace and has 30 s and a second for every 256 KB. A file over 1 MB is held once, not twice (`Stream.Blob`) | `RESOURCE_EXHAUSTED`, "try again": `GetFile` and `read_blob` after 30 s, `/raw` at once |
+| Package counts beside a file's text (`GetFile`) | files up to the limit of their kind (`deps.MaxBytes`); in one of the places for manifests, kept by the blob and by the project files beside it | the text comes at once, without the counts; so too when a project file beside it is over its own limit |
+| The code index of a head (`buildCodeIndex`) | one file an eighth of the index's limit, at least 16 MB, never more than the limit: 96 MB with the default `search_memory`. The largest text at the head of linux has 23 MB, of node 12 MB. Of a larger one only the first 8,000 bytes are read (`git.Stream.Head`) | a binary file is left out, as before; a text makes the searches of that commit use `git grep` |
+| A line that a code search keeps | 8 KB around the first word (`git.LineText`); an answer shows 400 characters. The characters before a match are counted on from the match before it. The copies that searches make of indexed files over 1 MB share 128 MB | cut, as an answer cuts a line already |
+| Searches of code that no index answers (`Server.greps`) | two run `git grep` at a time, each through its repositories one after the other: at most 10 s for all, and with a `timeout` no more than eight at once would take. One that waits holds no state and takes the index when that is there first. A search of an indexed head and the warm-up take no place | the repositories left are named in `partial_repos`. With no place after 30 s (after its `timeout` for a caller that gave one) the code is partial and the other kinds are whole; a search of code alone, with no `timeout`, gets `RESOURCE_EXHAUSTED`: "try again" |
+| Versions of files read through the history (`introduced_by`, `GetBlame`) | two calls of each at a time (`Server.pasts`, `Server.blames`), so a blame never waits behind a search through a long history. Matches of a pattern are counted without a list of them. A blame may hold 16 MB, a hunk with its path, so at most 131,072 hunks: more than an answer carries | `RESOURCE_EXHAUSTED`: "try again" after 30 s; for the blame its size |
+| `.mailmap`; the settings git reads out of a `.gitmodules` | 4 MB; 16 MB | maps nothing; no submodule rows. The crawl goes on, as with one that git cannot read |
+| A commit, tree or tag in a crawl | 128 MB (`largestObject`) | the crawl of that repository ends with the object and its size |
+| A stream collected into one answer (MCP, JSON-RPC, GraphQL), and all answers of one request | 32 MB, and `protocol.streams.max_items` as before (`maxCollected`). The calls of a JSON-RPC batch share the 32 MB; the fields of a GraphQL request share 8 MB (`maxGraphQL`), for they are held as Go values | `truncated`, reason `max_bytes`; a call that begins after the size is used up: `RESOURCE_EXHAUSTED` |
+| The answer of a GraphQL request | 50 calls (`MaxBatch`), and 16 MB written: 64 bytes a field and its text, an object more under a long query (`maxWritten`, `src/protocol/graphsize.go`). One value can be asked for under many names, and the types of the schema lead to each other; the usual query for the schema takes 3 MB | `RESOURCE_EXHAUSTED`: the call after the 50th, the whole request over the size |
+| The name of a Rust test that a macro in another file writes (`macroFilled`) | a template of 256 bytes, and an argument is put in as it is, never filled itself | the name is empty, so the whole file counts, as for a name that cannot be read |
+| The text of a GraphQL query | 64 KB (`maxQuery`); its variables count to the body | `INVALID_ARGUMENT` |
+| Text of an error in such a file | 400 bytes, 2,000 for the faults of a VEX file | cut at a character, the name in front stays |
+
+- One clock and one count, not a limit for each walk: the rules of every language ask the same clock, and `Parse` gives the source up in one place. The longest time between two looks was 0.03 s for the worst sources of 4 MB we made;
+  Go's own parser, which nothing can stop, took 0.12 s at most (2026-12-31).
+- Of 171,487 real files in 13 languages the slowest took 0.6 s, and the nearest ones had 49 % of the rows (`test/cmplxdivide1.go` of Go) and 33 %
+  of the text (`sqlite3.h`). All of them give the same rows as before, in the same time.
+- What is the same for many names of one declaration (the hash of a Go value, `static` in C, the modifiers in Java and PHP) is worked out once.
+- A text that many rows share (the type of a field, the globs of a scope, the name an import shows) counts for each of them, for each is read and
+  hashed again. The name of a macro's test ends at 4,096 bytes while it is built, and the text of a syntax error is cut at 400.
+- A caller waits for its place 30 s at most, and then for the turn of its source as long again, both only while its own request lives
+  (`parse.ErrBusy`). A tree that was refused is
+  remembered with the answers, so the next caller is told so without another parse.
+- The Linux release has mimalloc, which keeps the pages of a freed tree for the thread that made it: 920 MB of a JavaScript file of 4 MB were
+  still held while ahto made its own copy. `giveBack` returns them right after the tree is closed, in under 10 ms, when tree-sitter held 32 MB
+  or more; also for a tree that was given up. The line "parse: workers" in the log says whether the build has it (`gives_trees_back`).
+- A row group stays in memory until it is full, with every different text more than once, so it ends by its text as well. The row groups of linux, node, go, ahto, kubernetes and elasticsearch have
+  18.4 MB of text at most, so none of them ends earlier.
+- The first and the last text of each finished group stay in memory until the file is closed, so they count too, and a group that its text ended
+  ends the file.
+- parquet-go writes the smallest and the largest value of a column in full and not compressed: twice each into every page header and once each into
+  the footer for each row group. Smaller groups would make a large text take more room on the disk, not less, so no page header has them
+  (`parquet.Create`), and the footer has none for a column that can hold a large text (`textColumns`). DuckDB prunes by the footer alone, and the
+  files are in the order of the blobs, so the bounds of a name skipped next to nothing: on kubernetes in 34 files of symbols and 161 of calls,
+  `explain_symbol` takes 68 ms before and after, a query by name 17 ms. The lakes of kubernetes and elasticsearch have the same size, 84 and 296 MB.
+- After each source a worker adds up what all open files hold. There is no counter to give back, so a run that fails leaves nothing behind. With
+  six workers kubernetes held 31 MB, linux 29, node 24, and kubernetes, node and elasticsearch in one run (87,505 sources) got the same number of
+  files with the limit of 48 MB as without it. Elasticsearch alone, which held 52, gets 36 files instead of 22, in the same time.
+- One function reads a blob up to a size for the gateway and for the command line: `(*git.Stream).Blob`. It asks for the size first.
+- 130,000 levels (one of 18 forms we made, nested macro calls of Rust, reaches the limit of memory at about 110,000): the deepest file in the history of linux, node, go and ahto has 43,570, one of node's with as many errors; the deepest at
+  the heads of six repositories 10,415.
+- What tree-sitter holds is counted in the functions it takes its memory from, with the size the C library gives for a block, anew for
+  each parse and on its own thread. It is looked at with the work, at every 100 steps. Of 168,000 real files in 18 languages (six large
+  repositories, 18 smaller ones for the languages those lack, and 974 files of minified and generated JavaScript) the nearest held 80 MB
+  for 719 kB, and the most was 149 MB for 2.8 MB. Of Circom, FunC and Tact we found under 50 files over 20 kB; none is near the limit.
+- That limit was 256 bytes a byte first and is 128 since 2026-12-31: 592 MB for a file of 4 MB instead of 1,104, so that a machine with
+  4 GB keeps room for the rest of the gateway. 503 real files of 0.4 to 4 MB were parsed with both: minified bundles, compiled
+  asm.js, tables of numbers in C and JavaScript, large headers. All have the same rows. The nearest, SQLite compiled to asm.js, held
+  325 MB for 2.7 MB, 79 % of the limit (125 bytes a byte); the nearest that a sync reads at all, since it leaves out generated files, 36 %.
+  The version of the parser stays: the rows of a file do not change, and a file that was read before keeps them.
+- A limit for the number of nodes was tried and left out: real files have up to 1.6 nodes for a byte, too near to 2, the most we made.
+- tree-sitter's tree is closed before the Go nodes are made, so the two are not held together.
+- Both limits follow the size of the file: who raises `lake.parse.max_bytes` above 4 MB also raises the memory one file may take.
+- Once over a limit, a parse stays over it, also when the parser gives memory back while it ends: a file is read whole or not at all.
+- Five files made for the test hold 5 to 8 % more on a Mac than on Linux. So a file near this limit may have rows on one system and none on another, unlike
+  one near the limit of work. The nearest real file is at 79 % of it.
+- The parse of ordinary files takes 1 to 2 % longer with the count on Linux and 3 to 5 % on a Mac (six languages, in turns, 2026-12-30).
+- The size limits: the largest seen in 20 public repositories are a `uv.lock` of 3.5 MB, a `pnpm-lock.yaml` of 1.7 MB and, for all
+  manifests of one commit, 17.9 MB in 454 files (vercel/examples).
+- The count for TOML follows what go-toml 2.4.3 goes over: the keys it holds at each new key, all of them several times when the next element
+  of an array table starts, and the name of every array table so far. A test fails when the version of a reader changes, so that the count is
+  looked at again. The largest real file, a `uv.lock` of 3.5 MB (apache/airflow), takes 1.5 % of the steps and 1 % of what may be held.
+- The YAML reader does its work for a node again at each reference to it, and keeps an error for each value of a wrong kind until the end. So a
+  visit behind a reference costs more in the count, and an error names the first five values. On 2026-12-30 a policy file of 1 MB with
+  520,000 wrong values took 771 MB and takes 300 MB; one with 450,000 of them and two references took 976 MB and is refused at 115 MB. The 48
+  files of these kinds in six large public repositories have no reference.
+- A merge (`<<`) makes all the keys inside it again, also those of the merges inside it, so a node costs more for each merge around it.
+  20,000 keys took 22 ms through one merge and 1.58 s through 400, and are refused in 10 ms from about 100 on.
+- The YAML reader makes the nodes of a whole document before `checkYAML` sees the first, and the TOML parser those of a whole expression
+  before `checkTOML` does. So the marks that begin or end a value are counted before either starts. YAML: `,` `:` `?` `[` `{`, a dash
+  before a blank and the end of a line; a mark makes at most two nodes, and 750,000 marks are the limit. TOML: `,` `=` `[` `{` `.` and
+  the end of a line; three nodes for two marks at most, and 1,500,000 are the limit. The densest real lock files we looked at would have
+  282,000 marks in YAML at 4 MB and 979,000 in TOML at 8 MB.
+- A value of `dev` in a `package-lock.json` is kept as true or not, whatever it holds, and a file that has to be read a second time (a key
+  twice) starts from nothing. A package without a name or a version in a `composer.lock` is dropped where it is read.
+- The highest memory of a process that reads one file of the densest forms we know, on a Mac, 2026-12-30: YAML 378 MB, TOML
+  442 to 546 over several runs, `package-lock.json` 438, `composer.lock` 448, the other lock files at most 380. It differs from run to
+  run, by when the memory is freed.
+  16 real lock files give the same packages as before. We found no real `package-lock.json` of version 1; made ones cover it.
+- A mapping in YAML with the same key twice is refused at the first one. The YAML reader refuses such a file too.
+
+Measured: the old and the new parser gave the same rows for every source file at the head of linux, rust, node, go, php-src and ahto,
+169,843 files, and none is over a limit. Reading a `Cargo.lock` of 700 KB takes 4.75 ms instead of 3.39 ms.
+
+**Tests**: `TestParseTimeOfTheWalks`, `TestParseWait`, `TestParseMade`, `TestParseMadeNames`, `TestTablesTrim`, `TestRunGivenUp`, `TestParseHeld`, `TestParseNestedDeep`, `TestParseStoppedAnywhere`, `TestParseTime` in `src/parse`; `TestKeyLimits`, `TestTOMLCountGrows`, `TestCountedReaders`, `TestMaxBytes`, `TestParseDeepTables`,
+`TestLongNames`, `TestReferences`, `TestMerges`, `TestManyMarks`, `TestManyTOMLMarks`, `TestDevMarks`, `TestComposerEmptyPackages`, `TestWrongValues`, `TestPlainYAML` in `src/deps`; `TestTableWriterText` in `src/lake`; `TestStreamBlob` in `src/git`; `TestParsePolicyManyKeys`, `TestPolicyWrongUpdates`, `TestFilesTogether` in `src/depwatch`; `TestLargeManifests`, `TestManifestsTogether`,
+`TestPlaces` in `src/source`.
+
+**Hot path**: the parse of each file, and the reading of the manifests after a new commit.

@@ -2,9 +2,11 @@ package source
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -72,6 +74,17 @@ func (s *Server) ListRefs(ctx context.Context, req *sourcev1.ListRefsRequest) (*
 // GetTree lists a directory at a commit.
 func (s *Server) GetTree(ctx context.Context, req *sourcev1.GetTreeRequest) (*sourcev1.GetTreeResponse, error) {
 	return cached(ctx, s, "GetTree", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetTreeResponse, error) {
+		return s.tree(ctx, st, r, req)
+	})
+}
+
+// tree is the GetTree answer for r. The root folder of the head is kept across manifests (keptRead).
+func (s *Server) tree(ctx context.Context, st *state, r *query.Repo, req *sourcev1.GetTreeRequest) (*sourcev1.GetTreeResponse, error) {
+	keep, err := headCall(ctx, r, req)
+	if err != nil {
+		return nil, err
+	}
+	out, err := keptRead(ctx, s, st, r, "GetTree", req, keep, func() (*sourcev1.GetTreeResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -86,10 +99,20 @@ func (s *Server) GetTree(ctx context.Context, req *sourcev1.GetTreeRequest) (*so
 		}
 		out := &sourcev1.GetTreeResponse{Commit: string(commit), Path: o.Path, Tree: o.OID, Entries: make([]*sourcev1.TreeEntry, 0, len(entries))}
 		for _, e := range entries {
-			out.Entries = append(out.Entries, treeEntry(e, s.public.Load(), lg))
+			out.Entries = append(out.Entries, treeEntry(e, false, lg))
 		}
 		return out, nil
 	})
+	if err != nil || !s.public.Load() {
+		return out, err
+	}
+	out = proto.CloneOf(out)
+	for _, e := range out.Entries {
+		if c := e.LastChange; c != nil {
+			c.Author, c.Subject = hidden(c.Author, true), hidden(c.Subject, true)
+		}
+	}
+	return out, nil
 }
 
 // GetFile returns a file at a commit with its owners and co-changes, and with content set
@@ -133,12 +156,15 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 				return nil
 			}
 			t := time.Now()
-			b, err := s.blob(ctx, req.GetRepo(), git.OID(e.OID))
+			b, done, err := s.wholeFile(ctx, req.GetRepo(), git.OID(e.OID), s.reads, s.placeWait)
 			tr.blob = time.Since(t)
 			if err != nil {
 				return err
 			}
-			data = b
+			defer done()
+			if len(b) <= freeRead { // a larger one is read again below: it is not held while the entry is answered
+				data = b
+			}
 			if _, binary, total, _ := fileText(b, start, end, nil); !binary && int32(start) > total {
 				return status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, total)
 			}
@@ -156,9 +182,11 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 	}
 	if data == nil { // the gate read it when this call computed the answer
 		t := time.Now()
-		if data, err = s.blob(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid())); err != nil {
+		var done func()
+		if data, done, err = s.wholeFile(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid()), s.reads, s.placeWait); err != nil {
 			return nil, err
 		}
+		defer done()
 		tr.blob = time.Since(t)
 	}
 	out = proto.CloneOf(out) // the cached answer is shared
@@ -168,7 +196,7 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
 	}
 	if !out.GetBinary() {
-		out.Manifest = s.manifestCounts(ctx, req, out.GetCommit(), data)
+		out.Manifest = s.manifestCounts(ctx, req, out.GetCommit(), out.GetEntry().GetOid(), data)
 	}
 	return out, nil
 }
@@ -218,31 +246,71 @@ func oneHolder(st *state, name string, ids []string, err error, what string) (st
 		what, len(ids), strings.Join(names, ", "))
 }
 
+// keptCounts is manifestCounts' answer for one blob, with the project files its reader asked for.
+type keptCounts struct {
+	siblings [][2]string // name and what sibling below says of it
+	counts   *sourcev1.ManifestCounts
+}
+
 // manifestCounts counts the packages a manifest pins, with the parser ListDependencies
-// uses; nil when the file is not one ahto reads or does not parse. A model that counted a go.mod's
+// uses; nil when the file is not one ahto reads, is over the limit of its kind or does not parse. A model that counted a go.mod's
 // requires by eye got 22 for 21 in the history benchmark (Study 0009).
-func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileRequest, commit string, data []byte) *sourcev1.ManifestCounts {
+//
+// A blob is counted once for the same project files beside it, in one of the places for manifests. The text never waits
+// for a place: with none free the answer has no counts.
+func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileRequest, commit, oid string, data []byte) *sourcev1.ManifestCounts {
 	p := req.GetPath()
 	eco, ok := deps.Kind(p)
-	if !ok {
+	if !ok || int64(len(data)) > deps.MaxBytes(p) {
 		return nil
 	}
-	sib := func(name string) []byte { // a lockfile reads its project file to tell direct packages
+	const failed = "failed"
+	sibling := func(name string) string { // the blob id, "" when there is no such file, or failed
 		f, err := s.file(ctx, &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: commit, Path: path.Join(path.Dir(p), name)}, nil, nil, true)
-		if err != nil || f.GetRawUrl() == "" {
-			return nil
+		switch {
+		case status.Code(err) == codes.NotFound || err == nil && f.GetRawUrl() == "":
+			return ""
+		case err != nil:
+			return failed
 		}
-		b, err := s.blob(ctx, req.GetRepo(), git.OID(f.GetEntry().GetOid()))
-		if err != nil {
+		return f.GetEntry().GetOid()
+	}
+	key := "ManifestCounts\x00" + path.Base(p) + "\x00" + oid
+	if v, ok := s.kept.get(key); ok {
+		k := v.(*keptCounts)
+		if !slices.ContainsFunc(k.siblings, func(b [2]string) bool { return sibling(b[0]) != b[1] }) {
+			return k.counts
+		}
+	}
+	if takePlace(ctx, s.manifests, 0) != nil {
+		return nil
+	}
+	defer func() { <-s.manifests }()
+	k, whole, unread := &keptCounts{}, true, false
+	direct, indirect, err := deps.Counts(p, data, func(name string) []byte { // a lockfile reads its project file to tell direct packages
+		id := sibling(name)
+		k.siblings = append(k.siblings, [2]string{name, id})
+		switch id {
+		case "":
 			return nil
+		case failed:
+			whole, unread = false, true
+			return deps.Unread
+		}
+		b, err := s.blobUpTo(ctx, req.GetRepo(), git.OID(id), deps.MaxBytes(name))
+		if err != nil {
+			whole, unread = whole && errors.As(err, new(*git.TooLargeError)), true
+			return deps.Unread
 		}
 		return b
+	})
+	if err == nil && !unread { // without the project file some lock files do not say which packages are direct
+		k.counts = &sourcev1.ManifestCounts{Ecosystem: eco, Direct: int32(direct), Indirect: int32(indirect)} //nolint:gosec // a manifest's lines
 	}
-	direct, indirect, err := deps.Counts(p, data, sib)
-	if err != nil {
-		return nil
+	if whole && ctx.Err() == nil {
+		s.kept.add(key, k)
 	}
-	return &sourcev1.ManifestCounts{Ecosystem: eco, Direct: int32(direct), Indirect: int32(indirect)} //nolint:gosec // a manifest's lines
+	return k.counts
 }
 
 // file is the entry of a file with its owners and co-changes. What it answers depends on the
@@ -358,7 +426,20 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 // is set. Its raw page (no name hidden) is the argument-free call's kept answer (keptRead),
 // which readStats reads.
 func (s *Server) history(ctx context.Context, st *state, r *query.Repo, req *sourcev1.ListHistoryRequest, after string, limit int, public bool) (*sourcev1.ListHistoryResponse, error) {
-	out, err := keptRead(ctx, s, st, r, "ListHistory", req, argless(req), func() (*sourcev1.ListHistoryResponse, error) {
+	first := proto.CloneOf(req)
+	first.PageSize = 0
+	keep, err := headCall(ctx, r, first)
+	if err != nil {
+		return nil, err
+	}
+	if keep && limit > defaultLimit {
+		keep, first = false, req
+	}
+	size := limit
+	if keep {
+		size = defaultLimit // a shorter first page is cut from the kept one
+	}
+	out, err := keptRead(ctx, s, st, r, "ListHistory", first, keep, func() (*sourcev1.ListHistoryResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -367,7 +448,7 @@ func (s *Server) history(ctx context.Context, st *state, r *query.Repo, req *sou
 		if err != nil {
 			return nil, err
 		}
-		commits, next, err := r.History(ctx, commit, req.GetPath(), after, limit, rg, req.GetOldestFirst())
+		commits, next, err := r.History(ctx, commit, req.GetPath(), after, size, rg, req.GetOldestFirst())
 		if err != nil {
 			return nil, err
 		}
@@ -381,6 +462,9 @@ func (s *Server) history(ctx context.Context, st *state, r *query.Repo, req *sou
 		}
 		return page, nil
 	})
+	if err == nil && len(out.GetCommits()) > limit {
+		out = &sourcev1.ListHistoryResponse{Commits: out.GetCommits()[:limit], NextPageToken: out.GetCommits()[limit-1].GetCommit()}
+	}
 	if err != nil || !public || !s.public.Load() {
 		return out, err
 	}
@@ -469,6 +553,20 @@ func (s *Server) FindFiles(ctx context.Context, req *sourcev1.FindFilesRequest) 
 // GetActivity counts the commits and authors that change a path per bucket of time.
 func (s *Server) GetActivity(ctx context.Context, req *sourcev1.GetActivityRequest) (*sourcev1.GetActivityResponse, error) {
 	return cached(ctx, s, "GetActivity", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetActivityResponse, error) {
+		return s.activity(ctx, st, r, req)
+	})
+}
+
+// activity is the GetActivity answer for r. It holds no name. The months of the whole history of
+// the head, which the start page and the repository stats read, are kept across manifests.
+func (s *Server) activity(ctx context.Context, st *state, r *query.Repo, req *sourcev1.GetActivityRequest) (*sourcev1.GetActivityResponse, error) {
+	whole := proto.CloneOf(req)
+	whole.Bucket = ""
+	keep, err := headCall(ctx, r, whole)
+	if err != nil {
+		return nil, err
+	}
+	return keptRead(ctx, s, st, r, "GetActivity", req, keep && req.GetBucket() == "month", func() (*sourcev1.GetActivityResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -572,7 +670,11 @@ func cachedTraced[T proto.Message](ctx context.Context, s *Server, method, repo 
 		return zero, StatusOf(err)
 	}
 	// Public mode is in the key: its answers hide what the others show.
-	k := method + "\x00" + r.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
+	v := st.version(r.Row.RepoID)
+	if method == "GetReview" {
+		v = st.at // the forge's answer, not the lake's: read again with every manifest
+	}
+	k := method + "\x00" + v + "\x00" + r.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
 	if v, ok := st.cache.get(k); ok {
 		tr.hit = true
 		return v.(T), nil
@@ -596,6 +698,35 @@ func argless(m proto.Message) bool {
 		return only
 	})
 	return only
+}
+
+// atHead is whether commit is r's head. A head that does not resolve (its branch was not crawled) is
+// no reason to refuse a call that names a commit: it only is not the head's call.
+func atHead(ctx context.Context, r *query.Repo, commit git.OID) (bool, error) {
+	head, err := commitArg(ctx, r, "")
+	if err != nil {
+		return false, ctx.Err()
+	}
+	return head == commit, nil
+}
+
+// headCall is whether m, which names a repository and maybe a commit, is the argument-free call
+// about r's head (argless): with no commit, or with the head's own id, as the web app names it.
+func headCall(ctx context.Context, r *query.Repo, m proto.Message) (bool, error) {
+	x := m.ProtoReflect()
+	fd := x.Descriptor().Fields().ByName("commit")
+	if commit := x.Get(fd).String(); commit != "" {
+		asked, err := commitArg(ctx, r, commit)
+		if err != nil {
+			return false, err
+		}
+		if at, err := atHead(ctx, r, asked); err != nil || !at {
+			return false, err
+		}
+		x = proto.Clone(m).ProtoReflect()
+		x.Clear(fd)
+	}
+	return argless(x.Interface()), nil
 }
 
 // keptRead is fn's answer, kept in s.kept when keep is set. A new manifest (a crawl of another
@@ -633,9 +764,21 @@ func keptRead[T proto.Message](ctx context.Context, s *Server, st *state, r *que
 	if v, ok := s.kept.get(ck); ok {
 		return v.(T), nil
 	}
+	// Not in memory: after a restart, or an answer too heavy for s.kept (the authors of linux).
+	if b, ok := r.KeptAnswer(method, ck); ok {
+		if out := zero.ProtoReflect().New().Interface().(T); proto.Unmarshal(b, out) == nil {
+			s.kept.add(ck, out)
+			return out, nil
+		}
+	}
 	out, err := fn()
 	if err == nil {
 		s.kept.add(ck, out)
+		if s.warming.Load() { // a gateway; a one-shot command leaves the lake's folder alone
+			if b, err := proto.Marshal(out); err == nil {
+				r.KeepAnswer(method, ck, b)
+			}
+		}
 	}
 	return out, err
 }

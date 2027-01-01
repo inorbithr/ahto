@@ -309,25 +309,19 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	if p == nil {
 		return nil
 	}
-	stop, done := parseClock(len(src))
-	defer done()
-	stopped := func() *Result {
-		res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "more parser work than the limit for its size"
-		res.Duration = time.Since(t0)
-		return res
-	}
-	tree := parseSource(p, in, stop)
+	runtime.LockOSThread() // for giveBack
+	defer runtime.UnlockOSThread()
+	tree := parseSource(p, in, o.MaxNodes, o.clock)
 	if tree == nil {
 		p.Close()
-		return stopped()
+		giveBack()
+		return stopped(o, t0)
 	}
 	g.put(p)
-	root := tree.RootNode()
-	hasErr := root.HasError()
-	tt := copyTree(g, root, hasErr, int32(len(src)), stop) //nolint:gosec // G115: len(src) <= MaxSource
-	tree.Close()
+	hasErr := tree.RootNode().HasError()
+	tt := copyTree(g, tree, hasErr, int32(len(src)), o.MaxNodes, o.clock) //nolint:gosec // G115: len(src) <= MaxSource
 	if tt == nil {
-		return stopped()
+		return stopped(o, t0)
 	}
 	defer tt.put()
 	top := tt.top
@@ -336,12 +330,13 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	// out one by one, which was millions of small allocations for tokio (2026-11-30).
 	str := string(src)
 
-	x := &extractor{src: src, lines: lineStarts(src), res: res}
+	x := &extractor{src: src, lines: lineStarts(src), res: res, clock: o.clock}
 	if hasErr {
 		var first *tsn
 		var count, skipped int
 		var each func(n *tsn)
 		each = func(n *tsn) {
+			x.tick()
 			if n.kind == "ERROR" && isExportTypeStar(n) {
 				skipped++
 			} else if n.kind == "ERROR" || n.missing {
@@ -377,10 +372,10 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 		t.walk(top, tctx{fn: -1, top: -1})
 		t.finish()
 		if !utf8.Valid(src) {
-			res.validUTF8()
+			x.validUTF8()
 		}
 	}
-	res.Error = strings.ToValidUTF8(res.Error, "�")
+	res.Error = errorText(res.Error)
 	res.Duration = time.Since(t0)
 	return res
 }
@@ -392,11 +387,15 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 // kids list at its exact length: one allocation per node, with kids grown by append, held
 // 200 MB for a 3 MB C file of two million nodes (2026-11-29). The two slices come from
 // tsTrees and go back after the parse: made anew, they were 3.5 GB of the 14 GB a tokio
-// parse allocated (2026-11-30). It is nil when stop was set.
-func copyTree(g *grammar, root *ts.Node, hasErr bool, size int32, stop *int32) *tsTree {
-	recs, buf := flatten(root, hasErr, stop)
+// parse allocated (2026-11-30). It is nil when stop was set
+// or the tree has more than most named nodes (0: any number).
+// It closes tree as soon as the records are made, so that the two trees are not held together.
+func copyTree(g *grammar, tree *ts.Tree, hasErr bool, size int32, most int, stop *int32) *tsTree {
+	recs, buf := flatten(tree.RootNode(), hasErr, stop)
+	tree.Close()
+	giveBack()
 	defer putRecs(buf)
-	if recs == nil {
+	if recs == nil || most > 0 && moreNamed(recs, most) {
 		return nil
 	}
 	tt := tsTrees.Get().(*tsTree)
@@ -429,6 +428,15 @@ func copyTree(g *grammar, root *ts.Node, hasErr bool, size int32, stop *int32) *
 	}
 	tt.top = &nodes[0]
 	return tt
+}
+
+// moreNamed is whether more than most of recs are named nodes, the ones that Result.Nodes holds.
+func moreNamed(recs []tsRec, most int) bool {
+	n := 0
+	for i := range recs {
+		n += int(recs[i].named)
+	}
+	return n > most
 }
 
 // tsTree is the Go copy of one tree. No Result field points into it, so its slices are
@@ -498,6 +506,7 @@ func tsNodes(x *extractor, root *tsn, str string, named int) {
 		if !n.named {
 			return
 		}
+		x.tick()
 		nd := Node{Kind: n.kind, Parent: parent, Depth: depth, Start: n.start, End: n.end}
 		if len(n.kids) == 0 {
 			nd.Name, nd.HasName = str[n.start:n.end], true
@@ -514,15 +523,24 @@ func tsNodes(x *extractor, root *tsn, str string, named int) {
 	x.res.Nodes = out
 }
 
+// addImport adds r as the next row of imports.
+func (t *tsx) addImport(r lake.ImportRow) {
+	t.x.row(len(r.Path) + len(r.Name))
+	r.Idx = i32(len(t.res.Imports))
+	t.res.Imports = append(t.res.Imports, r)
+}
+
 func (t *tsx) text(n *tsn) string {
 	if n == nil {
 		return ""
 	}
+	t.x.tick()
 	// Some grammars (Circom) put the space before a name inside the name node.
 	return strings.TrimSpace(t.str[n.start:n.end])
 }
 
 func (t *tsx) walk(n *tsn, c tctx) {
+	t.x.tick()
 	if isComment(n) {
 		t.comments = append(t.comments, n)
 		return
@@ -563,6 +581,7 @@ func (t *tsx) sym(kind string, name *tsn, decl *tsn, container string, exported 
 		return -1
 	}
 	x := t.x
+	x.row(len(nm))
 	a, b := decl.start, decl.end
 	idx := i32(len(t.res.Symbols))
 	row := lake.SymbolRow{
@@ -657,11 +676,11 @@ func (t *tsx) imp(n *tsn, path, alias, name string) {
 		return
 	}
 	a := n.start
-	row := lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: path, Name: name, StartByte: a, EndByte: n.end, StartLine: t.x.line(a)}
+	row := lake.ImportRow{Path: path, Name: name, StartByte: a, EndByte: n.end, StartLine: t.x.line(a)}
 	if alias != "" {
 		row.Alias = t.x.strp(alias)
 	}
-	t.res.Imports = append(t.res.Imports, row)
+	t.addImport(row)
 	if name != "" && name != "*" && name != "_" {
 		if _, ok := t.imports[name]; !ok {
 			t.imports[name] = path
@@ -692,6 +711,7 @@ func (t *tsx) call(n *tsn, callee, qual string, args int32, c tctx) {
 	} else if qual != "" {
 		row.Resolution = onValue
 	}
+	t.x.row(len(row.Callee))
 	t.res.Calls = append(t.res.Calls, row)
 	t.calls = append(t.calls, rc)
 }
@@ -749,6 +769,7 @@ func (t *tsx) ref(n *tsn, name, qual string, c tctx) {
 		row.Qualifier = t.x.strp(qual)
 		rr.qual = qual
 	}
+	t.x.row(len(row.Name))
 	t.res.Refs = append(t.res.Refs, row)
 	t.refs = append(t.refs, rr)
 }
@@ -813,6 +834,7 @@ func (t *tsx) finish() {
 	t.rustReexport()
 	t.rustChildUses()
 	for _, rc := range t.calls {
+		x.tick()
 		row := &t.res.Calls[rc.row]
 		if row.Resolution == onValue {
 			continue
@@ -848,6 +870,7 @@ func (t *tsx) finish() {
 	}
 	t.rustGlobScope()
 	for _, rr := range t.refs {
+		x.tick()
 		row := &t.res.Refs[rr.row]
 		switch {
 		case rr.qual != "" && t.imports[firstSegment(rr.qual)] != "":
@@ -894,6 +917,7 @@ func (t *tsx) docs() {
 	// that one starts: the comment is too far from every later declaration too.
 	far, farAt := -1, int32(0)
 	for i := range t.res.Symbols {
+		x.tick()
 		s := &t.res.Symbols[i]
 		decl := t.declAt[i]
 		// The last comment that ends before the declaration.
@@ -926,6 +950,7 @@ func (t *tsx) docs() {
 	}
 	for i, c := range t.comments {
 		a, b := c.start, c.end
+		x.row(0)
 		txt := t.str[a:b]
 		row := lake.CommentRow{
 			Idx: i32(i), Kind: "line", StartByte: a, EndByte: b,
@@ -1029,7 +1054,7 @@ func pyDocstring(t *tsx, decl *tsn) *string {
 		return nil
 	}
 	if c := s.kid("string_content"); c != nil {
-		return lake.OptString(strings.TrimSpace(t.text(c)))
+		return t.x.optStr(strings.TrimSpace(t.text(c)))
 	}
 	return nil
 }

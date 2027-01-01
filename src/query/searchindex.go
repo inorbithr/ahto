@@ -69,6 +69,9 @@ type sizer struct {
 	reserve  func(int64) bool
 }
 
+// fits is whether n more bytes stay within the limit.
+func (s *sizer) fits(n int64) bool { return s.limit <= 0 || s.n+n <= s.limit }
+
 func (s *sizer) add(n int) error {
 	s.n += int64(n)
 	if s.limit > 0 && s.n > s.limit {
@@ -80,12 +83,13 @@ func (s *sizer) add(n int) error {
 	return nil
 }
 
-// SearchIndexStamp names what the rows of the search index of head depend on, apart from head
-// and the snapshot: how many symbol and file_versions rows the files of head's tree have. The
-// parse step adds both after the crawl, with no new snapshot, so a repository whose symbols
-// or languages land gets a new stamp, and one whose lake files only grew because another
-// repository wrote them keeps its own. It runs two counts over the head's files, a share of
-// what a build reads.
+// SearchIndexStamp names what the rows of the search index of head depend on, apart from head:
+// how many symbol and file_versions rows the files of head's tree have, and how many commits its
+// first-parent history. The parse step adds the first two after the crawl, with no new snapshot,
+// and a crawl that goes deeper into a shallow repository the last, so a repository whose symbols,
+// languages or older commits land gets a new stamp. One whose lake files only grew because another
+// repository wrote them keeps its own, and so does one that got commits on another branch. It runs
+// two counts over the head's files, a share of what a build reads.
 func (r *Repo) SearchIndexStamp(ctx context.Context, head git.OID) (string, error) {
 	from, args, err := r.filesOf(ctx, head)
 	if err != nil {
@@ -98,8 +102,20 @@ func (r *Repo) SearchIndexStamp(ctx context.Context, head git.OID) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%v.%v", res.Rows[0][0], res.Rows[0][1]), nil
+	n, err := r.HistoryLen(ctx, head)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%v.%v.%d", res.Rows[0][0], res.Rows[0][1], n), nil
 }
+
+const (
+	// symbolBytes is what the index counts for a symbol beside its texts.
+	symbolBytes = 176
+	// symbolsAtOnce is about how many symbols one query of a build reads: DuckDB holds its whole
+	// result and a join over them, 2.8 GB for the 6 million of torvalds/linux.
+	symbolsAtOnce = 500_000
+)
 
 // BuildSearchIndex reads the files, symbols and first-parent commits of head. When the rows
 // hold more than limit bytes (0 is no limit), or when reserve (nil is none) refuses the bytes
@@ -109,7 +125,7 @@ func (r *Repo) BuildSearchIndex(ctx context.Context, head git.OID, limit int64, 
 	x := &SearchIndex{}
 	err := r.buildFiles(ctx, x, head, sz)
 	if err == nil {
-		err = r.buildSymbols(ctx, x, head, sz)
+		err = r.buildSymbols(ctx, x, head, sz, symbolsAtOnce)
 	}
 	if err == nil {
 		err = r.buildHistory(ctx, x, head, sz)
@@ -140,7 +156,7 @@ FROM (SELECT path, oid, mode, kind FROM ` + from + `) f WHERE kind IN ('file', '
 	})
 }
 
-func (r *Repo) buildSymbols(ctx context.Context, x *SearchIndex, head git.OID, sz *sizer) error {
+func (r *Repo) buildSymbols(ctx context.Context, x *SearchIndex, head git.OID, sz *sizer, atOnce int64) error {
 	from, args, err := r.filesOf(ctx, head)
 	if err != nil {
 		return err
@@ -149,10 +165,28 @@ func (r *Repo) buildSymbols(ctx context.Context, x *SearchIndex, head git.OID, s
 	if err != nil {
 		return err
 	}
-	q := `SELECT s.name, s.kind, s.container, f.path, s.start_line, s.signature, ` + exp + `, ` + DeclLineSQL("s") + `, f.oid
-FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid WHERE f.path IS NOT NULL`
+	joined := `(SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid WHERE f.path IS NOT NULL`
+	res, err := r.e.SQL(ctx, "SELECT count(*) FROM "+joined, args...)
+	if err != nil {
+		return err
+	}
+	n := res.Rows[0][0].(int64)
+	if !sz.fits(n * symbolBytes) {
+		return errSearchIndexBig // seen from the count, before the symbols go through memory
+	}
+	buckets := 1
+	for buckets < MaxBlobBuckets && n > int64(buckets)*atOnce {
+		buckets *= 2
+	}
+	// The end of a doc comment is read only for a symbol without name_line (an older parse).
+	q := func(b BlobRange) string {
+		return `WITH m AS (SELECT s.name, s.kind, s.container, f.path, s.start_line, s.name_line, s.signature, ` + exp + ` AS exported, s.blob_oid, s.idx
+  FROM ` + joined + ` AND ` + b.SQL("s.blob_oid") + `)
+SELECT name, kind, container, path, start_line, signature, exported, ` + DeclLineFromSQL("m", "dc.l") + `, m.blob_oid
+FROM m LEFT JOIN (` + DocEndSQL("SELECT blob_oid, idx FROM m WHERE name_line IS NULL") + `) dc ON dc.blob_oid = m.blob_oid AND dc.symbol_idx = m.idx`
+	}
 	blobs := map[string]string{}
-	return r.e.Each(ctx, q, args, func(row []any) error {
+	add := func(row []any) error {
 		s := idxSymbol{name: row[0].(string), kind: row[1].(string), container: text(row[2]), path: row[3].(string), signature: text(row[5]), exported: 2}
 		blob := row[8].(string)
 		if b, ok := blobs[blob]; ok {
@@ -176,8 +210,14 @@ FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oi
 			s.lowFull = lowerSQL(*s.container+".") + s.lowName
 		}
 		x.symbols = append(x.symbols, s)
-		return sz.add(len(s.name)*2 + len(s.lowFull) + len(s.kind) + len(s.path) + len(deref(s.container)) + len(deref(s.signature)) + 176)
-	})
+		return sz.add(len(s.name)*2 + len(s.lowFull) + len(s.kind) + len(s.path) + len(deref(s.container)) + len(deref(s.signature)) + symbolBytes)
+	}
+	for _, b := range BlobBuckets(buckets) {
+		if err := r.e.Each(ctx, q(b), args, add); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // noreplyAddr is whether email is a forge noreply address (GitHub or GitLab), the one
@@ -238,14 +278,31 @@ ORDER BY ch.pos`
 // lowerSQL is s in lower case, as DuckDB's lower gives it.
 func lowerSQL(s string) string { return strings.ToLower(s) }
 
-// matchAll is whether lower holds every word.
-func matchAll(lower string, words []string) bool {
+// matchAll is whether lower holds every word; alt says that words have alternatives.
+func matchAll(lower string, words []string, alt bool) bool {
 	for _, w := range words {
-		if !strings.Contains(lower, w) {
+		if !alt {
+			if !strings.Contains(lower, w) {
+				return false
+			}
+			continue
+		}
+		found := false
+		for a := range strings.SplitSeq(w, Alt) {
+			if found = strings.Contains(lower, a); found {
+				break
+			}
+		}
+		if !found {
 			return false
 		}
 	}
 	return true
+}
+
+// under is whether p is path or lies under it; every p is under "".
+func under(p, path string) bool {
+	return path == "" || strings.HasPrefix(p, path) && (len(p) == len(path) || p[len(path)] == '/')
 }
 
 // top sorts the matches with less and returns the first limit.
@@ -255,15 +312,15 @@ func top[T any](all []T, limit int, less func(a, b T) int) []T {
 }
 
 // Files is SearchFiles from memory.
-func (x *SearchIndex) Files(words []string, limit int) ([]FileHit, int64) {
-	m := NewMatcher(words)
+func (x *SearchIndex) Files(words []string, path string, limit int) ([]FileHit, int64) {
+	m, alt := NewMatcher(words), hasAlt(words)
 	type hit struct {
 		f    *idxFile
 		rank int
 	}
 	var all []hit
 	for i := range x.files {
-		if f := &x.files[i]; matchAll(f.lower, words) {
+		if f := &x.files[i]; under(f.path, path) && matchAll(f.lower, words, alt) {
 			all = append(all, hit{f, m.Rank(f.base, f.lowBase, f.lower)})
 		}
 	}
@@ -278,15 +335,15 @@ func (x *SearchIndex) Files(words []string, limit int) ([]FileHit, int64) {
 }
 
 // Symbols is SearchSymbols from memory.
-func (x *SearchIndex) Symbols(words []string, limit int) ([]SymbolHit, int64) {
-	m := NewMatcher(words)
+func (x *SearchIndex) Symbols(words []string, path string, limit int) ([]SymbolHit, int64) {
+	m, alt := NewMatcher(words), hasAlt(words)
 	type hit struct {
 		s    *idxSymbol
 		rank int
 	}
 	var all []hit
 	for i := range x.symbols {
-		if s := &x.symbols[i]; matchAll(s.lowFull, words) {
+		if s := &x.symbols[i]; under(s.path, path) && matchAll(s.lowFull, words, alt) {
 			all = append(all, hit{s, m.Rank(s.name, s.lowName, s.lowFull)})
 		}
 	}
@@ -308,6 +365,7 @@ func (x *SearchIndex) Commits(words []string, limit int) ([]CommitHit, int64) {
 	if len(words) == 1 && hexID.MatchString(words[0]) {
 		hex = words[0]
 	}
+	alt := hasAlt(words)
 	type hit struct {
 		c    *idxCommit
 		rank int
@@ -319,7 +377,7 @@ func (x *SearchIndex) Commits(words []string, limit int) ([]CommitHit, int64) {
 		switch {
 		case hex != "" && strings.HasPrefix(c.oid, hex):
 			all = append(all, hit{c, 0, i})
-		case c.hasMsg && matchAll(c.lowMsg, words):
+		case c.hasMsg && matchAll(c.lowMsg, words, alt):
 			all = append(all, hit{c, 3, i})
 		}
 	}
@@ -337,14 +395,14 @@ func (x *SearchIndex) Commits(words []string, limit int) ([]CommitHit, int64) {
 
 // People is SearchPeople from memory; lg gives each name the account of its emails.
 func (x *SearchIndex) People(words []string, limit int, lg Logins) ([]PersonHit, int64) {
-	m := NewMatcher(words)
+	m, alt := NewMatcher(words), hasAlt(words)
 	type hit struct {
 		p    *idxPerson
 		rank int
 	}
 	var all []hit
 	for i := range x.people {
-		if p := &x.people[i]; matchAll(p.lower, words) {
+		if p := &x.people[i]; matchAll(p.lower, words, alt) {
 			all = append(all, hit{p, m.Rank(p.name, p.lower, p.lower)})
 		}
 	}

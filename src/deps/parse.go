@@ -3,14 +3,23 @@ package deps
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
+	"io"
+	"path"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
 	"go.yaml.in/yaml/v4"
 	"golang.org/x/mod/modfile"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 // parseGoMod reads a go.mod. Since Go 1.17 it lists every module the build needs, the
@@ -91,18 +100,53 @@ func (p packageJSON) names() map[string]bool {
 	return out
 }
 
-// npmDirect is the direct dependencies the package.json beside a lockfile names; nil when
-// there is none.
-func npmDirect(sib Sibling) map[string]bool {
+// ships is the packages a package.json names for its users.
+func (p packageJSON) ships(out map[string]bool) {
+	for _, m := range []map[string]string{p.Dependencies, p.OptionalDependencies, p.PeerDependencies} {
+		for n := range m {
+			out[n] = true
+		}
+	}
+}
+
+// project is what the project file beside a lockfile names. The project file decides over a
+// lockfile's mark for development: what it names as shipped is shipped.
+type project struct {
+	direct map[string]bool // every package it names; nil when there is no project file
+	ships  map[string]bool // those it names outside development
+	unread bool            // there is one that cannot be read, so no mark can be checked
+}
+
+// dev is whether a package marked for development in the lockfile counts as such.
+func (p project) dev(mark bool, name string) bool { return mark && !p.unread && !p.ships[name] }
+
+// npmProject is the package.json beside a lockfile.
+func npmProject(sib Sibling) project {
+	out := project{ships: map[string]bool{}}
 	b := sib("package.json")
 	if b == nil {
-		return nil
+		return out
 	}
 	var p packageJSON
-	if json.Unmarshal(b, &p) != nil {
-		return nil
+	exact, err := lockJSON(b, &p)
+	out.unread = !exact
+	if err != nil {
+		return out
 	}
-	return p.names()
+	out.direct = p.names()
+	p.ships(out.ships)
+	return out
+}
+
+// lockJSON reads a JSON lockfile or project file with its keys exactly as written, as its own tool does;
+// encoding/json takes "Dev" for "dev". A file that only encoding/json can read (a key twice)
+// is read by it, and exact is false: then no mark for development counts.
+func lockJSON(data []byte, v any) (exact bool, err error) {
+	if jsonv2.Unmarshal(data, v) == nil {
+		return true, nil
+	}
+	reflect.ValueOf(v).Elem().SetZero() // what was read up to the fault is not held beside it
+	return false, json.Unmarshal(data, v)
 }
 
 // parsePackageLock reads package-lock.json and npm-shrinkwrap.json, lockfile versions 1 to 3.
@@ -113,51 +157,84 @@ func parsePackageLock(data []byte, sib Sibling) ([]Dependency, error) {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 			Link    bool   `json:"link"`
+			// Dev is npm's mark for "only devDependencies need it". devOptional (an optional
+			// shipped package needs it too) carries no "dev", so it counts as shipped. Only true
+			// is the mark; another value must not lose the file.
+			Dev isTrue `json:"dev"`
 		} `json:"packages"`
-		Dependencies map[string]json.RawMessage `json:"dependencies"`
 	}
-	if err := json.Unmarshal(data, &lock); err != nil {
+	exact, err := lockJSON(data, &lock)
+	if err != nil {
 		return nil, err
 	}
-	direct := npmDirect(sib)
+	pj := npmProject(sib)
+	direct := pj.direct
 	var out []Dependency
 	if len(lock.Packages) > 0 {
 		if root, ok := lock.Packages[""]; ok && direct == nil {
 			direct = root.names()
+		}
+		for key, p := range lock.Packages { // the project itself and its workspaces
+			if !strings.Contains(key, "node_modules/") {
+				p.ships(pj.ships)
+			} else if path.Clean(key) != key || strings.HasPrefix(key, "../") || strings.Contains(key, `\`) {
+				exact = false // npm writes the plain form; another one names a folder the project's list does not
+			}
 		}
 		for key, p := range lock.Packages {
 			i := strings.LastIndex(key, "node_modules/")
 			if key == "" || i < 0 || p.Link {
 				continue
 			}
-			name := key[i+len("node_modules/"):]
-			if p.Name != "" {
-				name = p.Name
+			folder := key[i+len("node_modules/"):]
+			name := cmp.Or(p.Name, folder) // an alias has a folder of another name
+			dev := exact && bool(p.Dev)
+			if strings.Index(key, "node_modules/") == i { // not one that a package brought for itself
+				dev = pj.dev(dev, folder)
 			}
-			top := i == 0
-			out = append(out, Dependency{Name: name, Version: p.Version, Direct: top && direct[name]})
+			out = append(out, Dependency{Name: name, Version: p.Version, Direct: i == 0 && direct[name], Dev: dev && !pj.unread})
 		}
 		return out, nil
 	}
 	// Lockfile version 1: a tree of dependencies, each with its own nested ones.
-	var walk func(m map[string]json.RawMessage, top bool) error
-	walk = func(m map[string]json.RawMessage, top bool) error {
-		for name, raw := range m {
-			var d struct {
-				Version      string                     `json:"version"`
-				Dependencies map[string]json.RawMessage `json:"dependencies"`
-			}
-			if err := json.Unmarshal(raw, &d); err != nil {
-				return err
-			}
-			out = append(out, Dependency{Name: name, Version: d.Version, Direct: top && direct[name]})
-			if err := walk(d.Dependencies, false); err != nil {
-				return err
-			}
-		}
-		return nil
+	// Version 2 has it beside packages for older tools; then it is not read, whatever is in it.
+	var old struct {
+		Dependencies map[string]npm1Package `json:"dependencies"`
 	}
-	return out, walk(lock.Dependencies, true)
+	plain, err := lockJSON(data, &old)
+	if err != nil {
+		return nil, err
+	}
+	exact = exact && plain
+	var walk func(m map[string]npm1Package, top bool)
+	walk = func(m map[string]npm1Package, top bool) {
+		for name, d := range m {
+			dev := exact && bool(d.Dev) && !pj.unread
+			if top {
+				dev = pj.dev(dev, name)
+			}
+			out = append(out, Dependency{Name: name, Version: d.Version, Direct: top && direct[name], Dev: dev})
+			walk(d.Dependencies, false)
+		}
+	}
+	walk(old.Dependencies, true)
+	return out, nil
+}
+
+// isTrue is whether a value in JSON is true. Any other is false and is not kept, whatever it holds.
+type isTrue bool
+
+func (t *isTrue) UnmarshalJSON(b []byte) error {
+	*t = string(b) == "true"
+	return nil
+}
+
+// npm1Package is a package of lockfile version 1. It holds its own nested ones, so the whole
+// tree is decoded once.
+type npm1Package struct {
+	Version      string                 `json:"version"`
+	Dependencies map[string]npm1Package `json:"dependencies"`
+	Dev          isTrue                 `json:"dev"` // only true is the mark
 }
 
 // yarnHeader is the first package spec of a yarn.lock entry: a name (scoped or not),
@@ -167,7 +244,7 @@ var yarnHeader = regexp.MustCompile(`^"?((?:@[^@/"]+/)?[^@"]+)@`)
 // parseYarnLock reads yarn.lock, both the classic format and the YAML-like one of Yarn 2
 // and later. Workspace and link entries are left out.
 func parseYarnLock(data []byte, sib Sibling) ([]Dependency, error) {
-	direct := npmDirect(sib)
+	direct := npmProject(sib).direct
 	var out []Dependency
 	name := ""
 	sc := bufio.NewScanner(bytes.NewReader(data))
@@ -195,62 +272,143 @@ func parseYarnLock(data []byte, sib Sibling) ([]Dependency, error) {
 	return out, sc.Err()
 }
 
-// parsePnpmLock reads pnpm-lock.yaml, lockfile versions 5 to 9.
+// parsePnpmLock reads pnpm-lock.yaml, lockfile versions 5 to 9. A project with
+// configDependencies has two YAML documents in it: theirs, then its own.
 func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
-	var lock struct {
-		Importers map[string]map[string]map[string]yaml.Node `yaml:"importers"`
-		Packages  map[string]yaml.Node                       `yaml:"packages"`
-		// Version 5 and 6 keep the root project's dependencies at the top.
-		Dependencies    map[string]yaml.Node `yaml:"dependencies"`
-		DevDependencies map[string]yaml.Node `yaml:"devDependencies"`
-	}
-	if err := yaml.Unmarshal(data, &lock); err != nil {
+	if err := plainYAML(data); err != nil {
 		return nil, err
 	}
+	var out []Dependency
+	steps := 0
+	for dec := yaml.NewDecoder(bytes.NewReader(data)); ; {
+		var doc yaml.Node
+		if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
+			return out, nil
+		} else if err != nil {
+			return nil, err
+		}
+		var lock pnpmLock
+		if err := decodeYAML(&doc, &steps, &lock); err != nil {
+			return nil, err
+		}
+		out = append(out, lock.packages(!references(&doc))...)
+	}
+}
+
+// pnpmProject is what one project asks for.
+type pnpmProject struct {
+	Dependencies         map[string]yaml.Node `yaml:"dependencies"`
+	DevDependencies      map[string]yaml.Node `yaml:"devDependencies"`
+	OptionalDependencies map[string]yaml.Node `yaml:"optionalDependencies"`
+}
+
+// pnpmLock is one document of a pnpm-lock.yaml.
+type pnpmLock struct {
+	Version     string                 `yaml:"lockfileVersion"` // 5.4, '6.0', 5.4-inlineSpecifiers
+	Importers   map[string]pnpmProject `yaml:"importers"`
+	Packages    map[string]yaml.Node   `yaml:"packages"`
+	pnpmProject `yaml:",inline"`       // version 5 and 6 keep a single project's at the top
+}
+
+// packages is what the document installs. marks is whether its marks for development count.
+func (lock *pnpmLock) packages(marks bool) []Dependency {
+	major, _, _ := strings.Cut(lock.Version, ".")
+	v5 := major == "5"
+	marks = marks && (v5 || major == "6") // version 9 has no mark
 	// direct is the version each project names, by package: a package the project names at
 	// one version can also sit in the lockfile at another, only through a dependency.
 	direct := map[string]map[string]bool{}
-	names := func(group map[string]yaml.Node) {
-		for n, node := range group {
-			if direct[n] == nil {
-				direct[n] = map[string]bool{}
+	ships := map[[2]string]bool{} // those named outside development, by package and version
+	names := func(p pnpmProject) {
+		for i, group := range []map[string]yaml.Node{p.DevDependencies, p.Dependencies, p.OptionalDependencies} {
+			for n, node := range group {
+				v := pnpmVersion(node)
+				if name, at, ok := pnpmKey(v, v5); ok { // an alias or another registry: the whole key
+					n, v = name, at
+				} else {
+					v = pnpmBare(v, v5)
+				}
+				if direct[n] == nil {
+					direct[n] = map[string]bool{}
+				}
+				direct[n][v] = true
+				if i > 0 {
+					ships[[2]string{n, v}] = true
+				}
 			}
-			direct[n][pnpmVersion(node)] = true
 		}
 	}
-	names(lock.Dependencies)
-	names(lock.DevDependencies)
-	for _, imp := range lock.Importers {
-		for _, group := range []string{"dependencies", "devDependencies", "optionalDependencies"} {
-			names(imp[group])
-		}
+	names(lock.pnpmProject)
+	for _, p := range lock.Importers {
+		names(p)
 	}
 	var out []Dependency
-	for key := range lock.Packages {
-		k := strings.TrimPrefix(key, "/")
-		if i := strings.IndexByte(k, '('); i > 0 { // peer suffix: name@1.0.0(react@18.0.0)
-			k = k[:i]
-		}
-		// name@version (v6 and later) or name/version (v5); a scoped name starts with '@'.
-		at := strings.LastIndexByte(k, '@')
-		if at <= 0 {
-			at = strings.LastIndexByte(k, '/')
-		}
-		if at <= 0 {
+	for key, node := range lock.Packages {
+		name, v, ok := pnpmKey(key, v5)
+		if !ok || strings.ContainsAny(v, ":/") || strings.Contains(name, ":") { // a link, a file or a tarball URL, not a registry version
 			continue
 		}
-		name, v := k[:at], k[at+1:]
-		if strings.ContainsAny(v, ":/") { // a link, a file or a tarball URL, not a registry version
-			continue
-		}
-		out = append(out, Dependency{Name: name, Version: v, Direct: direct[name][v] || direct[name][""]})
+		out = append(out, Dependency{Name: name, Version: v, Direct: direct[name][v] || direct[name][""],
+			Dev: marks && pnpmDev(node) && !ships[[2]string{name, v}] && !ships[[2]string{name, ""}]})
 	}
-	return out, nil
+	return out
 }
 
-// pnpmVersion is the version an importer entry resolves to, without its peer suffix:
-// "version: 1.0.0(react@18.0.0)" in lockfile 6 and later, a bare "1.0.0" in 5. It is ""
-// when the entry has none.
+// references is whether a YAML file has a value by reference (*name). pnpm writes none, and
+// what stands behind one is not looked up here.
+func references(n *yaml.Node) bool {
+	return n.Kind == yaml.AliasNode || slices.ContainsFunc(n.Content, references)
+}
+
+// pnpmKey is the package and version of a key under packages: name@version(peers) in lockfile
+// 6 and later, name/version_peers in 5, after a slash up to 6. A scoped name starts with '@'.
+// Version 5 writes the host of a registry that is not the default one before the name.
+func pnpmKey(key string, v5 bool) (name, version string, ok bool) {
+	k := strings.TrimPrefix(key, "/")
+	at := -1
+	if !v5 {
+		k = pnpmBare(k, false)
+		at = strings.LastIndexByte(k, '@')
+	}
+	if at <= 0 {
+		at = strings.LastIndexByte(k, '/')
+	}
+	if at <= 0 {
+		return "", "", false
+	}
+	name = k[:at]
+	if host, rest, ok := strings.Cut(name, "/"); v5 && ok && k == key && strings.Contains(host, ".") && rest != "" &&
+		(strings.HasPrefix(rest, "@") || !strings.Contains(rest, "/")) { // not github.com/owner/repo, a Git source
+		name = rest
+	}
+	return name, pnpmBare(k[at+1:], v5), true
+}
+
+// pnpmBare is a version without the peers it was built with: "1.0.0(react@18.0.0)" in lockfile
+// 6 and later, "1.0.0_react@18.0.0" or "1.0.0_<hash>" in 5.
+func pnpmBare(v string, v5 bool) string {
+	sep := byte('(')
+	if v5 {
+		sep = '_'
+	}
+	if i := strings.IndexByte(v, sep); i > 0 {
+		return v[:i]
+	}
+	return v
+}
+
+// pnpmDev is the "dev: true" of a package entry.
+func pnpmDev(n yaml.Node) bool {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == "dev" {
+			return n.Content[i+1].Tag == "!!bool" && n.Content[i+1].Value == "true"
+		}
+	}
+	return false
+}
+
+// pnpmVersion is what an importer entry resolves to, as written: "version: 1.0.0(react@18.0.0)" in
+// lockfile 6 and later, a bare "1.0.0_react@18.0.0" in 5, or a whole key. It is "" when the entry has none.
 func pnpmVersion(n yaml.Node) string {
 	v := n.Value
 	if n.Kind == yaml.MappingNode {
@@ -260,9 +418,6 @@ func pnpmVersion(n yaml.Node) string {
 				v = n.Content[i+1].Value
 			}
 		}
-	}
-	if i := strings.IndexByte(v, '('); i > 0 {
-		v = v[:i]
 	}
 	return v
 }
@@ -278,14 +433,15 @@ func parseCargoLock(data []byte, _ Sibling) ([]Dependency, error) {
 			Dependencies []string `toml:"dependencies"`
 		} `toml:"package"`
 	}
-	if err := toml.Unmarshal(data, &lock); err != nil {
+	if err := ReadTOML(data, &lock); err != nil {
 		return nil, err
 	}
 	direct := map[string]bool{}
 	for _, p := range lock.Package {
 		if p.Source == "" {
 			for _, d := range p.Dependencies {
-				direct[strings.Fields(d)[0]] = true
+				name, _, _ := strings.Cut(strings.TrimSpace(d), " ")
+				direct[name] = true
 			}
 		}
 	}
@@ -299,13 +455,43 @@ func parseCargoLock(data []byte, _ Sibling) ([]Dependency, error) {
 	return out, nil
 }
 
-// pyDirect is the normalised names pyproject.toml (PEP 621 or Poetry) or Pipfile beside a
-// lockfile asks for; nil when there is neither.
-func pyDirect(sib Sibling) map[string]bool {
-	out := map[string]bool{}
-	add := func(spec string) {
+// tomlKeys are the keys pyProject reads.
+var tomlKeys = []string{"project", "dependencies", "optional-dependencies", "dependency-groups", "tool", "poetry",
+	"dev-dependencies", "group", "packages", "dev-packages"}
+
+// oddCase is whether a table has one of tomlKeys in another case, at any depth: Python's tools
+// pass over it, and the TOML reader here takes it for the key itself. So is a table with more
+// than 1,000 others around it, which no project has.
+func oddCase(v any, depth int) bool {
+	if depth > 1000 {
+		return true
+	}
+	t, _ := v.(map[string]any)
+	for k, v := range t {
+		if l := strings.ToLower(k); l != k && slices.Contains(tomlKeys, l) || oddCase(v, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
+// readTOML reads a Python project file; false when it cannot be read as its own tool does.
+func readTOML(b []byte, v any) bool {
+	var all map[string]any
+	return ReadTOML(b, v) == nil && toml.Unmarshal(b, &all) == nil && !oddCase(all, 0)
+}
+
+// pyProject is the normalised names pyproject.toml (PEP 621 or Poetry) or Pipfile beside a
+// lockfile asks for.
+func pyProject(sib Sibling) project {
+	out := project{direct: map[string]bool{}, ships: map[string]bool{}}
+	add := func(spec string, ships bool) {
 		if m := pyName.FindString(strings.TrimSpace(spec)); m != "" {
-			out[NormalName(PyPI, m)] = true
+			n := NormalName(PyPI, m)
+			out.direct[n] = true
+			if ships {
+				out.ships[n] = true
+			}
 		}
 	}
 	if b := sib("pyproject.toml"); b != nil {
@@ -325,31 +511,33 @@ func pyDirect(sib Sibling) map[string]bool {
 				} `toml:"poetry"`
 			} `toml:"tool"`
 		}
-		if toml.Unmarshal(b, &p) == nil {
+		if !readTOML(b, &p) {
+			out.unread = true
+		} else {
 			for _, s := range p.Project.Dependencies {
-				add(s)
+				add(s, true)
 			}
 			for _, g := range p.Project.Optional {
 				for _, s := range g {
-					add(s)
+					add(s, true)
 				}
 			}
 			for _, g := range p.Groups {
 				for _, s := range g {
 					if s, ok := s.(string); ok {
-						add(s)
+						add(s, false)
 					}
 				}
 			}
 			for n := range p.Tool.Poetry.Dependencies {
-				add(n)
+				add(n, true)
 			}
 			for n := range p.Tool.Poetry.DevDependencies {
-				add(n)
+				add(n, false)
 			}
 			for _, g := range p.Tool.Poetry.Group {
 				for n := range g.Dependencies {
-					add(n)
+					add(n, false)
 				}
 			}
 		}
@@ -359,26 +547,59 @@ func pyDirect(sib Sibling) map[string]bool {
 			Packages    map[string]any `toml:"packages"`
 			DevPackages map[string]any `toml:"dev-packages"`
 		}
-		if toml.Unmarshal(b, &p) == nil {
+		if !readTOML(b, &p) {
+			out.unread = true
+		} else {
 			for n := range p.Packages {
-				add(n)
+				add(n, true)
 			}
 			for n := range p.DevPackages {
-				add(n)
+				add(n, false)
 			}
 		}
-	}
-	if len(out) == 0 {
-		return nil
 	}
 	return out
 }
 
 var pyName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*`)
 
-// parsePythonLock reads poetry.lock and uv.lock: both list [[package]] with a name and a
-// version. uv marks the project itself with a virtual or editable source.
-func parsePythonLock(data []byte, sib Sibling) ([]Dependency, error) {
+// parseUvLock reads uv.lock, which has no mark for development.
+func parseUvLock(data []byte, sib Sibling) ([]Dependency, error) {
+	return pythonLock(data, pyProject(sib), nil)
+}
+
+// parsePoetryLock reads poetry.lock.
+func parsePoetryLock(data []byte, sib Sibling) ([]Dependency, error) {
+	// The marks are read by their exact keys: a struct takes "Groups" for "groups".
+	var lock map[string]any
+	if err := ReadTOML(data, &lock); err != nil {
+		return nil, err
+	}
+	pkgs, _ := lock["package"].([]any)
+	return pythonLock(data, pyProject(sib), pkgs)
+}
+
+// poetryDev is Poetry's mark for development: groups from lockfile 2.1, which decide where
+// they are written, category before.
+func poetryDev(pkg any) bool {
+	p, _ := pkg.(map[string]any)
+	groups, ok := p["groups"]
+	if !ok {
+		return p["category"] == "dev"
+	}
+	gs, _ := groups.([]any)
+	for _, g := range gs {
+		if g != "dev" {
+			return false
+		}
+	}
+	return len(gs) > 0
+}
+
+// pythonLock reads poetry.lock and uv.lock: both list [[package]] with a name and a
+// version. uv marks the project itself with a virtual or editable source. poetry is the same
+// packages with every key, for Poetry's marks.
+func pythonLock(data []byte, pj project, poetry []any) ([]Dependency, error) {
 	var lock struct {
 		Package []struct {
 			Name    string         `toml:"name"`
@@ -386,43 +607,44 @@ func parsePythonLock(data []byte, sib Sibling) ([]Dependency, error) {
 			Source  map[string]any `toml:"source"`
 		} `toml:"package"`
 	}
-	if err := toml.Unmarshal(data, &lock); err != nil {
+	if err := ReadTOML(data, &lock); err != nil {
 		return nil, err
 	}
-	direct := pyDirect(sib)
 	var out []Dependency
-	for _, p := range lock.Package {
+	for i, p := range lock.Package {
 		if _, ok := p.Source["virtual"]; ok {
 			continue
 		}
 		if _, ok := p.Source["editable"]; ok {
 			continue
 		}
-		out = append(out, Dependency{Name: p.Name, Version: p.Version, Direct: direct[NormalName(PyPI, p.Name)]})
+		n := NormalName(PyPI, p.Name)
+		out = append(out, Dependency{Name: p.Name, Version: p.Version, Direct: pj.direct[n],
+			Dev: len(poetry) == len(lock.Package) && pj.dev(poetryDev(poetry[i]), n)})
 	}
 	return out, nil
 }
 
 // parsePipfileLock reads Pipfile.lock: default and develop, each version written "==x".
-func parsePipfileLock(data []byte, _ Sibling) ([]Dependency, error) {
-	var lock struct {
-		Default map[string]struct {
-			Version string `json:"version"`
-		} `json:"default"`
-		Develop map[string]struct {
-			Version string `json:"version"`
-		} `json:"develop"`
+func parsePipfileLock(data []byte, sib Sibling) ([]Dependency, error) {
+	type pkgs map[string]struct {
+		Version string `json:"version"`
 	}
-	if err := json.Unmarshal(data, &lock); err != nil {
+	var lock struct {
+		Default pkgs `json:"default"`
+		Develop pkgs `json:"develop"`
+	}
+	exact, err := lockJSON(data, &lock)
+	if err != nil {
 		return nil, err
 	}
+	pj := pyProject(sib)
 	var out []Dependency
-	for _, m := range [](map[string]struct {
-		Version string `json:"version"`
-	}){lock.Default, lock.Develop} {
+	for i, m := range []pkgs{lock.Default, lock.Develop} {
 		for n, p := range m {
 			// Pipfile.lock holds the whole tree with no mark for the top; all are pinned.
-			out = append(out, Dependency{Name: n, Version: strings.TrimPrefix(p.Version, "=="), Direct: false})
+			out = append(out, Dependency{Name: n, Version: strings.TrimPrefix(p.Version, "=="), Direct: false,
+				Dev: pj.dev(exact && i == 1, NormalName(PyPI, n))})
 		}
 	}
 	return out, nil
@@ -432,8 +654,13 @@ func parsePipfileLock(data []byte, _ Sibling) ([]Dependency, error) {
 var requirement = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([A-Za-z0-9.!+_-]+)`)
 
 // parseRequirements reads a pip requirements file. Only exact pins (== or ===) are read: a
-// range (or a wildcard pin, ==6.*) does not say which version is installed.
+// range (or a wildcard pin, ==6.*) does not say which version is installed. A byte order mark
+// names the encoding, as pip reads it: Windows PowerShell writes UTF-16.
 func parseRequirements(data []byte, _ Sibling) ([]Dependency, error) {
+	data, _, err := transform.Bytes(unicode.BOMOverride(transform.Nop), data)
+	if err != nil {
+		return nil, err
+	}
 	var out []Dependency
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
@@ -466,31 +693,37 @@ func parseComposerLock(data []byte, sib Sibling) ([]Dependency, error) {
 		Packages    []pkg `json:"packages"`
 		PackagesDev []pkg `json:"packages-dev"`
 	}
-	if err := json.Unmarshal(data, &lock); err != nil {
+	exact, err := lockJSON(data, &lock)
+	if err != nil {
 		return nil, err
 	}
-	direct := map[string]bool{}
+	pj := project{direct: map[string]bool{}, ships: map[string]bool{}}
 	if b := sib("composer.json"); b != nil {
 		var c struct {
 			Require    map[string]string `json:"require"`
 			RequireDev map[string]string `json:"require-dev"`
 		}
-		if json.Unmarshal(b, &c) == nil {
+		exact, err := lockJSON(b, &c)
+		pj.unread = !exact
+		if err == nil {
 			for n := range c.Require {
-				direct[strings.ToLower(n)] = true
+				n = strings.ToLower(n)
+				pj.direct[n], pj.ships[n] = true, true
 			}
 			for n := range c.RequireDev {
-				direct[strings.ToLower(n)] = true
+				pj.direct[strings.ToLower(n)] = true
 			}
 		}
 	}
 	var out []Dependency
-	for _, p := range append(lock.Packages, lock.PackagesDev...) {
+	shipped := len(lock.Packages)
+	for i, p := range append(lock.Packages, lock.PackagesDev...) {
 		v := strings.TrimPrefix(p.Version, "v")
-		if strings.HasPrefix(v, "dev-") { // a branch, not a release
+		if p.Name == "" || v == "" || strings.HasPrefix(v, "dev-") { // no name or version, or a branch, not a release
 			continue
 		}
-		out = append(out, Dependency{Name: p.Name, Version: v, Direct: direct[strings.ToLower(p.Name)]})
+		n := strings.ToLower(p.Name)
+		out = append(out, Dependency{Name: p.Name, Version: v, Direct: pj.direct[n], Dev: pj.dev(exact && i >= shipped, n)})
 	}
 	return out, nil
 }

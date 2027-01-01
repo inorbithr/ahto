@@ -1,0 +1,75 @@
+{
+  "artifact": "art-d5eb7d09e820f22e2401",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "agent",
+      "id": "a",
+      "label": "Agent"
+    },
+    {
+      "icon": "app",
+      "id": "p",
+      "label": "mcp-proxy"
+    },
+    {
+      "icon": "gateway",
+      "id": "g",
+      "label": "Gateway"
+    },
+    {
+      "icon": "key",
+      "id": "k",
+      "label": "Kept key"
+    }
+  ],
+  "steps": [
+    {
+      "from": "a",
+      "text": "a call",
+      "to": "p"
+    },
+    {
+      "from": "p",
+      "text": "with the sign-in it has",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "reply": true,
+      "text": "refused, or gone for a restart",
+      "to": "p"
+    },
+    {
+      "from": "p",
+      "text": "signs in anew (after a refusal only)",
+      "to": "k"
+    },
+    {
+      "from": "k",
+      "mark": "changed",
+      "reply": true,
+      "text": "fails: the old sign-in stays in use",
+      "to": "p"
+    },
+    {
+      "from": "a",
+      "text": "the next call",
+      "to": "p"
+    },
+    {
+      "from": "p",
+      "mark": "changed",
+      "text": "with the sign-in it still has",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "reply": true,
+      "text": "the answer",
+      "to": "a"
+    }
+  ],
+  "text": "1. Agent → mcp-proxy: a call\n2. mcp-proxy → Gateway: with the sign-in it has\n3. Gateway → mcp-proxy (reply): refused, or gone for a restart\n4. mcp-proxy → Kept key: signs in anew (after a refusal only)\n5. Kept key → mcp-proxy (reply): fails: the old sign-in stays in use (changed)\n6. Agent → mcp-proxy: the next call\n7. mcp-proxy → Gateway: with the sign-in it still has (changed)\n8. Gateway → Agent (reply): the answer",
+  "title": "mcp-proxy keeps a good sign-in"
+}

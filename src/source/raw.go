@@ -10,13 +10,13 @@ import (
 	"net/url"
 	"path"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -88,10 +88,14 @@ func (s *Server) raw(g *protocol.Gateway, w http.ResponseWriter, r *http.Request
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	data, err := s.blob(r.Context(), repo, oid)
+	data, done, err := s.wholeFile(r.Context(), repo, oid, s.sends, 0)
 	if err != nil {
 		protocol.FromError(err).Write(w)
 		return
+	}
+	defer done()
+	if len(data) > freeRead { // it is held till the client has it, so the client gets the time that a slow line takes and no more
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.sendTime(len(data))))
 	}
 	h := w.Header()
 	h.Set("Content-Type", contentType(r.URL.Query().Get("path"), data))
@@ -127,18 +131,29 @@ func fileText(data []byte, start, end int, match *regexp.Regexp) (text string, b
 	if bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
 		return "", true, 0, 0
 	}
-	lines := bytes.SplitAfter(data, []byte("\n"))
-	if n := len(lines); len(lines[n-1]) == 0 {
-		lines = lines[:n-1]
+	// The lines are walked, not listed: a list takes 24 bytes for each, many times the size of a file of short lines.
+	lines := bytes.Count(data, []byte("\n"))
+	if n := len(data); n > 0 && data[n-1] != '\n' {
+		lines++
 	}
 	start = max(start, 1)
-	if end < 1 || end > len(lines) {
-		end = len(lines)
+	if end < 1 || end > lines {
+		end = lines
+	}
+	if start > end {
+		return "", false, int32(lines), 0 //nolint:gosec // a blob has fewer lines than int32
 	}
 	var b strings.Builder
 	given := 0
-	for i := start; i <= end; i++ {
-		line := lines[i-1]
+	for i := 1; i <= end; i++ {
+		line := data
+		if n := bytes.IndexByte(data, '\n'); n >= 0 {
+			line = data[:n+1]
+		}
+		data = data[len(line):]
+		if i < start {
+			continue
+		}
 		var num string
 		if match != nil {
 			if !match.Match(bytes.TrimRight(line, "\r\n")) {
@@ -147,17 +162,65 @@ func fileText(data []byte, start, end int, match *regexp.Regexp) (text string, b
 			num = strconv.Itoa(i) + ":"
 		}
 		if given == maxLines || b.Len()+len(num)+len(line) > maxText {
-			return b.String(), false, int32(len(lines)), int32(i) //nolint:gosec // a blob has fewer lines than int32
+			return b.String(), false, int32(lines), int32(i) //nolint:gosec // a blob has fewer lines than int32
 		}
 		b.WriteString(num)
 		b.Write(line)
 		given++
 	}
-	return b.String(), false, int32(len(lines)), 0 //nolint:gosec // a blob has fewer lines than int32
+	return b.String(), false, int32(lines), 0 //nolint:gosec // a blob has fewer lines than int32
+}
+
+// A file over freeRead that a caller reads whole takes its size of a budget of wholeBytes, over all repositories: one for the
+// calls that end by themselves (reads), one for /raw (sends), where the client sets the pace. A file over the budget goes alone.
+const (
+	freeRead   = 1 << 20
+	wholeBytes = 128 << 20
+)
+
+// sendTime is how long a client may take for n bytes of /raw: 30 s and what a line of 256 KB a second needs.
+func sendTime(n int) time.Duration { return 30*time.Second + time.Duration(n>>18)*time.Second }
+
+// wholeFile is blob for a caller, within budget: it waits at most wait for its turn, then it is refused with errFileBusy.
+// done gives the turn back, once the caller no longer holds the bytes.
+func (s *Server) wholeFile(ctx context.Context, repo string, oid git.OID, budget *semaphore.Weighted, wait time.Duration) (data []byte, done func(), err error) {
+	data, err = s.blobUpTo(ctx, repo, oid, freeRead)
+	var large *git.TooLargeError
+	if !errors.As(err, &large) {
+		return data, func() {}, err
+	}
+	n := min(large.Size, wholeBytes)
+	if !budget.TryAcquire(n) {
+		if wait <= 0 {
+			return nil, nil, errFileBusy
+		}
+		turn, cancel := context.WithTimeout(ctx, wait)
+		err = budget.Acquire(turn, n)
+		cancel()
+		if ctx.Err() != nil {
+			if err == nil {
+				budget.Release(n)
+			}
+			return nil, nil, status.FromContextError(ctx.Err()).Err()
+		}
+		if err != nil {
+			return nil, nil, errFileBusy
+		}
+	}
+	if data, err = s.blobUpTo(ctx, repo, oid, large.Size); err != nil {
+		budget.Release(n)
+		return nil, nil, err
+	}
+	return data, func() { budget.Release(n) }, nil
 }
 
 // blob reads a blob of a repository through the repository's held cat-file stream.
 func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, error) {
+	return s.blobUpTo(ctx, repo, oid, 0)
+}
+
+// blobUpTo is blob for a reader that takes at most most bytes: a larger one is a *git.TooLargeError and is not read.
+func (s *Server) blobUpTo(ctx context.Context, repo string, oid git.OID, most int64) ([]byte, error) {
 	st, release, err := s.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -176,8 +239,8 @@ func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, er
 	}
 	var data []byte
 	for attempt := 0; ; attempt++ {
-		data, err = s.blobs.read(ctx, s, row.RepoID, dir, oid)
-		if err == nil || errors.Is(err, errNotBlob) || isMissing(err) || ctx.Err() != nil || attempt == 1 {
+		data, err = s.blobs.read(ctx, s, row.RepoID, dir, oid, most)
+		if err == nil || settled(err) || ctx.Err() != nil || attempt == 1 {
 			break
 		}
 		// The stream failed (git ended, or ran past the git timeout): start a new one once.
@@ -186,13 +249,18 @@ func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, er
 	switch {
 	case err == nil:
 		return data, nil
-	case errors.Is(err, errNotBlob), isMissing(err):
+	case errors.As(err, new(*git.TooLargeError)):
+		return nil, err
+	case settled(err):
 		return nil, notFoundStatus("blob_not_found", fmt.Sprintf("%s is not a blob of %s", oid, row.DisplayName), map[string]string{"repo": repo, "oid": string(oid)})
 	}
 	return nil, StatusOf(err)
 }
 
-var errNotBlob = errors.New("not a blob")
+// settled is whether err is an answer about the object, which asking again does not change.
+func settled(err error) bool {
+	return errors.Is(err, git.ErrNotBlob) || isMissing(err) || errors.As(err, new(*git.TooLargeError))
+}
 
 // isMissing is the error of a cat-file stream for an object it does not have; the
 // stream stays open after it.
@@ -283,8 +351,9 @@ func (b *blobs) reset() {
 	}
 }
 
-// read is the bytes of a blob. Any error but a missing object closes the stream.
-func (b *blobs) read(ctx context.Context, s *Server, repo, dir string, oid git.OID) ([]byte, error) {
+// read is the bytes of a blob, of at most most bytes unless that is 0. Any error that says nothing of the object itself
+// closes the stream.
+func (b *blobs) read(ctx context.Context, s *Server, repo, dir string, oid git.OID, most int64) ([]byte, error) {
 	var h *heldStream
 	for {
 		h = b.get(repo)
@@ -308,19 +377,8 @@ func (b *blobs) read(ctx context.Context, s *Server, repo, dir string, oid git.O
 		}
 		h.stream, h.dir = st, dir
 	}
-	var data []byte
-	err := h.stream.Each(ctx, slices.Values([]git.OID{oid}), func(info git.ObjectInfo) bool { return info.Type == "blob" },
-		func(info git.ObjectInfo, b []byte) error {
-			if info.Type != "blob" {
-				return errNotBlob
-			}
-			data = bytes.Clone(b)
-			if data == nil {
-				data = []byte{}
-			}
-			return nil
-		})
-	if err != nil && !errors.Is(err, errNotBlob) && !isMissing(err) {
+	data, err := h.stream.Blob(ctx, oid, most)
+	if err != nil && !settled(err) {
 		_ = h.stream.Close()
 		h.stream = nil
 	}

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/rs/zerolog/log"
 )
 
 // The ring file: a 32-byte header, then capacity samples of 8 bytes (atlas/rfc/0057
@@ -22,7 +24,10 @@ const (
 	flushEvery  = 64 // the header is rewritten every this many samples, and at close
 )
 
-const ringMagic = "AHMR"
+const (
+	ringMagic = "AHMR"
+	newSuffix = ".new" // the file grow writes
+)
 
 var errClosed = errors.New("monitor: ring closed")
 
@@ -57,41 +62,46 @@ func getSample(b []byte) Sample {
 type Ring struct {
 	mu     sync.Mutex
 	f      *os.File
+	path   string
 	cap    uint32
 	count  uint64
+	target uint32 // the monitor's target, hashed; 0 in a file of 0.2.19 or older
+	since  uint64 // the samples before this one tell nothing about the health (Mark)
 	unsent uint32
 	closed bool
 	buf    [sampleSize]byte // reused by Record: no allocation per sample
 	hdr    [headerSize]byte
 }
 
-// OpenRing opens the ring at path with room for capacity samples, making it when it is
-// missing, and recovers the samples a crash left past the last header write. A file with
-// another capacity, size or a bad header starts again empty.
-func OpenRing(path string, capacity uint32) (*Ring, error) {
+// OpenRing opens the ring at path with room for at least capacity samples, making it when it
+// is missing, and recovers the samples a crash left past the last header write. A file with
+// room for fewer grows and keeps its samples, one with room for more stays as it is: the
+// interval of its monitor changed. A file with a bad header or size starts again empty, and so
+// does one that holds the checks of another target.
+func OpenRing(path string, capacity, target uint32) (*Ring, error) {
 	if capacity == 0 {
 		return nil, errors.New("monitor: a ring needs room for a sample")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
+	_ = os.Remove(path + newSuffix) // of a grow that was cut short
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	r := &Ring{f: f, cap: capacity}
-	size := int64(headerSize) + int64(capacity)*sampleSize
+	r := &Ring{f: f, path: path, cap: capacity, target: target}
 	st, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
 		return nil, err
 	}
-	fresh := st.Size() != size
-	if !fresh {
-		if _, err := f.ReadAt(r.hdr[:], 0); err != nil || string(r.hdr[:4]) != ringMagic ||
-			binary.LittleEndian.Uint16(r.hdr[4:]) != ringVersion || binary.LittleEndian.Uint16(r.hdr[6:]) != sampleSize ||
-			binary.LittleEndian.Uint32(r.hdr[8:]) != capacity {
-			fresh = true
+	fresh := true
+	if _, err := f.ReadAt(r.hdr[:], 0); err == nil && string(r.hdr[:4]) == ringMagic &&
+		binary.LittleEndian.Uint16(r.hdr[4:]) == ringVersion && binary.LittleEndian.Uint16(r.hdr[6:]) == sampleSize {
+		had, of := binary.LittleEndian.Uint32(r.hdr[8:]), binary.LittleEndian.Uint32(r.hdr[12:])
+		if had >= 1 && had <= maxRing && st.Size() == ringSize(had) && (of == 0 || of == target) {
+			r.cap, fresh = had, false
 		}
 	}
 	if fresh {
@@ -99,23 +109,112 @@ func OpenRing(path string, capacity uint32) (*Ring, error) {
 			_ = f.Close()
 			return nil, err
 		}
-		if err := f.Truncate(size); err != nil {
+		if err := f.Truncate(ringSize(capacity)); err != nil {
 			_ = f.Close()
 			return nil, err
 		}
 		r.count = 0
 	} else {
-		r.count = binary.LittleEndian.Uint64(r.hdr[16:])
+		r.count, r.since = binary.LittleEndian.Uint64(r.hdr[16:]), binary.LittleEndian.Uint64(r.hdr[24:])
 		if err := r.recover(); err != nil {
 			_ = f.Close()
 			return nil, err
 		}
+		// No room for a larger file must not stop the gateway: this one still holds its days.
+		if err := r.grow(capacity); err != nil {
+			if r.closed {
+				return nil, err
+			}
+			log.Warn().Err(err).Msg("monitor: cannot give a history file more room: it holds fewer days")
+		}
 	}
 	if err := r.writeHeader(); err != nil {
-		_ = f.Close()
+		_ = r.f.Close()
 		return nil, err
 	}
 	return r, nil
+}
+
+func ringSize(capacity uint32) int64 { return headerSize + int64(capacity)*sampleSize }
+
+// Grow gives the ring room for capacity samples and keeps those it has. It never shrinks.
+func (r *Ring) Grow(capacity uint32) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return errClosed
+	}
+	return r.grow(capacity)
+}
+
+// grow writes a new file, oldest sample first, and renames it over the old one: a stop at any
+// moment leaves the one or the other, whole.
+func (r *Ring) grow(capacity uint32) error {
+	if capacity <= r.cap {
+		return nil
+	}
+	n := min(r.count, uint64(r.cap))
+	body := make([]byte, int(r.cap)*sampleSize)
+	if _, err := r.f.ReadAt(body, headerSize); err != nil {
+		return fmt.Errorf("monitor: read history: %w", err)
+	}
+	next := &Ring{path: r.path, cap: capacity, count: n, target: r.target, since: r.since - min(r.since, r.count-n)}
+	var err error
+	if next.f, err = os.OpenFile(r.path+newSuffix, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600); err != nil {
+		return err
+	}
+	first := int((r.count-n)%uint64(r.cap)) * sampleSize
+	ordered := append(append(make([]byte, 0, len(body)), body[first:]...), body[:first]...)[:n*sampleSize]
+	_, werr := next.f.WriteAt(ordered, headerSize)
+	if err := errors.Join(werr, next.f.Truncate(ringSize(capacity)), next.writeHeader(), next.f.Sync(), next.f.Close()); err != nil {
+		_ = os.Remove(r.path + newSuffix)
+		return err
+	}
+	// Windows renames over no open file.
+	err = errors.Join(r.writeHeader(), r.f.Close())
+	if err == nil {
+		err = os.Rename(r.path+newSuffix, r.path)
+	}
+	f, oerr := os.OpenFile(r.path, os.O_RDWR, 0o600)
+	if oerr != nil {
+		r.closed = true
+		return errors.Join(err, oerr)
+	}
+	r.f = f
+	if err == nil {
+		r.cap, r.count, r.since = next.cap, next.count, next.since
+	}
+	return err
+}
+
+// Reset drops every sample: the ones that follow are of target.
+func (r *Ring) Reset(target uint32) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return errClosed
+	}
+	r.count, r.since, r.target = 0, 0, target
+	// In this order a stop between two of them leaves a file too short, which starts empty.
+	return errors.Join(r.f.Truncate(headerSize), r.writeHeader(), r.f.Truncate(ringSize(r.cap)))
+}
+
+// Mark says that the samples so far tell nothing about the health any more.
+func (r *Ring) Mark() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return errClosed
+	}
+	r.since = r.count
+	return r.writeHeader()
+}
+
+// Telling is how many of the newest samples kept came after the last Mark.
+func (r *Ring) Telling() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return int(min(r.count-min(r.since, r.count), uint64(r.cap)))
 }
 
 // recover counts the samples written after the last header write: each sits in the slot
@@ -153,7 +252,9 @@ func (r *Ring) writeHeader() error {
 	binary.LittleEndian.PutUint16(r.hdr[4:], ringVersion)
 	binary.LittleEndian.PutUint16(r.hdr[6:], sampleSize)
 	binary.LittleEndian.PutUint32(r.hdr[8:], r.cap)
+	binary.LittleEndian.PutUint32(r.hdr[12:], r.target) // 0.2.19 and older leave this and since as they are
 	binary.LittleEndian.PutUint64(r.hdr[16:], r.count)
+	binary.LittleEndian.PutUint64(r.hdr[24:], r.since)
 	r.unsent = 0
 	_, err := r.f.WriteAt(r.hdr[:], 0)
 	return err

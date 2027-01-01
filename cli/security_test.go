@@ -286,3 +286,71 @@ func TestFindingRowShowsHighAside(t *testing.T) {
 		t.Errorf("summary = %q", got)
 	}
 }
+
+// A high flaw the project's own list accepts is listed, and its row says so.
+func TestFindingRowShowsAccepted(t *testing.T) {
+	f := query.Finding{Kind: query.KindDependency, Severity: "high", ID: "RUSTSEC-2026-0008", Package: "zed",
+		Aside: query.AsideAcceptedByProject, AsideReason: "deny.toml:3"}
+	if !(query.FindingFilter{}).Keep(&f) {
+		t.Fatal("an accepted high finding is not in the default list")
+	}
+	row := findingRow(&f)
+	if got := row[len(row)-1]; !strings.Contains(got, "accepted_by_project: deny.toml:3, not counted") {
+		t.Errorf("summary = %q", got)
+	}
+}
+
+// A package whose findings are all set aside says so where its number stands.
+func TestPackageFindings(t *testing.T) {
+	for want, p := range map[string]query.Package{
+		"":                         {},
+		"2":                        {Findings: 2},
+		"3 (unsound, not counted)": {Findings: 3, Aside: "unsound"},
+	} {
+		if got := packageFindings(&p); got != want {
+			t.Errorf("%+v = %q, want %q", p, got, want)
+		}
+	}
+}
+
+// A package the lockfile marks as development-only: posture, deps and findings name its
+// findings apart from the counted ones.
+func TestSecurityDevelopmentText(t *testing.T) {
+	var zb bytes.Buffer
+	z := zip.NewWriter(&zb)
+	for id, pkg := range map[string]string{"GHSA-devo-devo-devo": "tool", "GHSA-ship-ship-ship": "lib"} {
+		w, _ := z.Create(id + ".json")
+		_, _ = w.Write([]byte(`{"id":"` + id + `","summary":"flaw","database_specific":{"severity":"HIGH"},"modified":"2026-11-01T10:00:00Z",
+"affected":[{"package":{"ecosystem":"npm","name":"` + pkg + `"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"9.0.0"}]}]}]}`))
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(zb.Bytes()) }))
+	t.Cleanup(feeds.Close)
+	saved := advisory.Feeds
+	advisory.Feeds = []advisory.Feed{{Name: "osv:npm", URL: feeds.URL + "/npm.zip", Kind: advisory.OSV, Default: true}}
+	t.Cleanup(func() { advisory.Feeds = saved })
+
+	ahto := ahtoOn(t, filepath.Join(t.TempDir(), "lake"))
+	ahto("security", "sync")
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "package-lock.json", `{"lockfileVersion":3,"packages":{
+"node_modules/tool":{"version":"1.0.0","dev":true},"node_modules/lib":{"version":"1.0.0"}}}`, "deps")
+	ahto("crawl", work)
+	for _, c := range []struct {
+		args, want []string
+	}{
+		{[]string{"posture"}, []string{"1 (critical 0, high 1,", "development tools", "1 more, counted apart (critical 0, high 1,", "1 more in development tools (1 high)"}},
+		{[]string{"posture", "-o", "json"}, []string{`"findings": 1,`, `"development": 1,`, `"development_by_severity": {`}},
+		{[]string{"deps"}, []string{"(development tools)"}},
+		{[]string{"findings"}, []string{"[development tools] "}},
+	} {
+		out := ahto(append([]string{"security"}, c.args...)...)
+		for _, want := range c.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v lacks %q:\n%s", c.args, want, out)
+			}
+		}
+	}
+}

@@ -89,6 +89,9 @@ never_share:
 - **A local folder** is listed as `file:` and its path, such as `file:/repos/closed-app`. The
   entry and the repository match with or without a trailing `/.git` or `.git` on either side.
   After a `*` a `.git` is part of the pattern.
+- **Your own phone is not judged by this list.** A discussion in Ahto Term about a listed repository
+  can quote its code. A paired phone shows it when Term names that phone and `p2p.phone.views` is on,
+  which it is by default. Questions, agents and shared terminals on the phone are not judged either.
 - At start the node logs each entry that matches no repository in its lake, so a misspelled one is
   seen. The line stays in this node's log and refuses nothing.
 - To add a folder give its path (`ahto crawl /repos/closed-app`), not `file:/repos/closed-app`:

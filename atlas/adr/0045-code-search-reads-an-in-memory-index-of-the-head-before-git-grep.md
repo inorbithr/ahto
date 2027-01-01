@@ -137,3 +137,57 @@ per head.
   only then. A blob that cannot be read leaves `line` empty. `commit: "HEAD"` with no
   `repo` searches every repository, as an empty commit does. Before this, the model searched, then read the file only to see the
   declaration.
+
+## Update 2026-12-29: search in a very large repository takes less memory
+
+Diagram: art-43e66f28d747a4d1dfa9 (artifacts/diagrams/symbol-search-without-an-index.json)
+
+- **What was seen.** On a gateway with eight repositories, two of them as large as torvalds/linux and nodejs/node, and
+  `query_memory` 3 GB, a search in these two could fail after some seconds, with DuckDB's own text as the answer.
+- **Why.** The first search of a repository starts the build of its index and asks the lake with SQL meanwhile. The build
+  read all symbols of the head in one query: DuckDB held a join over them and then the whole result, for the 5,967,890
+  symbols of torvalds/linux 2.8 GB for 10 s. The index was then over its limit and thrown away. The SQL search beside it also carried the signature of every match through the join,
+  the window and the sort.
+- **Decision, the build.** It counts the symbols of the head first and stops there when they cannot fit the limit. Else
+  it reads them in slices by blob id (`BlobBuckets`), about 500,000 symbols each, and the comments only for symbols
+  without `name_line`.
+- **Decision, the SQL search.** It matches and sorts without the signature, and reads it, and the end of the doc comment,
+  for the shown rows alone.
+- **A lack of memory is said in words.** A search answers `resource_exhausted`, "the gateway had no memory left for this
+  query; ...", as the SQL page does. Other calls answer `internal`, "the gateway ran out of memory before it could
+  answer": some of them write first and read then, and `resource_exhausted` would say that nothing was changed (RFC 0049).
+  The engine's own words go to the log.
+
+The build of the index alone, on an M-series Mac, limit 1 GiB, the newest state of each repository, two builds each:
+
+| | 0.2.18 | 0.2.19 | now |
+|---|---|---|---|
+| torvalds/linux, 3 GB: memory at the peak | 2819, 2549 MB | 2811, 2806 MB | 231, 200 MB |
+| the same: time until it is known to be too big | 10.4, 10.5 s | 10.0, 9.0 s | 3.9, 3.0 s |
+| nodejs/node, 3 GB: memory at the peak | 798, 815 MB | 785, 799 MB | 240, 182 MB |
+| the same: time, the same 1,089,744 symbols | 3.0, 2.6 s | 2.7, 2.5 s | 1.6, 1.4 s |
+
+The SQL search with no index; golang/go with its whole history (16.9 million symbols of 205,055 blobs) where nothing else
+is named:
+
+| | before | now |
+|---|---|---|
+| 250 MB, two searches of the symbols, two of all kinds | 4 of 4 fail | 4 of 4 answer |
+| 3 GB, 22 words, symbols: middle / nine of ten / worst | 718 / 820 / 932 ms | 401 / 600 / 723 ms |
+| nodejs/node, whole history, 1.2 GB, first search after a start | 4.74 s | 0.76 s |
+| the same answers, 24 words with 20 hits each | | 24 of 24 |
+| a generated repository of 3,000 files, one hit / many hits | 21.4 / 28.7 ms | 25.0 / 35.0 ms |
+
+The last row is the price: a small repository is asked 4 to 6 ms longer while it has no index.
+
+**After the release (2026-12-30).** The same gateway with 0.2.20: 13 searches in torvalds/linux and nodejs/node, none
+failed for memory. One that was not kept from before took 7 to 9 s while nothing else ran and 9 to 13 s while
+torvalds/linux was fetched. The code part says that it is partial when its time ran out, for torvalds/linux and, beside
+the fetch, for nodejs/node too.
+
+**Not solved here.** The indexes still push each other out when they do not fit together, and are built again at the next
+question; torvalds/linux has none with 1 GB.
+
+**Not shown.** That other questions or the whole gateway fail was not shown: with node, linux, go and ahto in one lake and
+the same limits, 11 searches in a row passed in all versions on a Mac, which is through with the build sooner than a small
+server.

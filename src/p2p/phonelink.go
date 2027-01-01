@@ -105,6 +105,7 @@ type PhoneConn struct {
 	lastSeen   time.Time    // under the hub's lock
 	language   string       // the phone's hello language, validated (see phoneLanguage); under the hub's lock
 	termQueued atomic.Int32 // terminal frames queued and not yet written (phoneterminals.go)
+	viewQueued atomic.Int32 // and parts of views (phoneviews.go)
 
 	challenge    [32]byte // the stream's App Attest challenge, until the phone spends it; under the hub's lock
 	hasChallenge bool
@@ -247,7 +248,9 @@ type PhoneHub struct {
 	reqDropped  atomic.Uint64                 // results the app sent for a request that was not open
 	shares      published                     // the shared terminals list (step 9)
 	shared      map[string]*p2pv1.PhoneTerminal
-	reqs        map[string]*termReq // open terminal requests by request id, at most phoneMaxTermsPerNet
+	reqs        map[string]*termReq // open requests on terminals and views by the hub's request id
+	views       phoneViews          // what the app offers, and to which phones (RFC 0074)
+	viewsOn     atomic.Bool         // p2p.phone.views
 	terminals   atomic.Bool         // p2p.phone.terminals
 	termDropped atomic.Uint64
 	push        atomic.Pointer[pushState]       // nil when p2p.phone.push is off
@@ -465,6 +468,9 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	c.offer(h.state.frame)
 	c.offer(h.offers.frame)
 	c.offer(h.shares.frame)
+	if h.views.named(peer) { // no other phone learns that there are views
+		c.offer(h.views.frame)
+	}
 	h.event(&p2pv1.WatchLinkResponse{Event: &p2pv1.WatchLinkResponse_PeerChanged{PeerChanged: &p2pv1.PhonePeerChanged{
 		PeerId: peer, Name: name, State: p2pv1.PhoneState_PHONE_STATE_CONNECTED, Relayed: relayed, Language: c.language}}})
 	return c, nil
@@ -751,6 +757,7 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 		if as := h.attest.Load(); as != nil {
 			as.keep(h.paired) // and its attested key
 		}
+		h.views.keep(h.paired) // and its place among the phones the views are for
 	}
 	reached := uint32(len(h.conns))
 	if req.GetSnapshot() || len(req.GetUpserts()) > 0 || len(req.GetResolvedIds()) > 0 {
@@ -1044,6 +1051,10 @@ func (h *PhoneHub) HandleFrame(c *PhoneConn, frame []byte, want protowire.Number
 		h.terminalOpen(c, body, now)
 	case 10:
 		h.terminalClose(c, body)
+	case 23:
+		h.viewOpen(c, body, now)
+	case 24:
+		h.viewClose(c, body)
 	}
 	return true
 }
@@ -1524,6 +1535,8 @@ type PhoneLink struct {
 	agents bool
 	// terminals is p2p.phone.terminals: shared terminals are carried.
 	terminals bool
+	// views is p2p.phone.views: views are carried (RFC 0074).
+	views bool
 	// requests is p2p.phone.requests: a phone's request to start work is relayed to the app.
 	requests bool
 	// push is the sender of p2p.phone.push, nil when it is off; dir is where each hub keeps its tokens.
@@ -1576,8 +1589,8 @@ var (
 // PhoneSetup is the settings of the link (p2p.phone) that hold now.
 type PhoneSetup struct {
 	// Off is why the link does not run; empty runs it.
-	Off                         string
-	Agents, Terminals, Requests bool
+	Off                                string
+	Agents, Terminals, Requests, Views bool
 	// Push is the sender to away phones, nil when p2p.phone.push is off.
 	Push *PushSender
 	// AttestMode and AttestApp are p2p.phone.attest and its app id; mode empty is off.
@@ -1596,7 +1609,7 @@ func (s *PhoneLink) Setup(c PhoneSetup, nodes []*Node) {
 	} else {
 		s.off.Store(nil)
 	}
-	s.agents, s.terminals, s.requests = c.Agents, c.Terminals, c.Requests
+	s.agents, s.terminals, s.requests, s.views = c.Agents, c.Terminals, c.Requests, c.Views
 	s.push, s.dir = c.Push, c.Dir
 	s.attestMode, s.attestApp, s.attestDir = c.AttestMode, c.AttestApp, c.Dir
 	s.follow(nodes)
@@ -1661,6 +1674,7 @@ func (s *PhoneLink) follow(nodes []*Node) {
 		h.setFingerprint(nd.networkFingerprint)
 		h.setAgents(s.agents)
 		h.setTerminals(s.terminals)
+		h.setViews(s.views)
 		h.setRequests(s.requests)
 		h.signIn.Store(s.signIns[nd.n.ID])
 		next[nd.n.ID] = h

@@ -291,3 +291,23 @@ and CI time are not in it.
 | 4. Post-release smoke test | 3 | A new workflow on two runners with brew and apt installs; most checks call existing scripts. |
 | 5. Mac gateway and CLI update | 3 | Porting the swap and rollback, moving every path to settings, the CLI backup and the fake-docker test. |
 | Total | 15 | About two working days for one worker; parts 2 and 4 alone (5 h) fix what v0.2.5 showed. |
+
+## 29 December 2026: released programs in every trial run
+
+Diagram: art-c1088e80a12660024579 (artifacts/diagrams/released-programs-in-the-trial-run.json)
+
+**Found.** 0.2.16 and 0.2.17 came out with a gateway at which programs of 0.2.12 to 0.2.15 could not sign in. Every check was green:
+each of them ran the new program against the new gateway. People update a gateway first and the programs on other machines later.
+
+**Decided.** The trial run of a release, and the release itself, let released programs sign in at the gateway they
+just built: 0.2.12, the oldest we support, and the newest one that is out. A program that fails ends the build, so nothing is published.
+
+**Built.** `RELEASED` in `scripts/tester-live.sh`, which already made a throwaway gateway with sign-in on: it fetches each
+program with `scripts/get.sh` (its sum is checked there) and runs `identity join`, `identity login`,
+`mcp-headers` and `mcp-proxy`, each program with a home of its own. `release.yml` runs it for both Linux programs.
+
+**Tried** on a Mac with the program of 0.2.17 as the gateway: 0.2.16 passes, 0.2.12 ends it with `unknown field "page_secret"`.
+With the repaired gateway 0.2.12, 0.2.15 and 0.2.17 pass.
+
+**Not proven.** The step in the workflow itself: it runs first in the trial run of the next release. When 0.2.12 is no longer supported, its
+number in `release.yml` changes.

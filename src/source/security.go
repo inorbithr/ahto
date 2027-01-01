@@ -77,13 +77,57 @@ func (x *Security) feedNow(ctx context.Context) (feedInfo, bool) {
 	return fi, true
 }
 
+// refillAdvisories reads the kept feed copies again, once, when the stored advisories
+// lack a column this version reads. It downloads nothing, so it does not depend on
+// lake.security.first_sync. Until it has run, such a finding is graded as before.
+func (x *Security) refillAdvisories(ctx context.Context) {
+	if cur := x.s.peek(); cur == nil || cur.engine == nil {
+		return // no lake yet, so nothing stored
+	}
+	st, release, err := x.s.acquire(ctx)
+	if err != nil {
+		return
+	}
+	lack, err := st.engine.AdvisoriesLackInformational(ctx)
+	var rows []lake.AdvisorySourceRow
+	if err == nil && lack {
+		rows, err = st.engine.AdvisorySources(ctx)
+	}
+	release()
+	if err != nil {
+		x.s.logger.Warn().Err(err).Msg("security: could not check the stored advisories")
+		return
+	}
+	if !lack {
+		return
+	}
+	x.s.logger.Info().Msg("security: stored advisories lack RustSec's informational marker; reading the kept feed copies again (no download)")
+	ran := false
+	_, err = x.write(ctx, func(l *lake.Lake) (rep advisory.Report, err error) {
+		rep, ran, err = advisory.Reread(ctx, l, rows)
+		return rep, err
+	})
+	switch {
+	case err != nil:
+		x.s.logger.Warn().Err(err).Msg("security: reading the feed copies again failed; `ahto security sync` does the same")
+	case !ran:
+		x.s.logger.Warn().Msg("security: a feed copy is gone, so the stored advisories are left as they are; run `ahto security sync`")
+	default:
+		x.s.logger.Info().Msg("security: the advisories are read again")
+	}
+}
+
 // FirstSync runs one sync of the default feeds when no feed has ever synced and
 // lake.security.first_sync is on (#777). It is the
 // same sync as SyncAdvisories and `ahto security sync` (runSync), waits its turn for the
 // lake's write lock, and answers false with no error when it had nothing to do (feeds
 // present, switched off, or public mode). The caller runs it in the background.
 func (x *Security) FirstSync(ctx context.Context) (bool, advisory.Report, error) {
-	if !x.s.settings.Security.FirstSync || x.s.public.Load() {
+	if x.s.public.Load() {
+		return false, advisory.Report{}, nil
+	}
+	x.refillAdvisories(ctx)
+	if !x.s.settings.Security.FirstSync {
 		return false, advisory.Report{}, nil
 	}
 	if fi, ok := x.feedNow(ctx); !ok || fi.state != securityv1.FeedState_FEED_STATE_NEVER_SYNCED {
@@ -98,14 +142,24 @@ func (x *Security) FirstSync(ctx context.Context) (bool, advisory.Report, error)
 	return true, rep, err
 }
 
-// runSync is the one server-side sync path: it waits for the lake's write lock, runs
+// runSync is the one server-side sync path: it downloads, waits for the lake's write lock, runs
 // advisory.Sync, and refreshes the served state so the new tables are read at once.
 func (x *Security) runSync(ctx context.Context, feeds []advisory.Feed, offline bool, progress func(advisory.Progress)) (advisory.Report, error) {
+	o, err := advisory.Download(ctx, x.s.settings.FeedDir(), advisory.Options{Feeds: feeds, Offline: offline, Progress: progress})
+	if err != nil {
+		return advisory.Report{}, err
+	}
+	return x.write(ctx, func(l *lake.Lake) (advisory.Report, error) { return advisory.Sync(ctx, l, o) })
+}
+
+// write runs one change of the advisory tables under the lake's write lock and refreshes
+// the served state.
+func (x *Security) write(ctx context.Context, change func(*lake.Lake) (advisory.Report, error)) (advisory.Report, error) {
 	l, release, err := x.s.sync.OpenWrite(ctx)
 	if err != nil {
 		return advisory.Report{}, err
 	}
-	rep, err := advisory.Sync(ctx, l, advisory.Options{Feeds: feeds, Offline: offline, Progress: progress})
+	rep, err := change(l)
 	release()
 	if err != nil {
 		return rep, err

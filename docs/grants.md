@@ -132,6 +132,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.identity.v1.IdentityService.WatchRemoval` | network.admin | read, stream |
 | `ahto.identity.v1.IdentityService.WatchSignIn` | public | read, stream |
 | `ahto.monitor.v1.MonitorService.AddMonitor` | network.admin | write |
+| `ahto.monitor.v1.MonitorService.GetLastFailure` | network.admin | write |
 | `ahto.monitor.v1.MonitorService.GetMonitor` | read | read |
 | `ahto.monitor.v1.MonitorService.GetSeries` | read | read |
 | `ahto.monitor.v1.MonitorService.GetSummary` | read | read |
@@ -140,6 +141,7 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.monitor.v1.MonitorService.RemoveMonitor` | network.admin | write |
 | `ahto.monitor.v1.MonitorService.RunOnce` | network.admin | write |
 | `ahto.monitor.v1.MonitorService.TestMonitor` | network.admin | write |
+| `ahto.monitor.v1.MonitorService.UpdateMonitor` | network.admin | write |
 | `ahto.monitor.v1.MonitorService.WatchMonitors` | read | read, stream |
 | `ahto.p2p.v1.P2PService.AdmitMember` | network.admin | write |
 | `ahto.p2p.v1.P2PService.AnnounceJoin` | network.admin | write |
@@ -169,7 +171,9 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.p2p.v1.PhoneLinkService.PublishOffers` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.PublishShares` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.PublishStatus` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.PublishViews` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.PushTerminalFrame` | phone.link | write |
+| `ahto.p2p.v1.PhoneLinkService.PushViewPart` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.ResolveAnswer` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.ResolvePhoneRequest` | phone.link | write |
 | `ahto.p2p.v1.PhoneLinkService.WatchLink` | phone.link | write, stream |

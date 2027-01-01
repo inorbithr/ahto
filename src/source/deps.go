@@ -88,8 +88,9 @@ func (x *Deps) repos(ctx context.Context, names []string) (out []named, cold []s
 
 // target is the target of the repository key at rev (the default branch head when
 // empty), from its security analysis, kept per commit, and its pin and policy files.
-func (x *Deps) target(ctx context.Context, key, rev string) (depwatch.Target, []string, error) {
-	a, _, err := x.s.Security().analyse(ctx, key, rev)
+// warmUp: see Server.place.
+func (x *Deps) target(ctx context.Context, key, rev string, warmUp bool) (depwatch.Target, []string, error) {
+	a, _, _, err := x.s.Security().analyseFeeds(ctx, key, rev, false, warmUp)
 	if err != nil {
 		return depwatch.Target{}, nil, err
 	}
@@ -102,8 +103,13 @@ func (x *Deps) target(ctx context.Context, key, rev string) (depwatch.Target, []
 	if err != nil {
 		return depwatch.Target{}, nil, err
 	}
-	t, skipped, err := depwatch.Load(ctx, r, a.repo, a.Commit, a.Analysis, func(oid git.OID) ([]byte, error) {
-		return x.s.blob(ctx, key, oid)
+	done, err := x.s.place(ctx, x.s.manifests, warmUp)
+	if err != nil {
+		return depwatch.Target{}, nil, err
+	}
+	defer done()
+	t, skipped, err := depwatch.Load(ctx, r, a.repo, a.Commit, a.Analysis, func(oid git.OID, most int64) ([]byte, error) {
+		return x.s.blobUpTo(ctx, key, oid, most)
 	})
 	if err != nil {
 		return depwatch.Target{}, nil, StatusOf(err)
@@ -136,7 +142,7 @@ func (x *Deps) ListOutdated(ctx context.Context, req *depsv1.ListOutdatedRequest
 	ix, now := depwatch.NewIndex(rows), x.now()
 	out := &depsv1.ListOutdatedResponse{ManifestSeq: seq}
 	for _, n := range repos {
-		t, skipped, err := x.target(ctx, n.key, req.GetCommit())
+		t, skipped, err := x.target(ctx, n.key, req.GetCommit(), false)
 		if err != nil {
 			if len(names) > 0 || ctx.Err() != nil {
 				return nil, err
@@ -171,7 +177,7 @@ func (x *Deps) SyncVersions(ctx context.Context, req *depsv1.SyncVersionsRequest
 	o := depwatch.Options{Readers: x.Readers, Now: x.Now}
 	var skipped []string
 	for _, n := range repos {
-		t, _, err := x.target(ctx, n.key, "")
+		t, _, err := x.target(ctx, n.key, "", true)
 		if err != nil {
 			if ctx.Err() != nil || isStillReading(err) {
 				return nil, err

@@ -82,6 +82,9 @@ func TestWebApp(t *testing.T) {
 		if c.code == 200 && c.cache != "" && res.header.Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s: no nosniff", c.path)
 		}
+		if c.code == 200 && c.cache != "" && (res.header.Get("Content-Security-Policy") != "frame-ancestors 'self'" || res.header.Get("X-Frame-Options") != "SAMEORIGIN") {
+			t.Errorf("%s: no frame headers: %v", c.path, res.header)
+		}
 	}
 	if ct := get(t, url+"/docs/gateway.md").header.Get("Content-Type"); ct != "text/markdown; charset=utf-8" {
 		t.Errorf(".md: Content-Type %q", ct)

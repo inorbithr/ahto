@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/crawl"
@@ -12,6 +13,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/perf"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -28,6 +30,19 @@ func TestHeadUsesMatchesScan(t *testing.T) {
 	gittest.Commit(t, src, "a.go", "package a\n\nfunc Handle() {}\n\nfunc Use() { Handle(); f := Handle; _ = f }\n", "second")
 	gittest.Commit(t, src, "b.go", "package a\n\nfunc Other() { Handle(); Use() }\n", "third")
 	gittest.Commit(t, src, "c.go", "package a\n\nfunc Lone() {}\n", "fourth")
+	most, long := strings.Repeat("Most", 256), strings.Repeat("Long", 257)
+	gittest.Commit(t, src, "long.go", "package a\n\nfunc "+most+"() {}\n\nfunc "+long+"() {}\n", "fifth")
+	gittest.Commit(t, src, "calls.go", "package a\n\nfunc Calls() { "+most+"(); "+long+"() }\n", "sixth")
+	// A use brought in under another name counts under the name it is defined with only in Rust (DefinedName), as the
+	// callers' rules read it: in every other language the index holds the name as it is written.
+	for name, text := range map[string]string{
+		"a.php": "<?php\nuse function Lib\\Deep\\open as shut;\nfunction go() { shut(); }\n",
+		"a.cpp": "#include \"lib/shut_cpp\"\nusing Shut = lib::Shutter;\nvoid go() { shut_cpp(); lib::shut_it(); auto s = new Shut(); }\n",
+		"a.ts":  "import { open as shutTs } from './lib';\nexport function go() { shutTs(); }\n",
+		"a.py":  "from lib.deep import open as shut_py\n\ndef go():\n    shut_py()\n",
+	} {
+		gittest.Commit(t, src, name, text, name)
+	}
 	in, err := crawl.ResolveInputs(s, []string{src})
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +94,16 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 		slices.Sort(oids)
 		return oids
 	}
+	for table, col := range map[string]string{"calls": "callee", "symbol_refs": "name"} {
+		var imported, other int64
+		if err := e.Each(t.Context(), `SELECT count(*) FILTER (WHERE x.resolution = 'import'), count(*) FILTER (WHERE `+query.DefinedName("x", col)+` IS DISTINCT FROM x.`+col+`) FROM `+table+` x`,
+			nil, func(row []any) error { imported, other = row[0].(int64), row[1].(int64); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if other != 0 || table == "calls" && imported != 4 {
+			t.Errorf("%s: %d uses of imported names, %d under another name than the written one", table, imported, other)
+		}
+	}
 	names := map[string]bool{"Handle": true, "Use": true, "Gone": true, "Lone": true, "Old": true, "Missing": true}
 	for _, q := range []struct {
 		table, col string
@@ -90,6 +115,9 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 			return nil
 		})
 		for name := range names {
+			if name == long {
+				continue
+			}
 			got, ok := r.HeadUses(head, q.use, name)
 			if !ok {
 				t.Fatalf("%s %s: HeadUses cannot say at the head", table, name)
@@ -121,6 +149,20 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 	if _, ok := r.HeadUses(first, query.UseCalls, "Handle"); ok {
 		t.Fatal("HeadUses answered for a commit that is not the head")
 	}
+	// A name of 1,024 bytes is in the index. It holds no longer one and cannot say who uses that.
+	if got, ok := r.HeadUses(head, query.UseCalls, most); !ok || len(got) != 1 {
+		t.Fatalf("a call of a name of 1,024 bytes: %v, %v; want one file", got, ok)
+	}
+	if _, ok := r.HeadUses(head, query.UseCalls, long); ok {
+		t.Fatal("HeadUses answered for a name it does not hold")
+	}
+	if n := query.LongestUseForTest(r); n > 1025 {
+		t.Fatalf("the index holds a name of %d bytes", n)
+	}
+	// A question about a whole file still gets the files that use what it declares.
+	if got, ok := r.HeadUsesOf(head, query.UseCalls, func(p string) bool { return p == "long.go" }); !ok || len(got) != 1 {
+		t.Fatalf("the calls of what long.go declares: %v, %v; want one file", got, ok)
+	}
 	// A new state of the same snapshot keeps the heads (KeepFrom) but not the uses index:
 	// a parse rewrites calls, symbol_refs and symbols without a new snapshot.
 	e2, err := query.Open(t.Context(), laketest.ReopenRead(t, w))
@@ -135,6 +177,77 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 	r2.KeepFrom(r)
 	if _, ok := r2.HeadUses(head, query.UseSymbols, "Handle"); ok {
 		t.Fatal("HeadUses answered from the index of the state before")
+	}
+}
+
+// TestAtIsLookedUpOnce checks that what a branch, a tag or a full commit id names is read once for a
+// snapshot, that a new state of the same snapshot keeps it, and that a short id and a failure are
+// read each time.
+func TestAtIsLookedUpOnce(t *testing.T) {
+	w := laketest.TempLake(t)
+	src := gittest.Init(t)
+	first := gittest.Commit(t, src, "a.go", "package a\n", "first")
+	gittest.Commit(t, src, "a.go", "package a\n\nvar A = 1\n", "second")
+	gittest.Git(t, src, "tag", "v1", first)
+	in, err := crawl.ResolveInputs(w.Settings(), []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := crawl.Crawl(t.Context(), w, in[0], crawl.Options{Selection: crawl.Selection{AllBranches: true, Tags: []string{"*"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := query.Derive(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *query.Repo {
+		t.Helper()
+		e, err := query.Open(t.Context(), laketest.ReopenRead(t, w))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = e.Close() })
+		r, err := e.Repo(lake.RepositoryRow{RepoID: res.RepoID, DisplayName: res.Repository})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	at := func(r *query.Repo, rev, to string) (git.OID, int) {
+		rec := perf.NewRecorder()
+		o, err := r.At(perf.WithRecorder(t.Context(), rec), rev, to)
+		if (err != nil) != (rev == "none") {
+			t.Fatalf("%s: %v", rev, err)
+		}
+		return o, len(rec.Records())
+	}
+	r := open()
+	head, err := r.Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rev := range []string{"main", "refs/heads/main", "v1", first, string(head)} {
+		for _, to := range []string{"commit", "tree"} {
+			was, n := at(r, rev, to)
+			again, more := at(r, rev, to)
+			if n == 0 || more != 0 || was != again || was == "" {
+				t.Errorf("%s as a %s: %s after %d reads, then %s after %d", rev, to, was, n, again, more)
+			}
+		}
+	}
+	if c, _ := at(r, "v1", "commit"); string(c) != first {
+		t.Errorf("v1 names %s, want %s", c, first)
+	}
+	for _, rev := range []string{first[:8], "none"} {
+		at(r, rev, "commit")
+		if _, n := at(r, rev, "commit"); n == 0 {
+			t.Errorf("%s was kept", rev)
+		}
+	}
+	next := open()
+	next.KeepFrom(r)
+	if _, n := at(next, "main", "commit"); n != 0 {
+		t.Errorf("a new state of the same snapshot read it again, %d reads", n)
 	}
 }
 

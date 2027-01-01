@@ -1,0 +1,126 @@
+{
+  "artifact": "art-efa13307bacb01a9bd80",
+  "edges": [
+    {
+      "from": "head",
+      "to": "list"
+    },
+    {
+      "from": "list",
+      "to": "key"
+    },
+    {
+      "from": "kept",
+      "to": "key"
+    },
+    {
+      "from": "key",
+      "label": "yes",
+      "to": "hits"
+    },
+    {
+      "from": "key",
+      "label": "no",
+      "to": "read"
+    },
+    {
+      "from": "read",
+      "to": "hits"
+    },
+    {
+      "from": "hits",
+      "to": "rules"
+    },
+    {
+      "from": "others",
+      "to": "rules"
+    },
+    {
+      "from": "rules",
+      "to": "answer"
+    },
+    {
+      "from": "hits",
+      "to": "kept"
+    }
+  ],
+  "height": 690,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "h": 46,
+      "id": "head",
+      "name": "The head moves",
+      "w": 126,
+      "x": 53,
+      "y": 16
+    },
+    {
+      "h": 46,
+      "id": "list",
+      "name": "List the files of the new head",
+      "w": 200,
+      "x": 128,
+      "y": 118
+    },
+    {
+      "h": 46,
+      "id": "key",
+      "name": "Same path and blob in the last scan?",
+      "w": 200,
+      "x": 128,
+      "y": 220
+    },
+    {
+      "h": 46,
+      "id": "kept",
+      "kind": "db",
+      "name": "Files of the head's last scan, in memory",
+      "w": 200,
+      "x": 16,
+      "y": 526
+    },
+    {
+      "h": 46,
+      "id": "hits",
+      "name": "Take its raw hits",
+      "w": 147,
+      "x": 154.5,
+      "y": 424
+    },
+    {
+      "h": 46,
+      "id": "read",
+      "name": "Read the blob and scan it",
+      "w": 200,
+      "x": 128,
+      "y": 322
+    },
+    {
+      "h": 46,
+      "id": "rules",
+      "name": "Decide for this commit: severity in a test, counted, set aside",
+      "w": 200,
+      "x": 240,
+      "y": 526
+    },
+    {
+      "h": 46,
+      "id": "others",
+      "name": "The other files of the folder",
+      "w": 200,
+      "x": 203,
+      "y": 16
+    },
+    {
+      "h": 46,
+      "id": "answer",
+      "name": "Findings, the same as a whole scan",
+      "w": 200,
+      "x": 128,
+      "y": 628
+    }
+  ],
+  "text": "The head moves\nList the files of the new head\nSame path and blob in the last scan?\nFiles of the head's last scan, in memory\nTake its raw hits\nRead the blob and scan it\nDecide for this commit: severity in a test, counted, set aside\nThe other files of the folder\nFindings, the same as a whole scan\nThe head moves → List the files of the new head\nList the files of the new head → Same path and blob in the last scan?\nFiles of the head's last scan, in memory → Same path and blob in the last scan?\nSame path and blob in the last scan? → Take its raw hits: yes\nSame path and blob in the last scan? → Read the blob and scan it: no\nRead the blob and scan it → Take its raw hits\nTake its raw hits → Decide for this commit: severity in a test, counted, set aside\nThe other files of the folder → Decide for this commit: severity in a test, counted, set aside\nDecide for this commit: severity in a test, counted, set aside → Findings, the same as a whole scan\nTake its raw hits → Files of the head's last scan, in memory",
+  "width": 456
+}

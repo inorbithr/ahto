@@ -49,8 +49,8 @@ func prompts() []promptSpec {
 					{Name: "symbol", Description: "The symbol's name, for example Run or Service.Run.", Required: true}, repo,
 				}},
 			task: func(a map[string]string) string {
-				return fmt.Sprintf("Explain the symbol %q%s. Call explain_symbol first, "+
-					"read its definition with source_get_file, and say who calls it, what it calls, which tests reach it "+
+				return fmt.Sprintf("Explain the symbol %q%s. Call explain_symbol first with section=all,code, "+
+					"and say what it does, who calls it, what it calls, which tests reach it "+
 					"and what changed it last.", a["symbol"], inRepo(a))
 			},
 		},

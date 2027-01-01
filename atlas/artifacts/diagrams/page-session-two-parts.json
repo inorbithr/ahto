@@ -1,0 +1,115 @@
+{
+  "artifact": "art-424d95042e61ccb4ea0e",
+  "edges": [
+    {
+      "from": "page",
+      "label": "browser keeps",
+      "style": "data",
+      "to": "cookie"
+    },
+    {
+      "from": "page",
+      "label": "page keeps",
+      "state": "new",
+      "style": "data",
+      "to": "store"
+    },
+    {
+      "from": "cookie",
+      "label": "sent by the browser",
+      "style": "flow",
+      "to": "guard"
+    },
+    {
+      "from": "store",
+      "label": "header or subprotocol",
+      "state": "new",
+      "style": "flow",
+      "to": "guard"
+    },
+    {
+      "from": "guard",
+      "label": "looks up",
+      "style": "call",
+      "to": "sessions"
+    },
+    {
+      "from": "prog",
+      "label": "one secret, as before",
+      "style": "flow",
+      "to": "guard"
+    }
+  ],
+  "height": 306,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "sign-in, calls, files",
+      "h": 64,
+      "id": "page",
+      "kind": "web",
+      "name": "Web page",
+      "state": "changed",
+      "w": 190,
+      "x": 20,
+      "y": 60
+    },
+    {
+      "detail": "first part, no script reads it",
+      "h": 60,
+      "id": "cookie",
+      "kind": "key",
+      "name": "Cookie",
+      "state": "changed",
+      "w": 210,
+      "x": 280,
+      "y": 20
+    },
+    {
+      "detail": "second part",
+      "h": 60,
+      "id": "store",
+      "kind": "key",
+      "name": "Page storage",
+      "state": "new",
+      "w": 210,
+      "x": 280,
+      "y": 110
+    },
+    {
+      "detail": "on 127.0.0.1 and ::1",
+      "h": 64,
+      "id": "guard",
+      "kind": "gateway",
+      "name": "Gateway guard",
+      "state": "changed",
+      "w": 200,
+      "x": 570,
+      "y": 60
+    },
+    {
+      "detail": "id is the hash of both parts",
+      "h": 64,
+      "id": "sessions",
+      "kind": "db",
+      "name": "Sessions",
+      "state": "changed",
+      "w": 210,
+      "x": 850,
+      "y": 60
+    },
+    {
+      "detail": "Term, commands, agents",
+      "h": 60,
+      "id": "prog",
+      "kind": "app",
+      "name": "Program",
+      "w": 210,
+      "x": 280,
+      "y": 230
+    }
+  ],
+  "text": "Web page (sign-in, calls, files) (changed)\nCookie (first part, no script reads it) (changed)\nPage storage (second part) (new)\nGateway guard (on 127.0.0.1 and ::1) (changed)\nSessions (id is the hash of both parts) (changed)\nProgram (Term, commands, agents)\nWeb page → Cookie: browser keeps\nWeb page → Page storage: page keeps (new)\nCookie → Gateway guard: sent by the browser\nPage storage → Gateway guard: header or subprotocol (new)\nGateway guard → Sessions: looks up\nProgram → Gateway guard: one secret, as before",
+  "title": "A web page's session in two parts",
+  "width": 1076
+}

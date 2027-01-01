@@ -638,3 +638,20 @@ Diagram: art-9724075609bcc5f77820 (artifacts/diagrams/third-party-licence-texts-
 - Not covered: the third-party code inside the DuckDB library (its module brings DuckDB's licence only), libstdc++ and libgcc, and the MinGW runtime of the Windows build.
 - The musl and mimalloc versions of the build image were not read from the image.
 - Whether these contents meet each licence's terms is not judged here; this records what the file holds.
+
+## 29 December 2026: an upgrade answers the sum of the program
+
+Diagram: art-a15927acbf7ff1bd43c6 (artifacts/diagrams/upgrade-says-the-sum.json)
+
+**Asked.** A setup that runs `ahto upgrade` and then starts the program wants to be sure that it starts exactly the
+file the upgrade checked. The JSON answer had the version only, and a version is what the program says of itself.
+
+**Decided.** `ahto upgrade -o json` and `--rollback -o json` answer `binary_sha256`: the sum of the program from the
+signed statement, against which the file was checked before it was put in place. It is not computed from the file
+after the move, as a file changed in between would then be reported as right. An answer that put nothing in place has no such field.
+
+**Built.** `Installed` in `src/upgrade/upgrade.go`, `upgradeResult` in `cli/upgrade.go`, `docs/getting-started.md`.
+No hot path: a command a person or a setup runs. `cli/upgrade_test.go` compares the answer with the file in place
+after an install and after a rollback.
+
+**Not proven.** No upgrade from a published release: the field is there from the first release that holds this change.

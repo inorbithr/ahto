@@ -18,7 +18,7 @@ import (
 // HoldersOfPath resolves the heads side by side and walks the path in one query. Its answer
 // is the repositories whose head Lookup finds the path in, for a file, a directory, a path
 // below a file, a missing path, a deep path and two repositories with the same head tree.
-// A repository whose head fails (here one whose snapshot holds no ref and no crawled tip) is left out with no
+// A repository without a head (here one whose snapshot holds no ref and no crawled tip) is left out with no
 // error, as the sequential walk left it out.
 func TestHoldersOfPathMatchesLookup(t *testing.T) {
 	var s lake.Settings
@@ -73,7 +73,7 @@ func TestHoldersOfPathMatchesLookup(t *testing.T) {
 	}
 	// A repository whose snapshot holds no ref and no crawled tip: Head fails.
 	ghost := &Repo{e: e, Row: lake.RepositoryRow{RepoID: "no-such-repo", DisplayName: "ghost"}, Snapshot: "no-such-snapshot",
-		heads: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries)}
+		heads: lrucache.New[git.OID](2), named: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries)}
 	if _, err := ghost.Head(t.Context(), "commit"); err == nil {
 		t.Fatal("the repository without a snapshot must fail to resolve a head")
 	}
@@ -91,6 +91,21 @@ func TestHoldersOfPathMatchesLookup(t *testing.T) {
 			}
 		}
 		checkHolders(t, e, repos)
+	}
+	// One that cannot be read may have the path too, so it is an error, not a repository without it.
+	shut, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unread, err := shut.Repo(rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shut.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.HoldersOfPath(t.Context(), append(repos[1:4:4], unread), "deep/x/y/z.txt"); err == nil {
+		t.Errorf("with a repository that cannot be read: %v and no error", got)
 	}
 }
 

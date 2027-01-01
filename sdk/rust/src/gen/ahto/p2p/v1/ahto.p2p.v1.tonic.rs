@@ -2185,6 +2185,54 @@ pub mod phone_link_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn publish_views(
+            &mut self,
+            request: impl tonic::IntoRequest<super::PublishViewsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::PublishViewsResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.PhoneLinkService/PublishViews",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.PhoneLinkService", "PublishViews"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn push_view_part(
+            &mut self,
+            request: impl tonic::IntoRequest<super::PushViewPartRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::PushViewPartResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.PhoneLinkService/PushViewPart",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.PhoneLinkService", "PushViewPart"));
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn list_phones(
             &mut self,
             request: impl tonic::IntoRequest<super::ListPhonesRequest>,
@@ -2295,6 +2343,20 @@ pub mod phone_link_service_server {
             request: tonic::Request<super::PushTerminalFrameRequest>,
         ) -> std::result::Result<
             tonic::Response<super::PushTerminalFrameResponse>,
+            tonic::Status,
+        >;
+        async fn publish_views(
+            &self,
+            request: tonic::Request<super::PublishViewsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::PublishViewsResponse>,
+            tonic::Status,
+        >;
+        async fn push_view_part(
+            &self,
+            request: tonic::Request<super::PushViewPartRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::PushViewPartResponse>,
             tonic::Status,
         >;
         async fn list_phones(
@@ -2832,6 +2894,98 @@ pub mod phone_link_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = PushTerminalFrameSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.p2p.v1.PhoneLinkService/PublishViews" => {
+                    #[allow(non_camel_case_types)]
+                    struct PublishViewsSvc<T: PhoneLinkService>(pub Arc<T>);
+                    impl<
+                        T: PhoneLinkService,
+                    > tonic::server::UnaryService<super::PublishViewsRequest>
+                    for PublishViewsSvc<T> {
+                        type Response = super::PublishViewsResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::PublishViewsRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as PhoneLinkService>::publish_views(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = PublishViewsSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.p2p.v1.PhoneLinkService/PushViewPart" => {
+                    #[allow(non_camel_case_types)]
+                    struct PushViewPartSvc<T: PhoneLinkService>(pub Arc<T>);
+                    impl<
+                        T: PhoneLinkService,
+                    > tonic::server::UnaryService<super::PushViewPartRequest>
+                    for PushViewPartSvc<T> {
+                        type Response = super::PushViewPartResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::PushViewPartRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as PhoneLinkService>::push_view_part(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = PushViewPartSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

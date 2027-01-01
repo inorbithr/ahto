@@ -24,8 +24,15 @@
 	header_up X-Forwarded-For {client_ip}
 }
 
+# The page's frame headers, the two that ahto sets where it serves the page itself (src/protocol/ui.go).
+(page_headers) {
+	header Content-Security-Policy "frame-ancestors 'self'"
+	header X-Frame-Options "SAMEORIGIN"
+}
+
 (demo) {
 	encode zstd gzip
+	import page_headers
 	# The tester header is the proxy's alone: removed from every client's request first. (Caddy runs a
 	# request_header that has a matcher before one that has none, so the header is not SET here: it is set
 	# by header_up on the proxies below, which replaces whatever the client sent.)
@@ -152,6 +159,7 @@
 	# Error routes do not get the headers above: the 404 page is said outright never to be
 	# cached, or the proxy in front keeps it 4 hours.
 	handle_errors 404 {
+		import page_headers
 		root * /opt/ahto/ui
 		header Cache-Control "no-store"
 		rewrite * /404.html
