@@ -28,8 +28,7 @@ func TestDeepTypeUses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			TimeFitsSize(t, 2000, func(n int) time.Duration {
 				b := []byte(c.src(n))
-				var r *Result
-				d := OwnTime(func() { r = Parse(c.lang, b, Options{Tables: true}) })
+				r, d := TimedParse(c.lang, b, Options{Tables: true})
 				if r.Status != lake.ParseOK || len(r.Refs) < n {
 					t.Fatalf("status %s, %d uses of %d", r.Status, len(r.Refs), n)
 				}
