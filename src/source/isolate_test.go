@@ -25,6 +25,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
+	"github.com/inorbithr/ahto/src/internal/selectlimits"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/testwait"
 )
@@ -108,6 +109,17 @@ func TestQueryWorkerSameRows(t *testing.T) {
 	}
 	f.srv.SetPublic(false)
 	workers.Store(true)
+}
+
+// The gateway gives a query the longest timeout its caller may ask for, and the time of every other call stays (#2188).
+func TestQueryCallTime(t *testing.T) {
+	l, err := new(Server).Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Times) != 1 || l.Times["RunQuery"] <= selectlimits.MaxTime || l.Timeout != 0 {
+		t.Errorf("times %v, and %s for the others", l.Times, l.Timeout)
+	}
 }
 
 // raceBuilt is true under the race detector, whose runtime reserves far more address space

@@ -313,7 +313,11 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		// The call's limit starts here, after the record of the key is written: a slow
 		// store spends the caller's time, never the backend's, and a call that never ran
 		// does not end as a deadline.
-		ctx, s.cancel = context.WithTimeout(ctx, b.timeout)
+		limit, own := b.times[string(rpc.Method.Name())]
+		if !own {
+			limit = b.timeout
+		}
+		ctx, s.cancel = context.WithTimeout(ctx, limit)
 	}
 	if err == nil && b.unary != nil && !rpc.Streaming() {
 		// A local service answers in this goroutine (atlas/rfc/0043, D4). Its error is
