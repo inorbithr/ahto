@@ -465,7 +465,7 @@ func (s *Server) blobTexts(ctx context.Context, st *state, r *query.Repo, c git.
 		b, ok := texts[blob]
 		if !ok {
 			var err error
-			if b, err = s.blobs.read(ctx, s, r.Row.RepoID, dir, git.OID(blob)); err != nil {
+			if b, err = s.blobs.read(ctx, s, r.Row.RepoID, dir, git.OID(blob), 0); err != nil {
 				s.logger.Debug().Err(err).Str("repo", r.Row.RepoID).Msg("source: could not read a symbol's blob")
 			}
 			texts[blob] = b

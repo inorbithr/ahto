@@ -112,6 +112,11 @@ func (s *scope) at(ctx context.Context, at, to string) (git.OID, error) {
 
 // blob reads one object of the repository's mirror by its id.
 func (s *scope) blob(ctx context.Context, oid string) ([]byte, error) {
+	return s.blobUpTo(ctx, git.OID(oid), 0)
+}
+
+// blobUpTo is blob for a reader that takes at most most bytes: a larger one is a *git.TooLargeError and is not read.
+func (s *scope) blobUpTo(ctx context.Context, oid git.OID, most int64) ([]byte, error) {
 	dir, err := s.engine.MirrorDir(s.repo.Row.RepoID)
 	if err != nil {
 		return nil, err
@@ -120,7 +125,12 @@ func (s *scope) blob(ctx context.Context, oid string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return runner.Run(ctx, dir, nil, "cat-file", "blob", oid)
+	st, err := runner.OpenStream(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = st.Close() }()
+	return st.Blob(ctx, oid, most)
 }
 
 // stamp is what the listing was read from: every lake's id and published manifest. With

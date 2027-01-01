@@ -113,6 +113,11 @@ func TestCarriedUsesMatchBuilt(t *testing.T) {
 			gittest.Git(t, srcs[0], "merge", "-q", "--no-edit", "side")
 			sync(0)
 		}},
+		{"long names", func() {
+			gittest.Commit(t, srcs[0], "long.go", "package a\n\nfunc "+strings.Repeat("Long", 400)+"() { Shared() }\n", "declared")
+			gittest.Commit(t, srcs[0], "calls.go", "package a\n\nfunc Calls() { "+strings.Repeat("Long", 400)+"() }\n", "called")
+			sync(0)
+		}},
 		{"a file less, in both", func() {
 			for i := range srcs {
 				gittest.Git(t, srcs[i], "rm", "-q", "f2.go")

@@ -197,6 +197,11 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 				{Name: "commit_time", Type: function.Int, Description: "commit time, Unix seconds"},
 				{Name: "subject", Type: function.Text, Description: "the first line of the message"}},
 		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+			done, err := s.place(ctx, s.pasts, false)
+			if err != nil {
+				return query.Named{}, err
+			}
+			defer done()
 			n, err := r.IntroducedByQuery(ctx, c, call.Args["path"], call.Args["text"], call.Args["match"] == "regex", call.Int("limit"))
 			if err != nil {
 				return query.Named{}, err

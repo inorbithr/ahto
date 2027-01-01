@@ -3,6 +3,7 @@ package query
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -55,15 +56,20 @@ type Package struct {
 	DevelopmentFindings int64
 }
 
+// maxPackages is how many packages the manifests of one commit may name together: they are held until all are read.
+const maxPackages = 1_000_000
+
 // Analyse reads the manifests of the repository at commit with read (a blob by its id),
 // parses the packages they pin and matches them, and the commit, against the advisories. A manifest that
-// cannot be read or parsed is listed with its error; the others still count.
-func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error)) (*Analysis, error) {
+// cannot be read or parsed is listed with its error; the others still count. So is one that is too large, which is not
+// read at all.
+func (r *Repo) Analyse(ctx context.Context, commit git.OID, read ReadBlob) (*Analysis, error) {
 	files, truncated, err := r.Manifests(ctx, commit)
 	if err != nil {
 		return nil, err
 	}
 	a := &Analysis{Commit: commit, Truncated: truncated}
+	manifest := read.Together()
 	oids := make(map[string]git.OID, len(files))
 	for _, f := range files {
 		oids[f.Path] = f.OID
@@ -76,12 +82,12 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 			continue
 		}
 		m := ManifestStatus{Path: f.Path, Ecosystem: eco}
-		data, err := read(f.OID)
+		data, err := manifest(f.OID, deps.MaxBytes(f.Path))
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			m.Error = "not read: " + err.Error()
+			m.Error = "not read: " + errorText(err)
 			a.Manifests = append(a.Manifests, m)
 			continue
 		}
@@ -95,16 +101,23 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 			if !ok {
 				return nil
 			}
-			b, err := read(oid)
+			b, err := manifest(oid, deps.MaxBytes(p))
 			if err != nil {
 				b = nil
+				if tooLarge := (*git.TooLargeError)(nil); errors.As(err, &tooLarge) || errors.Is(err, errFilesBytes) {
+					b = deps.Unread
+					a.Manifests = append(a.Manifests, ManifestStatus{Path: p, Ecosystem: eco, Error: "not read: " + errorText(err)})
+				}
 			}
 			siblings[p] = b
 			return b
 		}
 		ds, err := deps.Parse(f.Path, data, sib)
 		if err != nil {
-			m.Error = err.Error()
+			m.Error = errorText(err)
+		}
+		if len(all)+len(ds) > maxPackages {
+			ds, m.Error = nil, fmt.Sprintf("not counted: with it the manifests name over %d packages", maxPackages)
 		}
 		m.Dependencies = len(ds)
 		a.Manifests = append(a.Manifests, m)
@@ -309,12 +322,15 @@ func (a *Analysis) unread() string {
 	return strings.Join(out, ", ")
 }
 
+// errorText is what an answer says of an error in a repository's file, whose own words may be as long as the file.
+func errorText(err error) string { return words.Clip(err.Error(), 400) }
+
 // readVEX reads the repository's VEX file at commit and marks the findings it is about. A
 // file that cannot be read or is invalid is refused whole, and says so in a.VEX.
-func (a *Analysis) readVEX(ctx context.Context, r *Repo, commit git.OID, read func(git.OID) ([]byte, error)) {
+func (a *Analysis) readVEX(ctx context.Context, r *Repo, commit git.OID, read ReadBlob) {
 	fs, _, err := r.FilesMatching(ctx, commit, VEXPattern)
 	if err != nil {
-		a.VEX.Source, a.VEX.Error = ".ahto/security.vex.yaml", "not looked up: "+err.Error()
+		a.VEX.Source, a.VEX.Error = ".ahto/security.vex.yaml", "not looked up: "+errorText(err)
 		return
 	}
 	if len(fs) == 0 {
@@ -327,14 +343,14 @@ func (a *Analysis) readVEX(ctx context.Context, r *Repo, commit git.OID, read fu
 	}
 	f := fs[0]
 	a.VEX.Source = f.Path
-	data, err := read(f.OID)
+	data, err := read(f.OID, MaxVEXBytes)
 	if err != nil {
-		a.VEX.Error = "not read: " + err.Error()
+		a.VEX.Error = "not read: " + errorText(err)
 		return
 	}
 	v, err := ParseVEX(f.Path, data)
 	if err != nil {
-		a.VEX.Error = err.Error()
+		a.VEX.Error = words.Clip(err.Error(), 2000) // one line for each fault
 		return
 	}
 	a.VEX.Warnings = v.Apply(a.Findings)

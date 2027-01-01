@@ -300,7 +300,7 @@ func (t *tsx) rustFn(n, head *tsn, c tctx) tctx {
 	exported := t.rustExported(n, c)
 	idx := t.sym(kind, head.f("name"), n, memberContainer(c), exported, head.f("parameters"), head.f("return_type"), n.f("body"))
 	if idx >= 0 && n.kind == "function_item" && t.rustTestAttr(n) {
-		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: t.res.Symbols[idx].Name,
+		t.addImport(lake.ImportRow{Name: t.res.Symbols[idx].Name,
 			StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_fn")})
 	}
 	return inFn(c, idx)
@@ -358,6 +358,7 @@ func (t *tsx) rustTokenCall(ks []*tsn, i int, c tctx) int {
 		if ks[j+2].kind == "<" {
 			depth, e := 0, j+2
 			for ; e < len(ks); e++ {
+				t.x.tick()
 				switch ks[e].kind {
 				case "<":
 					depth++
@@ -603,15 +604,16 @@ func cVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		if c.fn >= 0 || c.class {
 			return c, true
 		}
+		exported := !t.cStatic(n)
 		for _, d := range n.fs("declarator") {
 			name, scope, fd := cName(d)
 			if name == nil || scope != nil {
 				continue
 			}
 			if fd != nil {
-				t.sym("function", name, n, "", !t.cStatic(n), fd.f("parameters"), fd, nil)
+				t.sym("function", name, n, "", exported, fd.f("parameters"), fd, nil)
 			} else {
-				t.sym("variable", name, n, "", !t.cStatic(n), nil, nil, d.f("value"))
+				t.sym("variable", name, n, "", exported, nil, nil, d.f("value"))
 			}
 		}
 		return c, true
@@ -1134,8 +1136,9 @@ func javaVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		if n.kind == "constant_declaration" || c.iface || (t.javaMod(n, "static") && t.javaMod(n, "final")) {
 			kind = "constant"
 		}
+		exported := t.javaMod(n, "public") || c.iface
 		for _, d := range n.fs("declarator") {
-			t.sym(kind, d.f("name"), n, c.container, t.javaMod(n, "public") || c.iface, nil, nil, d.f("value"))
+			t.sym(kind, d.f("name"), n, c.container, exported, nil, nil, d.f("value"))
 		}
 		return c, true
 	case "import_declaration":
@@ -1313,7 +1316,7 @@ func (t *tsx) rustModDecl(n *tsn, c tctx) {
 		path = p
 	}
 	a := n.start
-	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: path, Name: name,
+	t.addImport(lake.ImportRow{Path: path, Name: name,
 		StartByte: a, EndByte: n.end, StartLine: t.x.line(a), Kind: t.x.strp(kind)})
 }
 
@@ -1404,12 +1407,12 @@ func (t *tsx) rustTestMacroDef(n, matcher *tsn) {
 	if name == "" {
 		return
 	}
-	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: name,
+	t.addImport(lake.ImportRow{Name: name,
 		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_def")})
 	m := &testMacro{tpls: t.macroTpl, at: map[string]macroAt{}}
 	t.matcher(matcher, m)
 	for _, tpl := range m.tpls {
-		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: name, Name: m.crossTpl(tpl),
+		t.addImport(lake.ImportRow{Path: name, Name: m.crossTpl(tpl),
 			Alias: t.x.strp(strconv.Itoa(m.nargs)), StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_tpl")})
 	}
 	if t.testMacros == nil {
@@ -1627,7 +1630,7 @@ func (t *tsx) rustTestMacroCall(n *tsn, name string) {
 	}
 	lead, chunks, ok := t.callArgs(n.kid("token_tree"), m)
 	add := func(test string) {
-		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: name, Name: test,
+		t.addImport(lake.ImportRow{Path: name, Name: test,
 			StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_call")})
 	}
 	for _, tpl := range m.tpls {
@@ -1665,12 +1668,22 @@ func (t *tsx) rustTestMacroCall(n *tsn, name string) {
 }
 
 // compose is the name the template tpl gives for the lead fragments and one repetition chunk,
-// or "" when a part is not known or the result is not an identifier.
+// or "" when a part is not known, or the result is not an identifier or over maxPath.
 func (t *tsx) compose(tpl nameTpl, m *testMacro, lead []string, chunk []*tsn) string {
-	name := ""
+	var b strings.Builder
+	write := func(s string) bool { // each part can be a whole argument again
+		if b.Len()+len(s) > maxPath {
+			return false
+		}
+		b.WriteString(s)
+		return true
+	}
 	for _, p := range tpl {
+		t.x.tick()
 		if p.v == "" {
-			name += p.lit
+			if !write(p.lit) {
+				return ""
+			}
 			continue
 		}
 		at, found := m.at[p.v]
@@ -1681,14 +1694,16 @@ func (t *tsx) compose(tpl nameTpl, m *testMacro, lead []string, chunk []*tsn) st
 			if at.pos >= len(chunk) || !rustWord(chunk[at.pos]) && chunk[at.pos].kind != "integer_literal" {
 				return ""
 			}
-			name += t.text(chunk[at.pos])
-		default:
-			if at.pos >= len(lead) {
+			if !write(t.text(chunk[at.pos])) {
 				return ""
 			}
-			name += lead[at.pos]
+		default:
+			if at.pos >= len(lead) || !write(lead[at.pos]) {
+				return ""
+			}
 		}
 	}
+	name := b.String()
 	if !rustIdentRe.MatchString(name) {
 		return ""
 	}
@@ -1712,6 +1727,7 @@ func (t *tsx) macroTestFns(tt *tsn) bool {
 		case k.kind == "#" && i+1 < len(ks) && ks[i+1].kind == "token_tree" && rustTestAttrRe.MatchString("#"+t.text(ks[i+1])):
 			j := i + 2
 			for j < len(ks) && ks[j].kind == "#" && j+1 < len(ks) && ks[j+1].kind == "token_tree" { // more attributes
+				t.x.tick()
 				j += 2
 			}
 			if j >= len(ks) || ks[j].kind != "fn" {
@@ -1724,7 +1740,7 @@ func (t *tsx) macroTestFns(tt *tsn) bool {
 					break
 				}
 			}
-			t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: name,
+			t.addImport(lake.ImportRow{Name: name,
 				StartByte: k.start, EndByte: ks[j].end, StartLine: t.x.line(k.start), Kind: t.x.strp("test_macro")})
 			t.macroTpl = append(t.macroTpl, t.fnTpl(ks[j+1:]))
 			found = true
@@ -1797,7 +1813,7 @@ func (t *tsx) rustModItem(n *tsn, c tctx) {
 	if name == "" {
 		name = t.text(n.f("name"))
 	}
-	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: c.mod, Name: strings.TrimPrefix(name, "*"),
+	t.addImport(lake.ImportRow{Path: c.mod, Name: strings.TrimPrefix(name, "*"),
 		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("mod_item")})
 }
 
@@ -1809,7 +1825,7 @@ func (t *tsx) rustImplPath(n *tsn) {
 	if p == nil || name == nil {
 		return
 	}
-	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: t.text(p), Name: t.text(name),
+	t.addImport(lake.ImportRow{Path: t.text(p), Name: t.text(name),
 		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("impl_path")})
 }
 
@@ -1886,6 +1902,7 @@ func phpVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		if !c.class {
 			return c, true
 		}
+		exported := !t.phpPrivate(n)
 		for _, el := range n.kids {
 			if el.kind != "property_element" {
 				continue
@@ -1894,16 +1911,17 @@ func phpVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 			if v == nil {
 				v = el.kid("variable_name")
 			}
-			t.sym("field", v.kid("name"), n, c.container, !t.phpPrivate(n), nil, nil, el.f("default_value"))
+			t.sym("field", v.kid("name"), n, c.container, exported, nil, nil, el.f("default_value"))
 		}
 		return c, true
 	case "const_declaration":
 		if c.fn >= 0 {
 			return c, true
 		}
+		exported := !t.phpPrivate(n)
 		for _, el := range n.kids {
 			if el.kind == "const_element" {
-				t.sym("constant", el.kid("name"), n, memberContainer(c), !t.phpPrivate(n), nil, nil, el)
+				t.sym("constant", el.kid("name"), n, memberContainer(c), exported, nil, nil, el)
 			}
 		}
 		return c, true
@@ -1985,19 +2003,22 @@ func (m *testMacro) crossTpl(tpl nameTpl) string {
 	if m.rep || tpl == nil {
 		return ""
 	}
-	name := ""
+	var b strings.Builder
 	for _, p := range tpl {
 		if p.v == "" {
-			name += p.lit
+			b.WriteString(p.lit)
 			continue
 		}
 		at, ok := m.at[p.v]
 		if !ok || at.rep || at.pos < 0 || at.pos > 3 {
 			return ""
 		}
-		name += "{" + strconv.Itoa(at.pos) + "}"
+		b.WriteString("{" + strconv.Itoa(at.pos) + "}")
+		if b.Len() > maxPath { // relevant_tests puts an argument at each of them
+			return ""
+		}
 	}
-	return name
+	return b.String()
 }
 
 // rustMacroUse adds a test_macro_use row for the item-level invocation n of a macro that is not
@@ -2036,6 +2057,6 @@ func (t *tsx) rustMacroUse(n *tsn, name string) {
 	if len(joined) > 256 {
 		joined = ""
 	}
-	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: name, Name: joined,
+	t.addImport(lake.ImportRow{Path: name, Name: joined,
 		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("test_macro_use")})
 }

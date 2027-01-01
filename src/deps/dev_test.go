@@ -133,3 +133,32 @@ func devNames(ds []Dependency) string {
 	slices.Sort(dev)
 	return strings.Join(dev, " ")
 }
+
+// Only true is npm's mark for development. Any other value is none, does not lose the file and is not kept.
+func TestDevMarks(t *testing.T) {
+	for mark, dev := range map[string]bool{
+		`"dev":true`: true, `"dev": true `: true, `"dev":false`: false, `"dev":null`: false, `"dev":1`: false, `"dev":"true"`: false,
+		`"dev":[true]`: false, `"dev":{"a":[1,{"b":true}]}`: false,
+		// A key twice: the file is read, and no mark in it counts.
+		`"dev":{"a":1,"a":2}`: false, `"dev":true,"dev":{}`: false, `"dev":{},"dev":true`: false,
+	} {
+		a, b := `{"version":"1.0.0",`+mark+`}`, `{"version":"2.0.0"}`
+		for version, src := range map[string]string{
+			"1": `{"lockfileVersion":1,"dependencies":{"a":` + a + `,"b":` + b + `}}`,
+			"2": `{"lockfileVersion":2,"packages":{"node_modules/a":` + a + `,"node_modules/b":` + b + `},"dependencies":{"a":` + a + `,"b":` + b + `}}`,
+			"3": `{"lockfileVersion":3,"packages":{"node_modules/a":` + a + `,"node_modules/b":` + b + `}}`,
+		} {
+			ds, err := Parse("package-lock.json", []byte(src), nil)
+			slices.SortFunc(ds, func(x, y Dependency) int { return strings.Compare(x.Name, y.Name) })
+			if err != nil || len(ds) != 2 || ds[0].Version != "1.0.0" || ds[1].Version != "2.0.0" || ds[0].Dev != dev || ds[1].Dev {
+				t.Errorf("version %s, %s: %+v, %v, want dev %v", version, mark, ds, err, dev)
+			}
+		}
+	}
+	// A package twice near the end: the last one stands, as in npm, and what came before is there.
+	ds, err := Parse("package-lock.json", []byte(`{"packages":{"node_modules/a":{"version":"1.0.0"},"node_modules/b":{"version":"1.0.0"},"node_modules/b":{"version":"2.0.0"}}}`), nil)
+	slices.SortFunc(ds, func(x, y Dependency) int { return strings.Compare(x.Name, y.Name) })
+	if err != nil || len(ds) != 2 || ds[0].Version != "1.0.0" || ds[1].Version != "2.0.0" {
+		t.Errorf("a package twice: %+v, %v", ds, err)
+	}
+}

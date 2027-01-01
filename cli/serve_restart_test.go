@@ -148,8 +148,8 @@ func TestRestartGateway(t *testing.T) {
 	default:
 	}
 
-	// Just started: refused with 429.
-	run(t, &restarter{cancel: cancel, started: time.Now(), supervisor: "systemd"}, "", func(h http.Handler) {
+	// Just started: refused with 429. Ahead of now, as a busy machine may take longer than restartMinUptime to build the gateway.
+	run(t, &restarter{cancel: cancel, started: time.Now().Add(time.Hour), supervisor: "systemd"}, "", func(h http.Handler) {
 		if code := post(t, h, nil); code != http.StatusTooManyRequests {
 			t.Errorf("a gateway that just started answered %d, want 429", code)
 		}

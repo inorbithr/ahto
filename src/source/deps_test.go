@@ -154,6 +154,16 @@ func TestGetFileManifestCounts(t *testing.T) {
 	gittest.Commit(t, w, "web/package.json", `{"dependencies":{"lodash":"^4"}}`, "npm")
 	head := gittest.Commit(t, w, "web/package-lock.json",
 		`{"lockfileVersion":3,"packages":{"":{"dependencies":{"lodash":"^4"}},"node_modules/lodash":{"version":"4.17.20"},"node_modules/ms":{"version":"2.1.3"}}}`, "lock")
+	big := `{"dependencies":{"lodash":"^4"}}`
+	gittest.Commit(t, w, "big/package.json", big+strings.Repeat(" ", int(deps.MaxBytes("package.json"))), "npm: a large project file")
+	gittest.Commit(t, w, "big/package-lock.json", gittest.Git(t, w, "show", "HEAD:web/package-lock.json"), "npm: its lock")
+	// Without a project file the lock names its direct packages itself, up to the size that ahto reads.
+	lockText := gittest.Git(t, w, "show", "HEAD:web/package-lock.json")
+	most := lockText + strings.Repeat("\n", int(deps.MaxBytes("package-lock.json"))-len(lockText))
+	gittest.Commit(t, w, "alone/package-lock.json", lockText, "npm: alone")
+	gittest.Commit(t, w, "most/package-lock.json", most, "npm: as large as may be")
+	gittest.Commit(t, w, "over/package-lock.json", most+"\n", "npm: a byte more")
+	later := gittest.Commit(t, w, "web/package.json", `{"dependencies":{"lodash":"^4","ms":"^2"}}`, "npm: ms")
 	f := serve(t, w)
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -171,5 +181,49 @@ func TestGetFileManifestCounts(t *testing.T) {
 		if got := file.GetManifest(); !proto.Equal(got, c.want) {
 			t.Errorf("GetFile %s manifest = %v, want %v", c.path, got, c.want)
 		}
+	}
+
+	// The same lock file beside another project file is counted anew. The counts take a place for manifests: with none
+	// free the text comes at once without them, and with those that are kept.
+	lock := func(commit string) *sourcev1.GetFileResponse {
+		t.Helper()
+		start := time.Now()
+		file, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: commit, Path: "web/package-lock.json", Content: true})
+		if err != nil || file.GetText() == "" || time.Since(start) > 10*time.Second {
+			t.Fatalf("GetFile at %s: %d bytes in %v, %v", commit, len(file.GetText()), time.Since(start), err)
+		}
+		return file
+	}
+	for range cap(f.srv.manifests) {
+		f.srv.manifests <- struct{}{}
+	}
+	if got := lock(later).GetManifest(); got != nil {
+		t.Errorf("counted without a place: %v", got)
+	}
+	if got := lock(head).GetManifest(); got.GetDirect() != 1 || got.GetIndirect() != 1 {
+		t.Errorf("the kept counts: %v", got)
+	}
+	for range cap(f.srv.manifests) {
+		<-f.srv.manifests
+	}
+	if got := lock(later).GetManifest(); got.GetDirect() != 2 || got.GetIndirect() != 0 {
+		t.Errorf("counts beside the later package.json: %v", got)
+	}
+	for _, c := range []struct {
+		folder string
+		want   *sourcev1.ManifestCounts
+	}{
+		{"alone", &sourcev1.ManifestCounts{Ecosystem: deps.NPM, Direct: 1, Indirect: 1}},
+		{"most", &sourcev1.ManifestCounts{Ecosystem: deps.NPM, Direct: 1, Indirect: 1}},
+		{"over", nil},
+		{"big", nil}, // beside a project file that was not read
+	} {
+		file, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: later, Path: c.folder + "/package-lock.json", Content: true})
+		if err != nil || file.GetText() == "" || !proto.Equal(file.GetManifest(), c.want) {
+			t.Errorf("%s: %d bytes of text, counts %v, want %v, %v", c.folder, len(file.GetText()), file.GetManifest(), c.want, err)
+		}
+	}
+	if n := len(f.srv.manifests); n != 0 {
+		t.Errorf("%d places not given back", n)
 	}
 }

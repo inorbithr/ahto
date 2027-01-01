@@ -3,6 +3,7 @@ package query
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -21,6 +22,31 @@ const MaxManifests = 5000
 type ManifestFile struct {
 	Path string
 	OID  git.OID
+}
+
+// ReadBlob reads a blob of a repository of at most most bytes. A larger one is a *git.TooLargeError and is not read.
+type ReadBlob func(oid git.OID, most int64) ([]byte, error)
+
+// MaxFilesBytes is how many bytes the manifests of one commit may have together, and its files of pins and of policy.
+// The most seen in 20 large public repositories (2026-12-30) are the 17.9 MB of 454 manifests in vercel/examples.
+const MaxFilesBytes = 64 << 20
+
+var errFilesBytes = fmt.Errorf("the files before it have over %d MB together", MaxFilesBytes>>20)
+
+// Together is read for the files of one answer: the one that goes over MaxFilesBytes in all is an error, and so is each
+// after it.
+func (read ReadBlob) Together() ReadBlob {
+	left := int64(MaxFilesBytes)
+	return func(oid git.OID, most int64) ([]byte, error) {
+		if left <= 0 {
+			return nil, errFilesBytes
+		}
+		b, err := read(oid, most)
+		if left -= int64(len(b)); left < 0 {
+			return nil, errFilesBytes
+		}
+		return b, err
+	}
 }
 
 // Manifests lists the manifests, lockfiles and project files at commit, by path, at most

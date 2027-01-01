@@ -342,7 +342,10 @@ the same condition the write check uses (`Gateway.WritesNeedToken`).
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
 (`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
 It reads `syntax_nodes` when the parse stage stored the blob's nodes (`stored` is true),
-else parses the file now; the two answers are the same node for node. A file with syntax
+else parses the file now; the two answers are the same node for node. A file over
+`lake.parse.max_bytes`, or with more than 300,000 nodes, is refused with `FailedPrecondition`. The gateway reads or parses one tree
+at a time and keeps trees that are not large; a call that gets no turn in 30 seconds is
+answered `ResourceExhausted`. A file with syntax
 errors still has a tree, with `status` `syntax_error` and the first error.
 
 The bytes of a file are not in `GetFile`; its `raw_url` points at the raw surface:
@@ -629,7 +632,7 @@ protocol:
     deny: ["orders.OrderService.Purge"]
 
   streams:                      # how much of a stream MCP, JSON-RPC and GraphQL collect
-    max_items: 100
+    max_items: 100              # and at most 32 MB, for all calls of a batch together; GraphQL 8 MB, 50 calls
     timeout: 10s
 
   surfaces:                     # turn one off, or move it

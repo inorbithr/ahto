@@ -390,7 +390,7 @@ func outputSchema(rpc *transcode.Rpc) map[string]any {
 		return map[string]any{"type": "object", "properties": map[string]any{
 			"items":     map[string]any{"type": "array", "items": out},
 			"truncated": map[string]any{"type": "boolean"},
-			"reason":    map[string]any{"type": "string", "description": `Why the stream was cut: "max_items" or "timeout".`},
+			"reason":    map[string]any{"type": "string", "description": `Why the stream was cut: "max_items", "max_bytes" or "timeout".`},
 		}}
 	}
 	return mcpRowsSchema(rpc.Method.Output(), out)

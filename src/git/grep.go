@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // GrepLine is a line `git grep` found: the path in the commit's tree, the line number
@@ -70,7 +71,7 @@ func (r *Runner) Grep(ctx context.Context, gitDir string, commit OID, words []st
 		if len(out) == max {
 			return errGrepFull
 		}
-		out = append(out, GrepLine{Path: string(path[len(prefix):]), Line: n, Text: string(bytes.TrimSuffix(text, []byte{'\r'}))})
+		out = append(out, GrepLine{Path: string(path[len(prefix):]), Line: n, Text: LineText(bytes.TrimSuffix(text, []byte{'\r'}), words)})
 		return nil
 	}, args...)
 	switch {
@@ -80,6 +81,48 @@ func (r *Runner) Grep(ctx context.Context, gitDir string, commit OID, words []st
 		return nil, false, nil
 	}
 	return out, false, err
+}
+
+// lineText is the most bytes of a line that a hit keeps: an answer shows a few hundred characters of it.
+const lineText = 8 << 10
+
+// LineText is the text a hit keeps of a line: all of it, or of a longer one lineText bytes around the first of words
+// (with a line feed between the alternatives of one, as Grep takes them), ignoring ASCII case.
+func LineText(line []byte, words []string) string {
+	if len(line) <= lineText {
+		return string(line)
+	}
+	low, first := asciiLower(line), len(line)
+	for _, w := range words {
+		for alt := range strings.SplitSeq(w, "\n") {
+			if i := bytes.Index(low[:first], asciiLower([]byte(alt))); i >= 0 {
+				first = i // a word that starts before it and ends after it starts within the bytes kept in front
+			}
+		}
+	}
+	if first == len(line) {
+		first = 0
+	}
+	from := max(0, min(first-lineText/4, len(line)-lineText))
+	to := from + lineText
+	for from > 0 && from < to && !utf8.RuneStart(line[from]) {
+		from++
+	}
+	for to < len(line) && to > from && !utf8.RuneStart(line[to]) {
+		to--
+	}
+	return string(line[from:to])
+}
+
+func asciiLower(b []byte) []byte {
+	out := make([]byte, len(b))
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		out[i] = c
+	}
+	return out
 }
 
 // lineNumber is the line number git grep printed, if it is one.

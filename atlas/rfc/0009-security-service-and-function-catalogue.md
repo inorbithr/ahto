@@ -285,7 +285,7 @@ Built in step D (2026-11-25): code findings and `StreamFindings`.
     files and files above 1 MiB. A finding in a test file (`filerole.Test`) is low: a fixture,
     not a leak. Vendor and test come from `src/filerole`, the same rules the lake's `role`
     column uses.
-  - Bounds: 1 MiB per file, 200,000 files, 2 GiB in all; `truncated` says a bound stopped the
+  - Bounds: 1 MiB per file, 200,000 files, 2 GiB in all, and 50,000 listed findings (2026-12-31); `truncated` says a bound stopped the
     scan. At most 50 hits per file.
   - The scan result is cached per repository and commit beside the analysis, and dropped when
     the lake's manifest changes. A stream of a cached scan replays the kept findings.

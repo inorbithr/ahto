@@ -606,7 +606,7 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 		workers, rule = small, "small run"
 	}
 	log.Info().Int("workers", workers).Int("procs", runtime.GOMAXPROCS(0)).Uint64("host_memory", lake.HostMemory()).
-		Int64("go_memory_limit", rtdebug.SetMemoryLimit(-1)).Str("chosen_by", rule).Int("source_files", len(todo)).
+		Int64("go_memory_limit", rtdebug.SetMemoryLimit(-1)).Bool("gives_trees_back", GivesBack()).Str("chosen_by", rule).Int("source_files", len(todo)).
 		Msg("parse: workers")
 	jobs := make(chan job, 4*workers)
 	inFlight := newBudget(set.MaxBytes)
@@ -844,6 +844,14 @@ type tables struct {
 	calls    locked[lake.CallRow]
 	comments locked[lake.CommentRow]
 	syntax   locked[lake.SyntaxNodeRow]
+	all      []tableShard // of all of them
+}
+
+// tableShard is a shard of any table.
+type tableShard interface {
+	text() int64
+	end(least int64) error
+	close() error
 }
 
 func newTables(l *lake.Lake, r *lake.Run, workers int) *tables {
@@ -851,13 +859,13 @@ func newTables(l *lake.Lake, r *lake.Run, workers int) *tables {
 	// tables one per four.
 	nodes, small := max(1, (workers+1)/2), max(1, (workers+3)/4)
 	t := &tables{}
-	t.status.open(l, r, lake.TableParseStatus, small)
-	t.symbols.open(l, r, lake.TableSymbols, small)
-	t.imports.open(l, r, lake.TableImports, small)
-	t.refs.open(l, r, lake.TableSymbolRefs, small)
-	t.calls.open(l, r, lake.TableCalls, small)
-	t.comments.open(l, r, lake.TableComments, small)
-	t.syntax.open(l, r, lake.TableSyntaxNodes, nodes)
+	t.all = append(t.all, t.status.open(l, r, lake.TableParseStatus, small)...)
+	t.all = append(t.all, t.symbols.open(l, r, lake.TableSymbols, small)...)
+	t.all = append(t.all, t.imports.open(l, r, lake.TableImports, small)...)
+	t.all = append(t.all, t.refs.open(l, r, lake.TableSymbolRefs, small)...)
+	t.all = append(t.all, t.calls.open(l, r, lake.TableCalls, small)...)
+	t.all = append(t.all, t.comments.open(l, r, lake.TableComments, small)...)
+	t.all = append(t.all, t.syntax.open(l, r, lake.TableSyntaxNodes, nodes)...)
 	return t
 }
 
@@ -865,21 +873,38 @@ func newTables(l *lake.Lake, r *lake.Run, workers int) *tables {
 // what its writer still buffers; one after another they left the other cores idle for
 // 0.25 to 0.35 s at the end of each runOnce on tokio (8 cores, 2026-11-30).
 func (t *tables) close() error {
-	var fns []func() error
-	fns = t.status.closers(fns)
-	fns = t.symbols.closers(fns)
-	fns = t.imports.closers(fns)
-	fns = t.refs.closers(fns)
-	fns = t.calls.closers(fns)
-	fns = t.comments.closers(fns)
-	fns = t.syntax.closers(fns)
-	errs := make([]error, len(fns))
+	errs := make([]error, len(t.all))
 	var wg sync.WaitGroup
-	for i, f := range fns {
-		wg.Go(func() { errs[i] = f() })
+	for i, s := range t.all {
+		wg.Go(func() { errs[i] = s.close() })
 	}
 	wg.Wait()
 	return errors.Join(errs...)
+}
+
+// mostRunText is how much text the open files of all tables of a run hold together before those with leastText or more of it
+// are ended. With six workers kubernetes had 31 MB at most, linux 29 and node 24. Elasticsearch had 52: it gets 36 files
+// instead of 22, in the same time (2026-12-31).
+var mostRunText int64 = 48 << 20
+
+const leastText = 1 << 20
+
+// trim ends the files that hold much text once all hold mostRunText. It waits for none: the worker that writes to one
+// trims after it.
+func (t *tables) trim() error {
+	all := int64(0)
+	for _, s := range t.all {
+		all += s.text()
+	}
+	if all < mostRunText {
+		return nil
+	}
+	for _, s := range t.all {
+		if err := s.end(leastText); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // locked is one table's writers, which every worker shares. Each shard is its own
@@ -895,19 +920,25 @@ type shard[T any] struct {
 	w  *lake.TableWriter[T]
 }
 
-func (l *locked[T]) open(lk *lake.Lake, r *lake.Run, table string, n int) {
+func (l *locked[T]) open(lk *lake.Lake, r *lake.Run, table string, n int) (all []tableShard) {
 	l.shards = make([]*shard[T], n)
 	for i := range l.shards {
 		l.shards[i] = &shard[T]{w: lake.NewTableWriter[T](lk, r, table)}
+		all = append(all, l.shards[i])
 	}
+	return all
 }
 
-// closers appends each shard's Close to fns.
-func (l *locked[T]) closers(fns []func() error) []func() error {
-	for _, s := range l.shards {
-		fns = append(fns, s.w.Close)
+func (s *shard[T]) text() int64  { return s.w.Text() }
+func (s *shard[T]) close() error { return s.w.Close() }
+
+// end ends the shard's file when it holds least bytes of text and no worker writes to it.
+func (s *shard[T]) end(least int64) error {
+	if s.w.Text() < least || !s.mu.TryLock() {
+		return nil
 	}
-	return fns
+	defer s.mu.Unlock()
+	return s.w.End()
 }
 
 // write appends one blob's rows as a group: in one file and in their order. It takes the
@@ -1045,7 +1076,7 @@ func (w *worker) write(blob string, res *Result) error {
 		}
 		w.stats.Rows[lake.TableSyntaxNodes] += int64(len(res.Nodes))
 	}
-	return nil
+	return w.out.trim()
 }
 
 // nodeChunk is the rows of syntax_nodes a worker makes at a time.

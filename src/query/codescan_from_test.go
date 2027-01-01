@@ -154,6 +154,43 @@ func TestCodeFilesHoldNoRoomForVendoredFiles(t *testing.T) {
 	}
 }
 
+// TestScanCodeStopsAtItsFindings checks that a scan of many files full of findings ends soon after the most it lists, and says so:
+// the repository then needs attention and has no A.
+func TestScanCodeStopsAtItsFindings(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.py", strings.Repeat("eval(a)\n", 50), "first")
+	blob := gittest.Git(t, w, "rev-parse", "HEAD:a.py")
+	var index strings.Builder
+	for i := range 2 * query.MaxCodeFindings / 50 {
+		index.WriteString("100644 " + blob + "\tp/" + strconv.Itoa(i) + ".py\n")
+	}
+	cmd := exec.CommandContext(t.Context(), "git", "-C", w, "update-index", "--index-info")
+	cmd.Stdin = strings.NewReader(index.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	gittest.Git(t, w, "commit", "-qm", "many")
+	r, _, _ := scanLake(t, w)
+	cs, err := r.ScanCode(t.Context(), git.OID(gittest.Git(t, w, "rev-parse", "HEAD")),
+		func(git.OID) ([]byte, error) { return []byte(strings.Repeat("eval(a)\n", 50)), nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(cs.Findings); !cs.Truncated || n < query.MaxCodeFindings || n > query.MaxCodeFindings*5/4 {
+		t.Errorf("%d findings, truncated %v; want about %d and true", n, cs.Truncated, query.MaxCodeFindings)
+	}
+	a, facts := (&query.Analysis{}).WithCode(cs), query.PostureFacts{Feeds: query.FeedSynced}
+	p := query.PostureOf(a, facts)
+	if p.Grade != "unknown" || !strings.Contains(p.Reason, "stopped at its bound") || p.Status != query.StatusNeedsAttention || p.Driver != query.CheckCode {
+		t.Errorf("a scan that was cut: grade %s, %s, %s by %s", p.Grade, p.Reason, p.Status, p.Driver)
+	}
+	cs.Truncated = false
+	whole := query.PostureOf(a, facts)
+	if whole.Grade != "A" || !reflect.DeepEqual(whole.Checks[0], p.Checks[0]) {
+		t.Errorf("the same scan, whole: grade %s, %s, %+v; want A and %+v", whole.Grade, whole.Reason, whole.Checks[0], p.Checks[0])
+	}
+}
+
 // TestScanCodeFrom checks that a scan that starts from the files of another commit answers as one
 // that reads every file, over what a head can do: edit, rename, delete, a file that turns binary or
 // too big, a test that names a key of its folder, a changed review note, a move back to an older

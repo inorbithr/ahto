@@ -244,7 +244,7 @@ func analyse(ctx context.Context, cmd *ucli.Command, f func(*scope, *query.Analy
 		return err
 	}
 	read := func(oid git.OID) ([]byte, error) { return s.blob(ctx, string(oid)) }
-	a, err := s.repo.Analyse(ctx, commit, read)
+	a, err := s.repo.Analyse(ctx, commit, func(oid git.OID, most int64) ([]byte, error) { return s.blobUpTo(ctx, oid, most) })
 	if err != nil {
 		return err
 	}

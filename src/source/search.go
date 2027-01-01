@@ -125,6 +125,74 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		return nil, err
 	}
 	words, readAs := query.SearchWords(req.GetText())
+	tr := &callTrace{method: "Search", start: time.Now(), search: &searchTimings{Kind: map[sourcev1.SearchKind]time.Duration{}}}
+	defer tr.log(s)
+	once := func(turn *grepTurn) (*sourcev1.SearchResponse, error) {
+		return s.searchOnce(ctx, req, tr, words, readAs, path, kinds, limit, budget, turn)
+	}
+	out, err := once(nil)
+	if !errors.Is(err, errGrepTurn) {
+		return out, err
+	}
+	timed := req.GetTimeout() != nil
+	turn, err := s.waitGrep(ctx, timed, budget)
+	if errors.Is(err, errGrepBusy) && (timed || len(kinds) > 1) { // the other kinds need no turn, and the code is partial
+		turn, err = &grepTurn{done: func() {}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer turn.done()
+	return once(turn) // from the state of now: the index may be there by now, and is used then
+}
+
+// errGrepTurn says that a search needs git grep and has no turn for it.
+var errGrepTurn = errors.New("source: the search needs a turn for git grep")
+
+// grepTurn is one search's place among those that run git grep (Server.greps), which it holds until done. Its repositories
+// take the turn one after the other until its end: what is left then is partial. With the zero until the search got no
+// place, and its code is partial at once.
+type grepTurn struct {
+	each  time.Duration // of a caller that gave a timeout, else 0
+	until time.Time
+	done  func()
+}
+
+// start makes the turn of a caller that gave a timeout no longer than searchWorkers of its n repositories at once would take.
+func (t *grepTurn) start(n int) {
+	if t.each > 0 {
+		if u := time.Now().Add(t.each * time.Duration((n+searchWorkers-1)/searchWorkers)); u.Before(t.until) {
+			t.until = u
+		}
+	}
+}
+
+// waitGrep waits for a turn, else it answers errGrepBusy. The search holds no state and no other place meanwhile. A caller
+// that gave a timeout, as the web app does while someone types, waits no longer than that. The place is free again after
+// grepMaxBudget at the latest, whatever the search does until then.
+func (s *Server) waitGrep(ctx context.Context, timed bool, budget time.Duration) (*grepTurn, error) {
+	turn, wait := &grepTurn{}, s.placeWait
+	if timed {
+		turn.each, wait = budget, budget
+	}
+	err := takePlace(ctx, s.greps, wait)
+	if errors.Is(err, errBusy) {
+		err = errGrepBusy
+	}
+	if err != nil {
+		return nil, err
+	}
+	free := sync.OnceFunc(func() { <-s.greps })
+	turn.until = time.Now().Add(grepMaxBudget)
+	end := time.AfterFunc(grepMaxBudget, free)
+	turn.done = func() { end.Stop(); free() }
+	return turn, nil
+}
+
+// searchOnce is Search from one state. With no turn it ends with errGrepTurn before it searches anything, when the code of
+// a repository is not in an index that answers.
+func (s *Server) searchOnce(ctx context.Context, req *sourcev1.SearchRequest, tr *callTrace, words []string, readAs string, path string,
+	kinds []sourcev1.SearchKind, limit int, budget time.Duration, turn *grepTurn) (*sourcev1.SearchResponse, error) {
 	empty := func() *sourcev1.SearchResponse {
 		out := &sourcev1.SearchResponse{}
 		for _, k := range kinds {
@@ -132,10 +200,9 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		}
 		return out
 	}
-	tr := &callTrace{method: "Search", start: time.Now(), search: &searchTimings{Kind: map[sourcev1.SearchKind]time.Duration{}}}
-	defer tr.log(s)
+	t0 := time.Now()
 	st, release, err := s.acquire(ctx)
-	tr.acquire = time.Since(tr.start)
+	tr.acquire += time.Since(t0)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +243,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		return v.(*sourcev1.SearchResponse), nil
 	}
 	tr.search.Repos = len(repos)
-	parts, err := s.searchParts(ctx, st, repos, rev, words, path, kinds, limit, budget, tr.search)
+	parts, err := s.searchParts(ctx, st, repos, rev, words, path, kinds, limit, budget, turn, tr.search)
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +310,8 @@ type part struct {
 	hits        []found
 	err         error
 	took        time.Duration // how long searchPart ran, once it had a worker
+	code        *codeIndex    // that answers the code kind; let go of when it is read, as the cache may have dropped it
+	grep        bool          // the code kind needs git grep
 }
 
 // searchParts runs every kind in every repository at once, at most searchWorkers at a
@@ -251,7 +320,7 @@ type part struct {
 // search at instead of the head; it is given with one repository only. A repository whose
 // commit does not have path is left out, and a search whose repositories all lack it is
 // NotFound.
-func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, rev string, words []string, path string, kinds []sourcev1.SearchKind, limit int, budget time.Duration, tm *searchTimings) ([]part, error) {
+func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, rev string, words []string, path string, kinds []sourcev1.SearchKind, limit int, budget time.Duration, turn *grepTurn, tm *searchTimings) ([]part, error) {
 	m := newCodeMatcher(words)
 	t0 := time.Now()
 	parts := make([]part, 0, len(repos)*len(kinds))
@@ -260,6 +329,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 	// grep, since building an index for one question's commit costs more than it saves.
 	atHead := make([]bool, len(repos))
 	failed := map[int]error{}
+	greps := 0 // the repositories that need git grep
 	// One batch for every head; a repository it leaves out is resolved by Head below,
 	// which says why it fails.
 	_ = st.engine.ResolveHeads(ctx, repos)
@@ -277,20 +347,49 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 		}
 		heads[i], atHead[i] = at, at == head
 		for _, kind := range kinds {
-			parts = append(parts, part{kind: kind, repo: i})
+			p := part{kind: kind, repo: i}
+			if kind == sourcev1.SearchKind_SEARCH_KIND_CODE {
+				if atHead[i] {
+					p.code, _ = s.codeIndex(ctx, st, r, at, false) // starts it for the next call when there is none
+				}
+				if p.grep = !p.code.answers(words); p.grep {
+					greps++
+					p.code = nil // it waits for the turn of the others
+				}
+			}
+			parts = append(parts, p)
 		}
 	}
 	tm.Head = time.Since(t0)
+	if greps > 0 && turn == nil {
+		return nil, errGrepTurn
+	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, searchWorkers)
+	run := func(p *part) {
+		t := time.Now()
+		defer func() { p.took = time.Since(t) }()
+		p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], atHead[p.repo], words, path, m, limit, budget, turn, p)
+	}
+	if turn != nil {
+		turn.start(greps)
+		wg.Go(func() { // one git grep after the other, and the place is free before the other kinds are done
+			defer turn.done()
+			for i := range parts {
+				if parts[i].grep {
+					run(&parts[i])
+				}
+			}
+		})
+	}
 	for i := range parts {
+		if parts[i].grep {
+			continue
+		}
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			p := &parts[i]
-			t := time.Now()
-			defer func() { p.took = time.Since(t) }()
-			p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], atHead[p.repo], words, path, m, limit, budget, p)
+			run(&parts[i])
 		})
 	}
 	wg.Wait()
@@ -347,7 +446,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 
 // searchPart fills p with what p.kind finds in r at head, the default branch head when
 // atHead, else the commit the search named.
-func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head git.OID, atHead bool, words []string, path string, m *codeMatcher, limit int, budget time.Duration, p *part) error {
+func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head git.OID, atHead bool, words []string, path string, m *codeMatcher, limit int, budget time.Duration, turn *grepTurn, p *part) error {
 	hide := s.public.Load()
 	name, commit := r.Row.DisplayName, string(head)
 	add := func(rank int, pos int64, hit *sourcev1.SearchHit) {
@@ -414,7 +513,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 				Name: hidden(h.Name, hide), Commits: h.Commits, LastTime: unixTime(h.LastTS), Profile: profileOf(h.Name, h.Noreply, h.Account)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_CODE:
-		lines, more, short, err := s.grep(ctx, st, r, head, atHead, words, path, budget)
+		lines, more, short, err := s.grep(ctx, st, r, head, p, words, path, budget, turn)
 		if err != nil {
 			return err
 		}
@@ -464,23 +563,22 @@ func (s *Server) searchPeople(ctx context.Context, r *query.Repo, x *query.Searc
 	return hits, total, nil
 }
 
-// grep finds the lines of r at commit head, at or under path, that hold every word: when indexed (head is the
-// default branch head) from the code index once it is built (codeindex.go), else by git
-// grep on r's mirror within budget, starting the index for the next call when indexed.
+// grep finds the lines of r at commit head, at or under path, that hold every word: from the code index of p (codeindex.go)
+// when that answers, else by git grep on r's mirror within budget, in the search's turn.
 // more says there are more lines than it returned; short says that is because the budget
 // ran out.
-func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, indexed bool, words []string, path string, budget time.Duration) (lines []git.GrepLine, more, short bool, err error) {
-	var x *codeIndex
-	if indexed {
-		x, _ = s.codeIndex(ctx, st, r, head, false)
-	}
-	if x != nil {
-		if lines, more, ok := x.grep(ctx, words, path, grepLines); ok {
-			if ctx.Err() != nil {
-				return nil, false, false, ctx.Err()
-			}
-			return lines, more, false, nil
+func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, p *part, words []string, path string, budget time.Duration, turn *grepTurn) (lines []git.GrepLine, more, short bool, err error) {
+	if !p.grep {
+		x := p.code
+		p.code = nil
+		lines, more, _ = x.grep(ctx, words, path, grepLines)
+		if ctx.Err() != nil {
+			return nil, false, false, ctx.Err()
 		}
+		return lines, more, false, nil
+	}
+	if budget = min(budget, time.Until(turn.until)); budget <= 0 {
+		return nil, true, true, nil
 	}
 	dir, err := st.engine.MirrorDir(r.Row.RepoID)
 	if err != nil {
@@ -538,12 +636,18 @@ func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
 	var ranges [][2]int
 	first := -1 // byte offset of the first match
 	for _, w := range m.Words {
+		at, points := 0, 0 // the code points before byte at: counted on from match to match, never from the start again
+		upTo := func(i int) int {
+			points += utf8.RuneCountInString(text[at:i])
+			at = i
+			return points
+		}
 		for p := 0; p < len(text); {
 			if e := query.FoldAt(text, p, w); e >= 0 {
 				if first < 0 || p < first {
 					first = p
 				}
-				ranges = append(ranges, [2]int{utf8.RuneCountInString(text[:p]), utf8.RuneCountInString(text[:e])})
+				ranges = append(ranges, [2]int{upTo(p), upTo(e)})
 				p = e
 				continue
 			}

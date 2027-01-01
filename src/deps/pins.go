@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	toml "github.com/pelletier/go-toml/v2"
 )
 
 // Pins are the tools a repository uses outside its package manifests: the actions its
@@ -100,7 +98,7 @@ func parseMise(data []byte) ([]Dependency, error) {
 	var f struct {
 		Tools map[string]any `toml:"tools"`
 	}
-	if err := toml.Unmarshal(data, &f); err != nil {
+	if err := ReadTOML(data, &f); err != nil {
 		return nil, err
 	}
 	var out []Dependency
@@ -114,17 +112,21 @@ func parseMise(data []byte) ([]Dependency, error) {
 }
 
 func miseVersion(v any) string {
-	switch t := v.(type) {
-	case string:
-		return t
-	case []any:
-		if len(t) > 0 {
-			return miseVersion(t[0])
+	for {
+		switch t := v.(type) {
+		case string:
+			return t
+		case []any:
+			if len(t) == 0 {
+				return ""
+			}
+			v = t[0]
+		case map[string]any:
+			v = t["version"]
+		default:
+			return ""
 		}
-	case map[string]any:
-		return miseVersion(t["version"])
 	}
-	return ""
 }
 
 // IsVersion says whether s reads as a version (v1, 1.2.3, v4.2.1-rc.1), not a branch,

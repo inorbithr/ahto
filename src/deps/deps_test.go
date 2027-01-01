@@ -10,6 +10,8 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // got renders dependencies as "name@version" with a "*" for direct ones and a "~" for
@@ -412,6 +414,31 @@ func TestParseOddEntries(t *testing.T) {
 	ds, err := Parse("pnpm-lock.yaml", []byte(lock), nil)
 	if err != nil || len(ds) != 2 || !ds[0].Direct || !ds[1].Direct {
 		t.Errorf("names with an underscore: %+v, %v", ds, err)
+	}
+}
+
+// A project file with tables nested deeper than any project has is not read, and says so; the lock file beside it is.
+func TestParseDeepTables(t *testing.T) {
+	if !testwait.SmallStack(t, 32<<20) {
+		return
+	}
+	const lock = "[[package]]\nname = \"a\"\nversion = \"1.0.0\"\n"
+	for _, n := range []int{900, 1100, 400000} {
+		key := strings.Repeat("a.", n) + "a"
+		for _, deep := range []string{key + " = 1\n", "[" + key + "]\n", "[[" + key + "]]\n"} {
+			ds, err := Parse("poetry.lock", []byte(lock), func(name string) []byte {
+				if name == "pyproject.toml" {
+					return []byte("[project]\ndependencies = [\"a\"]\n" + deep)
+				}
+				return nil
+			})
+			if err != nil || len(ds) != 1 || ds[0].Name != "a" || ds[0].Direct != (n < 1000) {
+				t.Errorf("%d tables: %+v, %v", n, ds, err)
+			}
+		}
+		if ds, err := parseMise([]byte("[tools]\na." + strings.Repeat("version.", n) + "version = \"1\"\n")); (err == nil) != (n < 1000) || err == nil && (len(ds) != 1 || ds[0].Version != "1") {
+			t.Errorf("mise.toml, %d tables: %+v, %v", n, ds, err)
+		}
 	}
 }
 

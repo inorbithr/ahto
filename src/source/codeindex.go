@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -29,6 +31,13 @@ const codeIndexEntries = 256
 // binarySniff is how many leading bytes decide that a blob is binary, as git does
 // (buffer_is_binary): a NUL among them.
 const binarySniff = 8000
+
+// lowered is the budget of bytes for the copies of files over freeRead that searches make (codeIndex.grep).
+// A larger file takes all of it. Variables for the test.
+var (
+	lowerBytes int64 = wholeBytes
+	lowered          = semaphore.NewWeighted(lowerBytes)
+)
 
 // errIndexTooBig stops a build whose text outgrows the search memory.
 var errIndexTooBig = errors.New("code index: the head's text is larger than search_memory")
@@ -119,7 +128,7 @@ func (ib *indexBuilder) bloom(b []byte) []uint64 {
 
 // buildCodeIndex reads the text files of commit in the mirror at dir. It skips what git
 // grep -I skips: symlinks, submodules, and blobs with a NUL in their first 8,000 bytes. A head whose
-// text passes limit bytes is a tooBig index.
+// text passes limit bytes, or has one file much too large for it, is a tooBig index.
 func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit git.OID, limit int64, reserve func(int64) bool) (*codeIndex, error) {
 	type entry struct {
 		path string
@@ -167,25 +176,57 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 			}
 		}
 	}
-	isBlob := func(info git.ObjectInfo) bool { return info.Type == "blob" }
+	// A blob is held beside the text while it is copied, so one file may take an eighth of the limit, or 16 MB of a small
+	// one: 96 MB with the default search memory. The largest text of the Linux kernel has 23.
+	most := min(limit, max(limit/8, 16<<20))
+	isBlob := func(info git.ObjectInfo) bool { return info.Type == "blob" && (limit <= 0 || info.Size <= most) }
 	x := &codeIndex{}
 	// The sizes are known before the bodies are read (git cat-file reports them), so the text
 	// is allocated once at its largest size, not grown by append, which holds the old and the
 	// new array together while it copies (#1088). Binary blobs are counted too (they are known
 	// only when read), so the text may end shorter and is then copied once to its size. The
-	// sum is capped at the limit and is not asked of reserve: a repository of assets would
-	// evict other indexes for room its text never takes. Each blob asks for the text it keeps.
+	// sum is not asked of reserve: a repository of assets would evict other indexes for room
+	// its text never takes. Each blob asks for the text it keeps.
 	var want int64
+	var large []git.OID // blobs over that size: only the start is read
 	if err := stream.Each(ctx, ids(), func(info git.ObjectInfo) bool {
 		if isBlob(info) {
 			want += info.Size
+		} else if info.Type == "blob" {
+			large = append(large, info.OID)
 		}
 		return false
 	}, func(git.ObjectInfo, []byte) error { return nil }); err != nil {
 		return nil, err
 	}
-	if limit > 0 {
-		want = min(want, limit)
+	for _, id := range large {
+		b, err := stream.Head(ctx, id, binarySniff)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.IndexByte(b, 0) < 0 {
+			return &codeIndex{tooBig: true}, nil
+		}
+	}
+	// Blobs that are over the limit together may still hold little text. Their text is counted first, and nothing of it is held:
+	// an index that does not fit then never takes the memory of one that does. The price is a second read of such a head.
+	if limit > 0 && want > limit {
+		want = 0
+		err := stream.Each(ctx, ids(), isBlob, func(_ git.ObjectInfo, b []byte) error {
+			if bytes.IndexByte(b[:min(len(b), binarySniff)], 0) < 0 {
+				want += int64(len(b))
+			}
+			if want > limit {
+				return errIndexTooBig
+			}
+			return nil
+		})
+		if errors.Is(err, errIndexTooBig) {
+			return &codeIndex{tooBig: true}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	if want > 0 {
 		x.text = make([]byte, 0, want)
@@ -311,6 +352,21 @@ func nextOf(low []byte, at int, keys [][]byte, next []int) int {
 	return best
 }
 
+// answers is whether grep answers these words as git grep does; there may be no index yet (nil), or none that fits.
+func (x *codeIndex) answers(words []string) bool {
+	if x == nil || x.tooBig {
+		return false
+	}
+	for _, w := range words {
+		for a := range strings.SplitSeq(w, query.Alt) {
+			if _, ok := lowerWord(a); !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // grep finds the lines that hold every word (one of its alternatives, see query.Alt),
 // ignoring ASCII case, in the files at or under path, in path and line order: the first max
 // of them, and whether there are more. ok is false when the index cannot answer the same as
@@ -376,6 +432,13 @@ files:
 			return lines, true, true
 		}
 		orig := x.text[f.off : f.off+f.size]
+		copied := min(int64(f.size), lowerBytes)
+		if f.size > freeRead { // large copies share a budget over all callers, and are not kept for the next file
+			if lowered.Acquire(ctx, copied) != nil {
+				return lines, true, true
+			}
+			low = make([]byte, 0, f.size)
+		}
 		low = append(low[:0], orig...)
 		for i, c := range low {
 			low[i] = lowerASCII[c]
@@ -407,11 +470,18 @@ files:
 				line += bytes.Count(low[from:start], []byte{'\n'})
 				from = start
 				if len(lines) == max {
+					if f.size > freeRead {
+						lowered.Release(copied)
+					}
 					return lines, true, true
 				}
-				lines = append(lines, git.GrepLine{Path: f.path, Line: line, Text: string(bytes.TrimSuffix(orig[start:end], []byte{'\r'}))})
+				lines = append(lines, git.GrepLine{Path: f.path, Line: line, Text: git.LineText(bytes.TrimSuffix(orig[start:end], []byte{'\r'}), words)})
 			}
 			at = end + 1
+		}
+		if f.size > freeRead {
+			lowered.Release(copied)
+			low = nil
 		}
 	}
 	return lines, false, true

@@ -2,9 +2,11 @@ package source
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -154,12 +156,15 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 				return nil
 			}
 			t := time.Now()
-			b, err := s.blob(ctx, req.GetRepo(), git.OID(e.OID))
+			b, done, err := s.wholeFile(ctx, req.GetRepo(), git.OID(e.OID), s.reads, s.placeWait)
 			tr.blob = time.Since(t)
 			if err != nil {
 				return err
 			}
-			data = b
+			defer done()
+			if len(b) <= freeRead { // a larger one is read again below: it is not held while the entry is answered
+				data = b
+			}
 			if _, binary, total, _ := fileText(b, start, end, nil); !binary && int32(start) > total {
 				return status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, total)
 			}
@@ -177,9 +182,11 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 	}
 	if data == nil { // the gate read it when this call computed the answer
 		t := time.Now()
-		if data, err = s.blob(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid())); err != nil {
+		var done func()
+		if data, done, err = s.wholeFile(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid()), s.reads, s.placeWait); err != nil {
 			return nil, err
 		}
+		defer done()
 		tr.blob = time.Since(t)
 	}
 	out = proto.CloneOf(out) // the cached answer is shared
@@ -189,7 +196,7 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
 	}
 	if !out.GetBinary() {
-		out.Manifest = s.manifestCounts(ctx, req, out.GetCommit(), data)
+		out.Manifest = s.manifestCounts(ctx, req, out.GetCommit(), out.GetEntry().GetOid(), data)
 	}
 	return out, nil
 }
@@ -239,31 +246,71 @@ func oneHolder(st *state, name string, ids []string, err error, what string) (st
 		what, len(ids), strings.Join(names, ", "))
 }
 
+// keptCounts is manifestCounts' answer for one blob, with the project files its reader asked for.
+type keptCounts struct {
+	siblings [][2]string // name and what sibling below says of it
+	counts   *sourcev1.ManifestCounts
+}
+
 // manifestCounts counts the packages a manifest pins, with the parser ListDependencies
-// uses; nil when the file is not one ahto reads or does not parse. A model that counted a go.mod's
+// uses; nil when the file is not one ahto reads, is over the limit of its kind or does not parse. A model that counted a go.mod's
 // requires by eye got 22 for 21 in the history benchmark (Study 0009).
-func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileRequest, commit string, data []byte) *sourcev1.ManifestCounts {
+//
+// A blob is counted once for the same project files beside it, in one of the places for manifests. The text never waits
+// for a place: with none free the answer has no counts.
+func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileRequest, commit, oid string, data []byte) *sourcev1.ManifestCounts {
 	p := req.GetPath()
 	eco, ok := deps.Kind(p)
-	if !ok {
+	if !ok || int64(len(data)) > deps.MaxBytes(p) {
 		return nil
 	}
-	sib := func(name string) []byte { // a lockfile reads its project file to tell direct packages
+	const failed = "failed"
+	sibling := func(name string) string { // the blob id, "" when there is no such file, or failed
 		f, err := s.file(ctx, &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: commit, Path: path.Join(path.Dir(p), name)}, nil, nil, true)
-		if err != nil || f.GetRawUrl() == "" {
-			return nil
+		switch {
+		case status.Code(err) == codes.NotFound || err == nil && f.GetRawUrl() == "":
+			return ""
+		case err != nil:
+			return failed
 		}
-		b, err := s.blob(ctx, req.GetRepo(), git.OID(f.GetEntry().GetOid()))
-		if err != nil {
+		return f.GetEntry().GetOid()
+	}
+	key := "ManifestCounts\x00" + path.Base(p) + "\x00" + oid
+	if v, ok := s.kept.get(key); ok {
+		k := v.(*keptCounts)
+		if !slices.ContainsFunc(k.siblings, func(b [2]string) bool { return sibling(b[0]) != b[1] }) {
+			return k.counts
+		}
+	}
+	if takePlace(ctx, s.manifests, 0) != nil {
+		return nil
+	}
+	defer func() { <-s.manifests }()
+	k, whole, unread := &keptCounts{}, true, false
+	direct, indirect, err := deps.Counts(p, data, func(name string) []byte { // a lockfile reads its project file to tell direct packages
+		id := sibling(name)
+		k.siblings = append(k.siblings, [2]string{name, id})
+		switch id {
+		case "":
 			return nil
+		case failed:
+			whole, unread = false, true
+			return deps.Unread
+		}
+		b, err := s.blobUpTo(ctx, req.GetRepo(), git.OID(id), deps.MaxBytes(name))
+		if err != nil {
+			whole, unread = whole && errors.As(err, new(*git.TooLargeError)), true
+			return deps.Unread
 		}
 		return b
+	})
+	if err == nil && !unread { // without the project file some lock files do not say which packages are direct
+		k.counts = &sourcev1.ManifestCounts{Ecosystem: eco, Direct: int32(direct), Indirect: int32(indirect)} //nolint:gosec // a manifest's lines
 	}
-	direct, indirect, err := deps.Counts(p, data, sib)
-	if err != nil {
-		return nil
+	if whole && ctx.Err() == nil {
+		s.kept.add(key, k)
 	}
-	return &sourcev1.ManifestCounts{Ecosystem: eco, Direct: int32(direct), Indirect: int32(indirect)} //nolint:gosec // a manifest's lines
+	return k.counts
 }
 
 // file is the entry of a file with its owners and co-changes. What it answers depends on the
