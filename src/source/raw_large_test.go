@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,55 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git/gittest"
 )
+
+// TestHugeFileIsRefused: a file over mostWhole is refused with its size wherever a caller would read it whole, without a turn and
+// without waiting for one. What ahto says of the file stays, and a file of just that size is read.
+func TestHugeFileIsRefused(t *testing.T) {
+	t.Parallel()
+	w := gittest.Init(t)
+	const line = "a line of text\n"
+	size := int64(len(line) * (2 * freeRead / len(line)))
+	gittest.Commit(t, w, "huge.txt", strings.Repeat(line, int(size)/len(line)), "huge")
+	gittest.Git(t, w, "tag", "v1")
+	f := serve(t, w)
+	srv := f.srv
+	srv.placeWait = time.Minute
+	srv.mostWhole = size - 1
+	oid := gittest.Git(t, w, "rev-parse", "HEAD:huge.txt")
+	entry, err := srv.GetFile(t.Context(), &sourcev1.GetFileRequest{Path: "huge.txt"})
+	if err != nil || entry.GetEntry().GetSize() != size || entry.GetRawUrl() == "" {
+		t.Fatalf("the file without its text: %v, %v", entry, err)
+	}
+	read := func() map[string]error {
+		_, whole := srv.GetFile(t.Context(), &sourcev1.GetFileRequest{Path: "huge.txt", Content: true})
+		_, lines := srv.GetFile(t.Context(), &sourcev1.GetFileRequest{Path: "huge.txt", StartLine: 3, EndLine: 4})
+		_, match := srv.GetFile(t.Context(), &sourcev1.GetFileRequest{Path: "huge.txt", Match: "text"})
+		_, blob := srv.FunctionBlobs().ReadBlob(t.Context(), oid)
+		return map[string]error{"text": whole, "lines": lines, "match": match, "read_blob": blob}
+	}
+	// Nobody gets a turn now, so an answer before the minute is over did not wait for one.
+	_, _ = srv.reads.TryAcquire(wholeBytes), srv.sends.TryAcquire(wholeBytes)
+	for name, err := range read() {
+		if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), strconv.FormatInt(size, 10)) {
+			t.Errorf("%s of a file over the limit: %v", name, err)
+		}
+	}
+	if resp, body := f.get(t, entry.GetRawUrl()); resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), strconv.FormatInt(size, 10)) {
+		t.Errorf("/raw of a file over the limit: %d %.200s", resp.StatusCode, body)
+	}
+	srv.reads.Release(wholeBytes)
+	srv.sends.Release(wholeBytes)
+
+	srv.mostWhole = size
+	for name, err := range read() {
+		if err != nil {
+			t.Errorf("%s of a file at the limit: %v", name, err)
+		}
+	}
+	if resp, _ := f.get(t, entry.GetRawUrl()); resp.StatusCode != http.StatusOK {
+		t.Errorf("/raw of a file at the limit: %d", resp.StatusCode)
+	}
+}
 
 // TestLargeFilesTakeTurns: callers that read a large file whole wait for their turn or are told that ahto is busy, each gives
 // its turn back, and small files need none. A client of /raw gets no turn to wait for, and not all the time in the world.

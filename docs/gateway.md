@@ -361,6 +361,8 @@ zip and gzip go out as their type; every other blob is `text/plain` when it is U
 `application/octet-stream`, so HTML and SVG in a repository never run as a page on the
 gateway's origin (`nosniff` and a `sandbox` content security policy as well). Each
 repository has one held `git cat-file` process, so its blobs are read one at a time.
+A file over 1 GB is not read whole: `/raw`, the text in `GetFile` and `read_blob` refuse it and name its size. Its
+entry, size and history are answered as for any other file; read its bytes from a clone with git.
 
 `FindFiles` gives the first `limit` files and `total`, the count of every match.
 `GetActivity` counts, per bucket of author time in UTC (`hour`, `day`, `week` from

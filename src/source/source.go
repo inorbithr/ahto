@@ -145,6 +145,8 @@ type Server struct {
 	// client of /raw may take for one.
 	reads, sends *semaphore.Weighted
 	sendTime     func(n int) time.Duration
+	// mostWhole is the largest of them, in bytes. Tests set a lower one.
+	mostWhole int64
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
@@ -254,7 +256,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 		blobs: blobs{held: map[string]*heldStream{}}, heavy: make(chan struct{}, 1), sync: y, hookSecret: secret, bigScan: newWholeLRU(1, bigScanBytes), kept: newLRU(keptEntries, s.Limits.Answers().Kept), warmed: make(chan struct{}),
 		queries:   make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
 		manifests: make(chan struct{}, 2), codeScans: make(chan struct{}, 1), syntax: make(chan struct{}, 1), pasts: make(chan struct{}, 2), blames: make(chan struct{}, 2), greps: make(chan struct{}, 2), placeWait: 30 * time.Second, syntaxNodes: maxSyntaxNodes,
-		reads: semaphore.NewWeighted(wholeBytes), sends: semaphore.NewWeighted(wholeBytes), sendTime: sendTime,
+		reads: semaphore.NewWeighted(wholeBytes), sends: semaphore.NewWeighted(wholeBytes), sendTime: sendTime, mostWhole: mostWhole,
 		turns: newTurns(s.Limits.QueryBytes(lake.HostMemory())), holdLimit: holdLimit, usesFirst: usesFirst}
 	srv.pulls.start(ctx)
 	srv.workers = NewWorkers(s, &srv.public, logger)
