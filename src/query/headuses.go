@@ -441,7 +441,7 @@ func unique(s []string) []string {
 }
 
 // scanUses gives fn, for each of trees, the blobs with rows of table in files, the lake file of
-// the rows and, for a table of a Use, each name in them (longName for a long one); only those of blobs when it is not nil.
+// the rows and, for a table of a Use, each name in them (a use by its DefinedName, longName for a long one); only those of blobs when it is not nil.
 // The files of a tree come from tree_files. With one tree, blobs are files of it, and tree_files is
 // not read: it does not have the tree of every commit (IndexNear).
 // With no files the table is read whole, as over several lakes, and the file is "".
@@ -459,7 +459,11 @@ func (e *Engine) scanUses(ctx context.Context, table string, files, trees, blobs
 	}
 	name := "NULL::VARCHAR"
 	if u, ok := useColumns[table]; ok {
-		name = "CASE WHEN strlen(x." + u.col + ") > " + strconv.Itoa(mostName) + " THEN " + duckdb.QuoteText(longName) + " ELSE x." + u.col + " END"
+		name = "x." + u.col
+		if u.use != UseSymbols {
+			name = DefinedName("x", u.col)
+		}
+		name = "CASE WHEN strlen(" + name + ") > " + strconv.Itoa(mostName) + " THEN " + duckdb.QuoteText(longName) + " ELSE " + name + " END"
 	}
 	args, only := []any{trees}, ""
 	tf := "SELECT DISTINCT tree_oid, oid FROM tree_files WHERE tree_oid IN (SELECT unnest($1::VARCHAR[])) AND path IS NOT NULL"

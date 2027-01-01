@@ -238,6 +238,7 @@ type rawCall struct {
 type rawRef struct {
 	row  int
 	qual string
+	mod  string // the inline Rust module it is in
 }
 
 // memberKey is a name declared inside a container, such as a method of a type.
@@ -269,6 +270,7 @@ type tsx struct {
 	// globs are the glob uses of a Rust file, childMods the modules it declares at its top.
 	globs     []rustGlob
 	childMods map[string]bool
+	topUses   []string // the names the uses at the top of a Rust file bring in, but from crate
 	// macroTpl are the name templates of the test fns the rule being read writes, in order.
 	macroTpl []nameTpl
 	hashed   int // the bytes of the bodies hashed so far
@@ -762,7 +764,7 @@ func (t *tsx) ref(n *tsn, name, qual string, c tctx) {
 	if c.top >= 0 {
 		row.SymbolIdx = t.x.i32p(c.top)
 	}
-	rr := rawRef{row: len(t.res.Refs)}
+	rr := rawRef{row: len(t.res.Refs), mod: c.mod}
 	if simpleName(qual) {
 		row.Qualifier = t.x.strp(qual)
 		rr.qual = qual
@@ -830,6 +832,7 @@ func ownName(lang, q string) bool {
 func (t *tsx) finish() {
 	x := t.x
 	t.rustReexport()
+	t.rustChildUses()
 	for _, rc := range t.calls {
 		x.tick()
 		row := &t.res.Calls[rc.row]

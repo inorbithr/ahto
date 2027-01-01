@@ -471,20 +471,24 @@ func (t *tsx) rustUseTokens(at *tsn, ks []*tsn, prefix string) {
 			path = join(path, t.text(k))
 		}
 	}
-	p := join(prefix, path)
+	p := t.rustLeaf(prefix, path)
 	switch {
 	case star:
 		t.imp(at, p, "", "*")
 	case alias != "":
 		t.imp(at, p, alias, alias)
 	default:
-		name := lastSegment(p, "::")
-		if name == "self" {
-			p = prefix
-			name = lastSegment(prefix, "::")
-		}
-		t.imp(at, p, "", name)
+		t.imp(at, p, "", lastSegment(p, "::"))
 	}
+}
+
+// rustLeaf is the path that the leaf of a use tree names under prefix: a self in the braces
+// of use a::{self} is a.
+func (t *tsx) rustLeaf(prefix, leaf string) string {
+	if leaf == "self" && prefix != "" {
+		return prefix
+	}
+	return t.join(prefix, "::", leaf)
 }
 
 // rustUse adds the imports of one use tree under prefix.
@@ -495,7 +499,7 @@ func (t *tsx) rustUse(n *tsn, prefix string) {
 	join := func(s string) string { return t.join(prefix, "::", s) }
 	switch n.kind {
 	case "use_as_clause":
-		p := join(t.text(n.f("path")))
+		p := t.rustLeaf(prefix, t.text(n.f("path")))
 		alias := t.text(n.f("alias"))
 		t.imp(n, p, alias, alias)
 	case "scoped_use_list":
@@ -513,13 +517,8 @@ func (t *tsx) rustUse(n *tsn, prefix string) {
 		}
 		t.imp(n, p, "", "*")
 	default:
-		p := join(t.text(n))
-		name := lastSegment(p, "::")
-		if name == "self" {
-			p = prefix
-			name = lastSegment(prefix, "::")
-		}
-		t.imp(n, p, "", name)
+		p := t.rustLeaf(prefix, t.text(n))
+		t.imp(n, p, "", lastSegment(p, "::"))
 	}
 }
 

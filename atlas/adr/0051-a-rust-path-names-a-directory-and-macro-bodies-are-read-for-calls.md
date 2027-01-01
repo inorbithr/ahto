@@ -47,8 +47,8 @@ call sites. Two causes:
   (study 0009, "Rust callers through paths, re-exports and macros").
 - `imports` has no `pub` flag, so a private `use` counts as a re-export. A call through
   that path would not compile, so no wrong answer follows.
-- Not handled: `self::` and `super::` in a call path, a relative 2018-style `use` in call
-  resolution, a crate whose directory is not named like the crate, a crate at the
+- Not handled here: `self::` and `super::` in a call path and a relative 2018-style `use` in
+  call resolution (both done on 2026-12-28, last section), a crate whose directory is not named like the crate, a crate at the
   repository root without `src/`.
 - Cairo and Sway share `rustVisit`, so they read macro bodies the same way; their goldens did
   not change.
@@ -123,3 +123,75 @@ trees without Rust stay within noise on ns/op, B/op and allocs/op. The one Rust 
 the 2,042 functions took 189 s against 192 s.
 
 Diagram: art-80560e40666d221c08d7 (artifacts/diagrams/rust-glob-use-ties-bare-calls.json)
+
+## Calls through relative paths and renamed imports (2026-12-28)
+
+An agent asked who calls a function of a private Rust application and got a part of the
+callers. A caller was missing when its path starts at the file's own module or above it
+(`self::a::f()`, `super::f()`), at a module declared in the same file (`mod a; a::f()`), at an
+alias (`use super::a as b; b::f()`), or when the function came in under another name
+(`use super::a::f as g; g()`). `impact` and `relevant_tests` read the same join, so they missed
+the same callers and tests.
+
+Decision. Nothing new resolves paths; the parts that did are extended:
+
+- The parser knows what each word of a path means where it is written: the `use`
+  declarations and `mod` items its scope sees. `rustPaths` (`src/parse/rustglob.go`) writes the
+  module of such a path into `calls.import_path` and `type_refs.import_path`, starting with
+  `crate`, `self` or `super`, seen from the file's own module. A path written inside an inline
+  `mod` is moved out of it first.
+- A call or a type through `use f as g` keeps the name it is written with (`g`), as in every other
+  language, so an answer shows no name that its line does not hold. The question matches it by the
+  last word of the import path (`DefinedName`), and so does the head index of names (`HeadUses`).
+- Only the query knows which module a file is, as one blob can sit at several paths.
+  `RustUseMod` (`src/query/rustmod.go`) already read `self` and `super` for `use`
+  declarations; it now goes one module up for each `super`. `rustOf` asks it for such a path.
+- `RustVersion` goes up by one (17 to 18 in its comment's count). Cairo and Sway are unchanged.
+
+What an answer says until a file is read again: a repository is read again by its next sync, with a
+new commit or without one, and its new rows replace the old ones in one publish
+(`TestUnchangedSyncReadsAgainAfterAParserChange`). Until then the old rows
+stay, and the answer is the one of before. It is never empty because of the update.
+
+Measured on that application (674 Rust files, one commit, read on a laptop):
+
+| Functions | Calling functions in the text | Missing before | Missing now |
+|---|---|---|---|
+| 60 picked at random of 4,136 that are defined once and called | 173 | 25 (14 %) | 0 |
+| the first 20 of those | 50 | 6 (12 %) | 0 |
+| 22 picked because they are called through relative paths | 1,012 | 446 | 4 |
+
+The text side is a search for `name(` with the calling function around it, so it has faults of
+its own: of the 4, three name an inner function at its outer one and one is a word in a string.
+The last one of the 60 came through `use a::{self as b}`, which was read as `a::self`; `rustLeaf`
+reads it as `a` now, and the test holds that form.
+Two modules with a function of the same name stay apart, through each of these forms, and so
+does a second crate with the same layout (`TestRustCallersThroughRelativePaths`).
+
+Speed against main, medians of three alternating rounds on a laptop (Apple M4 Pro): the Rust parser stays
+within noise (8.9 ms for its 64 KB sample, the same bytes and allocations), and so does reading the
+whole application (11.7 to 13.2 s). `explain_symbol` on it takes a median of 162 ms where main takes
+152. `relevant_tests` on the one benchmark tree with Rust goes from 63 to 71 ms and from 537 to
+629 kB, the price of the longer SQL; the other agent benchmarks stay within noise.
+
+A file that `#[path]` mounts, mostly the tests of a module kept beside it, counts as the module that
+is declared, both for a path that goes up from it (`super::f()`) and for one that goes down into it
+(`tests::helper()`): `RustMountSQL` lists such files, with the `pathFile` that the joined tables
+use. The application has 66 of them, 32 with tests.
+
+Still not tied, each of them missing without a word in the answer:
+
+- A path that a macro puts together.
+- A function of a type that was imported: `use crate::shapes::Round;` and then `Round::make()`, with
+  or without a new name for `Round`. Only the whole path written at the call is found, and it is
+  credited to every type `Round` of the language, since a method is matched by its name. In the same
+  application these are 1,397 of the 26,097 calls through an import. The rows hold what a rule needs,
+  so it is a change of the query alone (task 01MAYP7TE05WCF4WGP960BTC5G).
+- A new name given in a re-export: `pub use crate::gate::shut as closed;` in a facade, and a file
+  that calls `closed()` from there. The call holds the new name only, so it is not looked at when
+  someone asks for `shut`.
+
+TypeScript and Python keep the gap for renamed imports; the graph in the web app matches by the
+written name too.
+
+Diagram: art-880828f37e751a756a06 (artifacts/diagrams/rust-callers-through-relative-paths.json)

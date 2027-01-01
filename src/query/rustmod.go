@@ -46,13 +46,14 @@ func ModAt(root, x string) string {
 }
 
 // RustUseMod is the SQL of the module key that the module path up names, written in the
-// file at path col as Rust reads it: from crate, from self or super, or relative to the
-// module the file is.
+// file at path col as Rust reads it: from crate, from self or super (one module up for each
+// super), or relative to the module the file is.
 func RustUseMod(file, up string) string {
 	return `(CASE ` + PathHead(up) + `
       WHEN 'crate' THEN ` + ModAt(SrcRoot(file), up) + `
       WHEN 'self' THEN ` + ModAt(ModKey(file), up) + `
-      WHEN 'super' THEN ` + ModAt(DirOf(ModKey(file)), up) + `
+      WHEN 'super' THEN array_to_string(string_split(` + ModKey(file) + `, '/')[:-1 - (length(regexp_extract(` + up + `, '^super(::super\b)*')) + 2) // 7], '/')
+        || regexp_replace(replace(` + up + `, '::', '/'), '^super(/super\b)*', '')
       ELSE ` + ModKey(file) + ` || '/' || replace(` + up + `, '::', '/') END)`
 }
 
@@ -72,6 +73,19 @@ func pathFile(i, col string) string {
 	}
 	return x
 }
+
+// DefinedName is the SQL of the name that the use row x (of calls or symbol_refs, written in
+// col) is defined with: the last of its import path when a Rust use brought it in, which is
+// open for a call of gate_open after use gate::open as gate_open; else the name as written.
+func DefinedName(x, col string) string {
+	return `(CASE WHEN ` + x + `.resolution = 'import' AND ` + x + `.qualifier IS NULL AND contains(` + x + `.import_path, '::') THEN regexp_extract(` + x + `.import_path, '[^:]*$') ELSE ` + x + `.` + col + ` END)`
+}
+
+// RustMountSQL is each file (path) of f that a #[path] attribute mounts, with the path that its
+// module would have without the attribute (at), so super in it is the module that declares it.
+var RustMountSQL = `SELECT ` + pathFile("i", "fi.path") + ` AS path, min(` + ModKey("fi.path") + ` || '/' || i.name || '.rs') AS at
+  FROM imports i JOIN f fi ON fi.oid = i.blob_oid
+  WHERE i.kind IN ('mod', 'pub_mod') AND NOT starts_with(i.path, 'self::') AND ` + filerole.EndsWith("fi.path", filerole.RustExts) + ` GROUP BY 1`
 
 // modTarget is the SQL of the module key that the out-of-line module row i (kind mod or
 // pub_mod) of the file at path col is the file of. Its path is self::a::x, the module x below

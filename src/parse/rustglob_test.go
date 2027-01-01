@@ -45,7 +45,7 @@ mod bare {
 	const top = "crate::top,self::sub"
 	want := map[string]string{
 		"a": top, "b": top + ",super::in_fn_only", "c": top, "g": top, "f": top,
-		"method": "", "d": "", "m": "", "assert": "",
+		"method": "", "d": "self", "m": "", "assert": "",
 		"h": "", "i": "", "j": "", "k": "",
 		"l": "crate::top,self,self::sub", "n": "self::up", "o": "",
 	}

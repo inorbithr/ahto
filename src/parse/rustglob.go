@@ -22,6 +22,10 @@ func (t *tsx) rustAddGlobs(first int, c tctx) {
 	for _, i := range t.res.Imports[first:] {
 		if i.Name == "*" {
 			t.globs = append(t.globs, rustGlob{mod: c.mod, path: i.Path, fn: c.fn})
+		} else if t.lang == "Rust" && c.mod != "" && t.imports[i.Name] == i.Path {
+			t.imports[i.Name] = rustFileUse(c.mod, i.Path)
+		} else if t.lang == "Rust" && c.mod == "" && firstSegment(i.Path) != "crate" {
+			t.topUses = append(t.topUses, i.Name)
 		}
 	}
 	if t.lostUse {
@@ -66,6 +70,7 @@ type rustGlobs struct {
 // name no binding of the function takes, or of a path (a::f) whose first module the file
 // does not declare. Macro invocations and method calls are left out.
 func (t *tsx) rustGlobScope() {
+	t.rustPaths()
 	if len(t.globs) == 0 {
 		return
 	}
@@ -119,6 +124,68 @@ func (t *tsx) rustGlobScope() {
 		}
 		row.ImportPath = list
 	}
+}
+
+// rustChildUses writes a use of a module this file declares (mod a; use a::f;) from self, so that a is
+// not taken for a crate. The module may be declared after the use, so it runs at the end.
+func (t *tsx) rustChildUses() {
+	for _, name := range t.topUses {
+		if p := t.imports[name]; t.childMods[firstSegment(p)] {
+			t.imports[name] = "self::" + p
+		}
+	}
+}
+
+// rustPaths writes on an unresolved call of a path the module that path starts from, read from the
+// file's own module, where the join finds it: the path itself for one from self or super (it can
+// start in an inline module), and self for one through a module this file declares (mod a; a::f()).
+func (t *tsx) rustPaths() {
+	if t.lang != "Rust" {
+		return // Cairo writes modules alike, and the join reads Rust only
+	}
+	for _, rc := range t.calls {
+		if row := &t.res.Calls[rc.row]; row.Resolution == "none" && rc.path && !rc.macro {
+			row.ImportPath = t.rustFrom(rc.mod, rc.qual)
+		}
+	}
+	for _, rr := range t.refs {
+		if row := &t.res.Refs[rr.row]; row.Resolution == "none" && rr.qual != "" {
+			row.ImportPath = t.rustFrom(rr.mod, rr.qual)
+		}
+	}
+}
+
+// rustFrom is what rustPaths writes for the path q in the inline module mod, or nil.
+func (t *tsx) rustFrom(mod, q string) *string {
+	switch head := firstSegment(q); {
+	case head == "self", head == "super":
+		if p := rustFileUse(mod, q); p != "" && len(p) <= maxPath {
+			return t.x.strp(p)
+		}
+	case mod == "" && t.childMods[head]:
+		return t.x.strp("self")
+	}
+	return nil
+}
+
+// rustFileUse is the path p from self or super, written in the inline module mod, as read from the
+// file's own module: super::a in the module tests is self::a, and super::super::a is super::a. A
+// path from crate or another name is the same everywhere.
+func rustFileUse(mod, p string) string {
+	if h := firstSegment(p); mod == "" || h != "self" && h != "super" {
+		return p
+	}
+	in, segs := strings.Split(mod, "::"), strings.Split(p, "::")
+	if segs[0] == "self" {
+		segs = segs[1:]
+	}
+	for len(segs) > 0 && segs[0] == "super" && len(in) > 0 {
+		in, segs = in[:len(in)-1], segs[1:]
+	}
+	if len(in) == 0 && len(segs) > 0 && segs[0] == "super" {
+		return strings.Join(segs, "::")
+	}
+	return strings.Join(slices.Concat([]string{"self"}, in, segs), "::")
 }
 
 // list is what function fn of the inline module mod sees, joined by commas, or nil when it

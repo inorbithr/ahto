@@ -606,7 +606,7 @@ func (r *Repo) headEntry(commit git.OID, path string) (Entry, bool) {
 }
 
 // Use is what HeadUses lists for a name: the files that call it (calls.callee), name it
-// (symbol_refs.name) or declare it (symbols.name).
+// (symbol_refs.name), both by the name it is defined with (DefinedName), or declare it (symbols.name).
 type Use uint8
 
 const (

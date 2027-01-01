@@ -33,6 +33,16 @@ func TestHeadUsesMatchesScan(t *testing.T) {
 	most, long := strings.Repeat("Most", 256), strings.Repeat("Long", 257)
 	gittest.Commit(t, src, "long.go", "package a\n\nfunc "+most+"() {}\n\nfunc "+long+"() {}\n", "fifth")
 	gittest.Commit(t, src, "calls.go", "package a\n\nfunc Calls() { "+most+"(); "+long+"() }\n", "sixth")
+	// A use brought in under another name counts under the name it is defined with only in Rust (DefinedName), as the
+	// callers' rules read it: in every other language the index holds the name as it is written.
+	for name, text := range map[string]string{
+		"a.php": "<?php\nuse function Lib\\Deep\\open as shut;\nfunction go() { shut(); }\n",
+		"a.cpp": "#include \"lib/shut_cpp\"\nusing Shut = lib::Shutter;\nvoid go() { shut_cpp(); lib::shut_it(); auto s = new Shut(); }\n",
+		"a.ts":  "import { open as shutTs } from './lib';\nexport function go() { shutTs(); }\n",
+		"a.py":  "from lib.deep import open as shut_py\n\ndef go():\n    shut_py()\n",
+	} {
+		gittest.Commit(t, src, name, text, name)
+	}
 	in, err := crawl.ResolveInputs(s, []string{src})
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +93,16 @@ AND x.blob_oid IN (SELECT oid FROM tree_files WHERE tree_oid = $2 AND path IS NO
 		}
 		slices.Sort(oids)
 		return oids
+	}
+	for table, col := range map[string]string{"calls": "callee", "symbol_refs": "name"} {
+		var imported, other int64
+		if err := e.Each(t.Context(), `SELECT count(*) FILTER (WHERE x.resolution = 'import'), count(*) FILTER (WHERE `+query.DefinedName("x", col)+` IS DISTINCT FROM x.`+col+`) FROM `+table+` x`,
+			nil, func(row []any) error { imported, other = row[0].(int64), row[1].(int64); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if other != 0 || table == "calls" && imported != 4 {
+			t.Errorf("%s: %d uses of imported names, %d under another name than the written one", table, imported, other)
+		}
 	}
 	names := map[string]bool{"Handle": true, "Use": true, "Gone": true, "Lone": true, "Old": true, "Missing": true}
 	for _, q := range []struct {

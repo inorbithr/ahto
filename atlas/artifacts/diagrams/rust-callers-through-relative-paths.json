@@ -1,0 +1,108 @@
+{
+  "artifact": "art-880828f37e751a756a06",
+  "edges": [
+    {
+      "from": "src",
+      "label": "read again once",
+      "style": "data",
+      "to": "parse"
+    },
+    {
+      "from": "parse",
+      "label": "saves",
+      "state": "changed",
+      "style": "data",
+      "to": "rows"
+    },
+    {
+      "from": "rows",
+      "label": "import_path",
+      "style": "data",
+      "to": "join"
+    },
+    {
+      "from": "mod",
+      "label": "module key",
+      "state": "changed",
+      "style": "call",
+      "to": "join"
+    },
+    {
+      "from": "join",
+      "label": "callers and tests",
+      "style": "flow",
+      "to": "tools"
+    }
+  ],
+  "height": 346,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "super::a::f(), mod a; a::f(), use a::f;",
+      "h": 70,
+      "id": "src",
+      "kind": "file",
+      "name": "Rust file",
+      "w": 210,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "writes the path as read from the file's own module",
+      "h": 70,
+      "id": "parse",
+      "kind": "app",
+      "name": "Parser",
+      "state": "changed",
+      "w": 230,
+      "x": 290,
+      "y": 120
+    },
+    {
+      "detail": "import_path: self::a, super::a",
+      "h": 70,
+      "id": "rows",
+      "kind": "db",
+      "name": "Calls and references",
+      "state": "changed",
+      "w": 210,
+      "x": 580,
+      "y": 120
+    },
+    {
+      "detail": "one module up for each super",
+      "h": 70,
+      "id": "mod",
+      "kind": "app",
+      "name": "Module of a path",
+      "state": "changed",
+      "w": 210,
+      "x": 580,
+      "y": 260
+    },
+    {
+      "detail": "one rule for every way to write the path",
+      "h": 70,
+      "id": "join",
+      "kind": "app",
+      "name": "Caller join",
+      "state": "changed",
+      "w": 210,
+      "x": 850,
+      "y": 120
+    },
+    {
+      "detail": "explain_symbol, impact, relevant_tests",
+      "h": 70,
+      "id": "tools",
+      "kind": "agent",
+      "name": "Agent tools",
+      "w": 210,
+      "x": 1120,
+      "y": 120
+    }
+  ],
+  "text": "Rust file (super::a::f(), mod a; a::f(), use a::f;)\nParser (writes the path as read from the file's own module) (changed)\nCalls and references (import_path: self::a, super::a) (changed)\nModule of a path (one module up for each super) (changed)\nCaller join (one rule for every way to write the path) (changed)\nAgent tools (explain_symbol, impact, relevant_tests)\nRust file → Parser: read again once\nParser → Calls and references: saves (changed)\nCalls and references → Caller join: import_path\nModule of a path → Caller join: module key (changed)\nCaller join → Agent tools: callers and tests",
+  "title": "How a Rust call through a relative path finds its definition",
+  "width": 1346
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -458,6 +459,12 @@ func TestParseYieldsToQueuedJob(t *testing.T) {
 // parsedBlobs is how many blobs the lake of y has parsed.
 func parsedBlobs(t *testing.T, y *Syncer) int64 {
 	t.Helper()
+	return countBlobs(t, y, "true")
+}
+
+// countBlobs is how many blobs have a parse_status row that where holds for.
+func countBlobs(t *testing.T, y *Syncer, where string) int64 {
+	t.Helper()
 	l, err := lake.Open(t.Context(), y.settings, lake.Read)
 	if err != nil {
 		t.Fatal(err)
@@ -468,7 +475,7 @@ func parsedBlobs(t *testing.T, y *Syncer) int64 {
 		t.Fatal(err)
 	}
 	defer func() { _ = e.Close() }()
-	res, err := e.SQL(t.Context(), "SELECT count(DISTINCT blob_oid) FROM parse_status")
+	res, err := e.SQL(t.Context(), "SELECT count(DISTINCT blob_oid) FROM parse_status WHERE "+where)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -684,6 +691,47 @@ func TestUnchangedSyncFinishesAPartialParse(t *testing.T) {
 	}
 	if n := parsedBlobs(t, y); n != 3 {
 		t.Fatalf("%d blobs parsed after an unchanged sync, want the 3 left", n)
+	}
+}
+
+// TestUnchangedSyncReadsAgainAfterAParserChange: a gateway of a newer extraction version reads
+// a repository with no new commit again on its next sync. Until then the old rows stay, so
+// an answer is the old one, never an empty one.
+func TestUnchangedSyncReadsAgainAfterAParserChange(t *testing.T) {
+	src := threeBlobs(t)
+	s := settings(t)
+	now := parse.Parser
+	parse.Parser = "go/parser go1.0 v0"
+	defer func() { parse.Parser = now }()
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	y.Start()
+	if j = wait(t, y, j.ID); j.State != StateDone {
+		t.Fatalf("add finished as %+v, want done", j)
+	}
+	y.Close()
+
+	// The newer gateway, before its first sync.
+	parse.Parser = now
+	y = newSyncer(t, s)
+	y.AllowLocal(true)
+	const old = "parser LIKE '% v0'"
+	if n := countBlobs(t, y, old); n != 3 {
+		t.Fatalf("%d blobs of the older version before the sync, want 3", n)
+	}
+	y.Start()
+	if j, err = y.Sync(t.Context(), j.Repo); err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone || j.Result == nil || j.Result.Status != crawl.StatusUnchanged {
+		t.Fatalf("sync finished as %+v, want done and unchanged", j)
+	}
+	if o, n := countBlobs(t, y, old), parsedBlobs(t, y); o != 0 || n != 3 {
+		t.Fatalf("after the sync %d blobs of the older version and %d in all, want 0 and 3", o, n)
 	}
 }
 
