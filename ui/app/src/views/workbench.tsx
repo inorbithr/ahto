@@ -1938,6 +1938,11 @@ function Marked({ text, q }: { text: string; q?: string }) {
   );
 }
 
+/** The line under the hits. First in its box, with no list above it, it has no border of its own; a long name breaks. */
+export function HitsFooter({ children }: { children?: ReactNode }) {
+  return <p className="text-muted-foreground border-t px-3 py-1.5 font-mono text-[10.5px] break-words first:border-t-0">{children}</p>;
+}
+
 /** The hits as a listbox, each group under its heading; the picked one is kept in view. */
 export function Hits({
   id,
@@ -2051,7 +2056,7 @@ export function Finder({
           />
         </label>
         <Hits id={id} hits={hits} at={at} setAt={setAt} q={text} className="max-h-[56vh]" />
-        <p className="text-muted-foreground border-t px-3 py-1.5 font-mono text-[10.5px]">{footer}</p>
+        <HitsFooter>{footer}</HitsFooter>
       </div>
     </div>
   );
