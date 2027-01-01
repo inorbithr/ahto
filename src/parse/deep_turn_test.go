@@ -88,7 +88,7 @@ func TestGoLevelsOfLabels(t *testing.T) {
 	}
 }
 
-// The count reads each byte once: a source 16 times as long takes about 16 times as long, whatever ends its lines, and not 256 times.
+// The count reads each byte once: a source 64 times as long takes about 64 times as long, whatever ends its lines, and not 4096 times.
 func TestGoLevelsReadsOnce(t *testing.T) {
 	kinds := map[string]func(n int) string{
 		"a word that ends no line": func(n int) string { return strings.Repeat("1", n) + "z" + strings.Repeat("\n", n) },
@@ -118,16 +118,26 @@ func TestGoLevelsReadsOnce(t *testing.T) {
 	}
 	for what, src := range kinds {
 		small, large := []byte(src(4<<10)), []byte(src(64<<10))
-		one, all := took(small), took(large)
-		slow := func() bool { return all > 60*one+time.Millisecond }
-		// A busy machine holds up a single run; a form that is read again and again is slow in each.
-		for n := 0; n < 20 && slow(); n++ {
-			time.Sleep(time.Duration(n) * time.Millisecond)
-			one, all = min(one, took(small)), min(all, took(large))
+		one, all := min(took(small), took(small)), took(large)
+		look := func(looks int, slow func() bool) bool {
+			for n := 0; n < looks && slow(); n++ {
+				one, all = min(one, took(small)), min(all, took(large))
+			}
+			return slow()
 		}
-		if slow() {
-			t.Errorf("%s: %v, and %v for 16 times as much", what, one, all)
+		if !look(2, func() bool { return all > 60*one+time.Millisecond }) {
+			continue
 		}
+		// Many open brackets need fresh memory for their list, and that alone took 66 times as long on a busy runner (2027-01-01).
+		// Over a wider span it is far from what a form takes that is read again and again. One that is slow already needs no second look.
+		if all < time.Second {
+			large = []byte(src(256 << 10))
+			all = took(large)
+			if !look(4, func() bool { return all > 1000*one }) {
+				continue
+			}
+		}
+		t.Fatalf("%s: %v, and %v for %d times as much", what, one, all, len(large)/len(small))
 	}
 }
 
