@@ -1271,26 +1271,30 @@ class GetUpkeepResponse(_message.Message):
     def __init__(self, last_change: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., months_idle: _Optional[int] = ..., active_authors: _Optional[_Iterable[_Union[Owner, _Mapping]]] = ..., authors: _Optional[int] = ..., as_of: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class SearchRequest(_message.Message):
-    __slots__ = ("text", "repo", "kinds", "limit", "timeout", "commit")
+    __slots__ = ("text", "repo", "kinds", "limit", "timeout", "commit", "path")
     TEXT_FIELD_NUMBER: _ClassVar[int]
     REPO_FIELD_NUMBER: _ClassVar[int]
     KINDS_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     TIMEOUT_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
     text: str
     repo: str
     kinds: _containers.RepeatedScalarFieldContainer[SearchKind]
     limit: int
     timeout: _duration_pb2.Duration
     commit: str
-    def __init__(self, text: _Optional[str] = ..., repo: _Optional[str] = ..., kinds: _Optional[_Iterable[_Union[SearchKind, str]]] = ..., limit: _Optional[int] = ..., timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., commit: _Optional[str] = ...) -> None: ...
+    path: str
+    def __init__(self, text: _Optional[str] = ..., repo: _Optional[str] = ..., kinds: _Optional[_Iterable[_Union[SearchKind, str]]] = ..., limit: _Optional[int] = ..., timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ...) -> None: ...
 
 class SearchResponse(_message.Message):
-    __slots__ = ("groups",)
+    __slots__ = ("groups", "read_as")
     GROUPS_FIELD_NUMBER: _ClassVar[int]
+    READ_AS_FIELD_NUMBER: _ClassVar[int]
     groups: _containers.RepeatedCompositeFieldContainer[SearchGroup]
-    def __init__(self, groups: _Optional[_Iterable[_Union[SearchGroup, _Mapping]]] = ...) -> None: ...
+    read_as: str
+    def __init__(self, groups: _Optional[_Iterable[_Union[SearchGroup, _Mapping]]] = ..., read_as: _Optional[str] = ...) -> None: ...
 
 class SearchGroup(_message.Message):
     __slots__ = ("kind", "total", "more", "partial", "partial_repos", "hits")
@@ -1651,14 +1655,16 @@ class Pull(_message.Message):
     def __init__(self, number: _Optional[int] = ..., url: _Optional[str] = ..., state: _Optional[_Union[PullState, str]] = ..., merge_commit: _Optional[str] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., branch: _Optional[str] = ..., base: _Optional[str] = ..., head: _Optional[str] = ..., draft: _Optional[bool] = ..., conflict: _Optional[bool] = ..., checks: _Optional[_Union[PullChecks, _Mapping]] = ..., reviews: _Optional[_Iterable[_Union[PullReview, _Mapping]]] = ...) -> None: ...
 
 class PullChecks(_message.Message):
-    __slots__ = ("state", "total", "failed")
+    __slots__ = ("state", "total", "failed", "running")
     STATE_FIELD_NUMBER: _ClassVar[int]
     TOTAL_FIELD_NUMBER: _ClassVar[int]
     FAILED_FIELD_NUMBER: _ClassVar[int]
+    RUNNING_FIELD_NUMBER: _ClassVar[int]
     state: ChecksState
     total: int
     failed: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, state: _Optional[_Union[ChecksState, str]] = ..., total: _Optional[int] = ..., failed: _Optional[_Iterable[str]] = ...) -> None: ...
+    running: int
+    def __init__(self, state: _Optional[_Union[ChecksState, str]] = ..., total: _Optional[int] = ..., failed: _Optional[_Iterable[str]] = ..., running: _Optional[int] = ...) -> None: ...
 
 class PullReview(_message.Message):
     __slots__ = ("id", "person", "verdict", "commit", "at")

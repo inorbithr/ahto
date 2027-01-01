@@ -500,8 +500,9 @@ pub struct GetPostureResponse {
     #[prost(message, optional, tag="18")]
     pub vex: ::core::option::Option<VexSummary>,
     /// How many findings were set aside, not counted in findings or the summary level: all of
-    /// them, whatever the reason (in tests, examples, tooling or vendored code, or a dangerous
-    /// call set aside in code with a reason or reviewed). It is the sum of aside_by_reason. List
+    /// them, whatever the reason (in tests, examples, tooling or vendored code, a dangerous
+    /// call set aside in code with a reason or reviewed, a RustSec informational notice, or an
+    /// advisory on the project's own ignore list). It is the sum of aside_by_reason. List
     /// them with ListFindings aside; a high or critical call set aside in code is also in the
     /// default list.
     #[prost(int64, tag="19")]
@@ -526,8 +527,8 @@ pub struct GetPostureResponse {
     #[prost(message, repeated, tag="24")]
     pub checks: ::prost::alloc::vec::Vec<PostureCheck>,
     /// The findings set aside (aside) by reason, the same values as Finding.aside: tests, examples,
-    /// tooling, vendored, suppressed_in_code or reviewed. Only reasons with a finding
-    /// are listed, the largest first. Each count is what ListFindings returns with aside set,
+    /// tooling, vendored, suppressed_in_code, reviewed, unmaintained, unsound, notice or
+    /// accepted_by_project. Only reasons with a finding are listed, the largest first. Each count is what ListFindings returns with aside set,
     /// grouped by Finding.aside, on the same commit.
     /// Field 22 to 24 are taken by status, status_check and checks (#1420).
     #[prost(message, repeated, tag="25")]
@@ -545,6 +546,17 @@ pub struct GetPostureResponse {
     /// graded kinds on the same commit.
     #[prost(int64, tag="28")]
     pub graded_fixable: i64,
+    /// Findings in packages a project's own manifest marks as used for development only (every
+    /// use of the package is so marked): counted here and in no other count of this answer
+    /// (findings, by_severity, by_kind, graded_*, kev, fixable, advisories, oldest_open_published),
+    /// and not in the summary level or the status. A known exploited or malware (MAL-) finding is
+    /// never here: it counts in findings. A package with no such mark counts in findings.
+    /// ListFindings lists them, with Finding.development set.
+    #[prost(int64, tag="29")]
+    pub development: i64,
+    /// development per severity, every key present like by_severity.
+    #[prost(message, repeated, tag="30")]
+    pub development_by_severity: ::prost::alloc::vec::Vec<Facet>,
 }
 /// PostureCheck is one check behind the posture status.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -667,10 +679,18 @@ pub struct Dependency {
     #[prost(bool, tag="8")]
     pub kev: bool,
     /// Why its findings are set aside, not counted as issues (the same reason as Finding.aside:
-    /// tests, examples, tooling, vendored); empty when they count or it has none. Findings still
+    /// tests, examples, tooling, vendored, unmaintained, unsound, notice, accepted_by_project);
+    /// empty when they count or it has none. Findings still
     /// counts them, so a client says "set aside" for a dependency whose aside is set.
     #[prost(string, tag="9")]
     pub aside: ::prost::alloc::string::String,
+    /// Every use of it is marked by a manifest as for development only.
+    #[prost(bool, tag="10")]
+    pub development: bool,
+    /// How many of findings have Finding.development. Known exploited and malware findings are
+    /// not among them. findings less this is what counts for the package.
+    #[prost(int64, tag="11")]
+    pub development_findings: i64,
 }
 /// ListDependenciesResponse is one page of dependencies.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -699,6 +719,10 @@ pub struct ListDependenciesResponse {
     /// dependency with two advisories adds 1 here and 2 there.
     #[prost(int64, tag="7")]
     pub aside: i64,
+    /// How many of the dependencies that match (over every page) have findings that are all
+    /// counted apart as development only (development_findings equals findings, and no aside).
+    #[prost(int64, tag="8")]
+    pub development: i64,
 }
 /// ListFindingsRequest is the input of ListFindings.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -746,7 +770,8 @@ pub struct ListFindingsRequest {
     pub aside: bool,
     /// With aside set: only the findings set aside for this reason, one of the values of
     /// Finding.aside and GetPostureResponse.aside_by_reason (tests, examples, tooling, vendored,
-    /// suppressed_in_code, reviewed). Empty means every reason. Ignored when aside is not set.
+    /// suppressed_in_code, reviewed, unmaintained, unsound, notice, accepted_by_project). Empty
+    /// means every reason. Ignored when aside is not set.
     #[prost(string, tag="14")]
     pub aside_reason: ::prost::alloc::string::String,
 }
@@ -837,7 +862,10 @@ pub struct Finding {
     /// Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
     /// code generator's folder) or vendored, or for a dangerous call: "suppressed_in_code" (a
     /// reasoned linter comment, as //nolint:gosec // why) or "reviewed" (an "ahto-scan: reviewed
-    /// <reason>" note added after a triage). Empty for a finding in the product.
+    /// <reason>" note added after a triage). For a dependency finding also "unmaintained",
+    /// "unsound" or "notice" (RustSec marks the advisory informational) or "accepted_by_project"
+    /// (the repository's cargo audit or cargo deny ignore list names it). Empty for a finding
+    /// that counts.
     #[prost(string, tag="23")]
     pub aside: ::prost::alloc::string::String,
     /// For a dependency finding: every record of the flaw that names the package, with its
@@ -850,6 +878,11 @@ pub struct Finding {
     /// the text of the comment after its mark. Empty for every other finding.
     #[prost(string, tag="25")]
     pub aside_reason: ::prost::alloc::string::String,
+    /// The package is marked by the project's own manifests as used for development only, and the
+    /// finding is neither known exploited nor malware. It is listed like any other, but counted in
+    /// development, not in the totals, the facets or the summary level.
+    #[prost(bool, tag="26")]
+    pub development: bool,
 }
 /// FindingRecord is one advisory record of a flaw and its affected range for the package.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -964,6 +997,13 @@ pub struct ListFindingsResponse {
     /// of total and of every facet, and listed with aside set on the request.
     #[prost(int64, tag="13")]
     pub aside: i64,
+    /// Matches, with every filter applied, in development-only packages: listed among findings but
+    /// left out of total and of every facet. Always zero with aside set on the request.
+    #[prost(int64, tag="14")]
+    pub development: i64,
+    /// development per severity, every key present like severities.
+    #[prost(message, repeated, tag="15")]
+    pub development_by_severity: ::prost::alloc::vec::Vec<Facet>,
 }
 /// StreamFindingsRequest is the input of StreamFindings.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

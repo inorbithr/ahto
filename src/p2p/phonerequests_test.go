@@ -483,11 +483,13 @@ func TestPhoneOffersRefusals(t *testing.T) {
 	}
 }
 
-func TestPhoneRequestsSettingNeedsPhone(t *testing.T) {
-	s := Settings{Enabled: true, Dir: t.TempDir(), Phone: Phone{Requests: true}}
-	err := s.Validate()
-	if err == nil || !strings.Contains(err.Error(), "phone.requests") {
-		t.Fatalf("requests without phone.enabled: %v", err)
+// Every setting of the link may stay on while the link is off.
+func TestPhoneSettingsStayWhileTheLinkIsOff(t *testing.T) {
+	s := Settings{Enabled: true, Dir: t.TempDir(), Networks: []Network{{ID: "acme"}},
+		Phone: Phone{Agents: true, Terminals: true, Requests: true, Push: PushSettings{Enabled: true}, Attest: AttestRequire}}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Fatalf("with phone.enabled false: %v", err)
 	}
 }
 

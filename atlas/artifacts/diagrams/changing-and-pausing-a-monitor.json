@@ -1,0 +1,111 @@
+{
+  "artifact": "art-7cffc952eeb7d20cd405",
+  "edges": [
+    {
+      "from": "who",
+      "label": "change",
+      "state": "new",
+      "style": "call",
+      "to": "call"
+    },
+    {
+      "from": "call",
+      "label": "first",
+      "state": "new",
+      "style": "data",
+      "to": "saved"
+    },
+    {
+      "from": "call",
+      "label": "then",
+      "state": "new",
+      "style": "flow",
+      "to": "run"
+    },
+    {
+      "from": "run",
+      "label": "goes on",
+      "state": "changed",
+      "style": "data",
+      "to": "ring"
+    },
+    {
+      "from": "run",
+      "label": "changed",
+      "state": "changed",
+      "style": "event",
+      "to": "watch"
+    }
+  ],
+  "height": 330,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "network.admin",
+      "h": 64,
+      "id": "who",
+      "kind": "person",
+      "name": "Person or Term",
+      "w": 180,
+      "x": 20,
+      "y": 130
+    },
+    {
+      "detail": "only the named fields",
+      "h": 64,
+      "id": "call",
+      "kind": "gateway",
+      "name": "UpdateMonitor",
+      "state": "new",
+      "w": 210,
+      "x": 280,
+      "y": 130
+    },
+    {
+      "detail": "the monitor's row",
+      "h": 64,
+      "id": "saved",
+      "kind": "file",
+      "name": "Saved settings",
+      "state": "changed",
+      "w": 210,
+      "x": 580,
+      "y": 20
+    },
+    {
+      "detail": "swaps it in its place",
+      "h": 64,
+      "id": "run",
+      "kind": "app",
+      "name": "Runner",
+      "state": "changed",
+      "w": 210,
+      "x": 580,
+      "y": 130
+    },
+    {
+      "detail": "stays, grows when needed",
+      "h": 64,
+      "id": "ring",
+      "kind": "db",
+      "name": "History file",
+      "state": "changed",
+      "w": 220,
+      "x": 880,
+      "y": 130
+    },
+    {
+      "detail": "get the monitor as it is now",
+      "h": 64,
+      "id": "watch",
+      "kind": "web",
+      "name": "Open pages",
+      "w": 230,
+      "x": 580,
+      "y": 250
+    }
+  ],
+  "text": "Person or Term (network.admin)\nUpdateMonitor (only the named fields) (new)\nSaved settings (the monitor's row) (changed)\nRunner (swaps it in its place) (changed)\nHistory file (stays, grows when needed) (changed)\nOpen pages (get the monitor as it is now)\nPerson or Term → UpdateMonitor: change (new)\nUpdateMonitor → Saved settings: first (new)\nUpdateMonitor → Runner: then (new)\nRunner → History file: goes on (changed)\nRunner → Open pages: changed (changed)",
+  "title": "Changing and pausing a monitor",
+  "width": 1116
+}

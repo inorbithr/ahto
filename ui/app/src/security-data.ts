@@ -451,8 +451,35 @@ export function kindCounts(facets: readonly { value: string; count: bigint | str
  *  and `aside` is how many of those have only findings set aside (tests, examples, generated), which the findings,
  *  the grade and "no known vulnerable version" leave out. So the overview's tile, the Dependencies tab and the
  *  verdict count the same thing. A gateway that sends no `aside` is read as none set aside. */
-export const flawedDependencies = (r: { total: Count; aside?: Count } | null | undefined): number | null =>
-  r ? Math.max(0, int(r.total) - int(r.aside)) : null;
+export const flawedDependencies = (r: { total: Count; aside?: Count; development?: Count } | null | undefined): number | null =>
+  r ? Math.max(0, int(r.total) - int(r.aside) - int(r.development)) : null;
+
+/** Whether every finding of a dependency is in development-only use (Dependency.development_findings), so it is
+ *  counted apart; one set aside is already counted as that. */
+export const developmentOnly = (d: { aside: string; findings?: Count; developmentFindings?: Count }): boolean =>
+  !d.aside && int(d.developmentFindings) > 0 && int(d.developmentFindings) >= int(d.findings);
+
+/** "12 more in development tools (3 critical, 9 high)": the findings in packages the project itself marks as
+ *  development only, which its counts and grade leave out. Empty when there is none. */
+export function developmentNote(n: number, counts: Partial<Record<SeverityKey, number>>): string {
+  if (!n) return "";
+  const parts = SEVERITIES.flatMap((k) => (counts[k] ? [`${num(counts[k]!)} ${k}`] : []));
+  return `${num(n)} more in development tools${parts.length ? ` (${parts.join(", ")})` : ""}`;
+}
+
+/** The dependencies with a finding that counts. `aside` is set when every finding of one is set aside, so the boxes
+ *  that name the packages with the most findings leave it out, as the counts beside them do. */
+export const countedDependencies = <T extends { aside: string; findings?: Count; developmentFindings?: Count }>(deps: readonly T[]): T[] =>
+  deps.filter((d) => !d.aside && !developmentOnly(d));
+
+/** The number of findings of a dependency that counts: all of them less those in development tools. */
+export const shippedFindings = (d: { findings?: Count; developmentFindings?: Count }): number => int(d.findings) - int(d.developmentFindings);
+
+/** The n dependencies with the most findings that count, for the bars. */
+export const worstDependencies = <T extends { name: string; aside: string; maxSeverity: number; findings?: Count; developmentFindings?: Count }>(deps: readonly T[], n: number): T[] =>
+  countedDependencies(deps)
+    .sort((a, b) => shippedFindings(b) - shippedFindings(a) || b.maxSeverity - a.maxSeverity || a.name.localeCompare(b.name))
+    .slice(0, n);
 
 /** The findings the grade counts: all of them but the dangerous calls, as the server grades. */
 export const gradedCount = (p: { findings: bigint | string | number; byKind: readonly { value: string; count: bigint | string | number }[] }): number =>
@@ -467,7 +494,11 @@ type Count = bigint | string | number;
 /** Graded findings (ListFindings over GRADED_KINDS, one per repository) added up: their total, known-exploited and
  *  fixable counts, and findings by severity. The headline, "fixable" and the severity bar all come from these, so
  *  they count the same thing (GetPosture's own by_severity also holds the dangerous calls the grade leaves out). */
-export function sumGraded(rs: readonly { total: Count; kev: Count; fixable: Count; severities: readonly { value: string; count: Count }[] }[]) {
+export function sumGraded(
+  rs: readonly { total: Count; kev: Count; fixable: Count; severities: readonly { value: string; count: Count }[]; development?: Count; developmentBySeverity?: readonly { value: string; count: Count }[] }[],
+) {
+  const devCounts = severityCounts([]);
+  let development = 0;
   const counts = severityCounts([]);
   let findings = 0;
   let kev = 0;
@@ -477,9 +508,14 @@ export function sumGraded(rs: readonly { total: Count; kev: Count; fixable: Coun
     kev += int(r.kev);
     fixable += int(r.fixable);
     const c = severityCounts(r.severities);
-    for (const k of SEVERITIES) counts[k] += c[k];
+    const dev = severityCounts(r.developmentBySeverity ?? []);
+    development += int(r.development);
+    for (const k of SEVERITIES) {
+      counts[k] += c[k];
+      devCounts[k] += dev[k];
+    }
   }
-  return { findings, kev, fixable, counts };
+  return { findings, kev, fixable, counts, development, devCounts };
 }
 
 /** A month facet (value "YYYY-MM") as the month's start, ms UTC, and its count; junk values left out. */
@@ -591,8 +627,22 @@ export function asideLabel(aside: string): { label: string; hint: string; words:
   if (!aside) return null;
   if (aside === "suppressed_in_code") return { label: "Set aside in code", hint: "A linter comment with a reason covers this line. Not counted as an issue.", words: "in code with a reason" };
   if (aside === "reviewed") return { label: "Reviewed", hint: "An ahto-scan note says a person read this call and why it is safe. Not counted as an issue.", words: "reviewed" };
+  const reasons: Record<string, { label: string; hint: string; words: string }> = {
+    unmaintained: { label: "Unmaintained", hint: "RustSec marks this crate unmaintained, which is no vulnerability. Not counted as an issue.", words: "unmaintained crates" },
+    unsound: { label: "Unsound", hint: "RustSec marks this as unsound code, not as a vulnerability. Not counted as an issue.", words: "unsound notices" },
+    notice: { label: "Notice", hint: "RustSec publishes this as a notice, not as a vulnerability. Not counted as an issue.", words: "notices" },
+    accepted_by_project: { label: "Accepted by the project", hint: "The repository's own cargo audit or cargo deny ignore list names this advisory. Not counted as an issue.", words: "accepted by the project" },
+  };
+  if (Object.hasOwn(reasons, aside)) return reasons[aside]!;
   const where: Record<string, string> = { tests: "in tests", examples: "in examples", tooling: "in generator folders", vendored: "in vendored code" };
   return { label: `Set aside · ${aside}`, hint: `Not counted as an issue: ${aside}`, words: where[aside] ?? `as ${aside}` };
+}
+
+/** The rows of a findings list that its total and facets count. The default list also carries, shown and marked but
+ *  in no count, the high and critical findings the project's own ignore list accepts, and the findings in packages
+ *  used for development only. In the set-aside list every row is counted. */
+export function countedRows<T extends { aside: string; development?: boolean }>(rows: readonly T[], asideList = false): T[] {
+  return rows.filter((r) => asideList || (r.aside !== "accepted_by_project" && !(r.development && !r.aside)));
 }
 
 /** The set-aside note of the default Findings view, from GetPosture's total and `aside_by_reason` (the largest
@@ -605,10 +655,18 @@ export function asideNote(total: number, byReason: readonly { value: string; cou
   return { lead: `${num(total)} ${total === 1 ? "finding is" : "findings are"} set aside, not counted:`, parts };
 }
 
-/** The words for a reason named in the address, never the raw value: the reasons the gateway counts (or the six it
+/** What GetPosture's VexSummary could not use, one line each: the refused VEX file, then every warning (a VEX
+ *  record that matches nothing; a deny.toml, audit.toml or CI script whose ignore list was not read, or names what
+ *  matches nothing). The same lines `ahto security posture` prints. */
+export function vexNotes(vex: { source: string; error: string; warnings: readonly string[] } | null | undefined): string[] {
+  if (!vex) return [];
+  return [...(vex.error ? [`${vex.source} refused: ${vex.error}`] : []), ...vex.warnings.map((w) => `Warning: ${w}`)];
+}
+
+/** The words for a reason named in the address, never the raw value: the reasons the gateway counts (or the ten it
  *  has) read as `asideLabel` says; any other value, which anyone can type into the address, reads neutrally. */
 export function asideReasonWords(reason: string, byReason: readonly { value: string }[] | undefined): string {
-  const known = ["tests", "examples", "tooling", "vendored", "suppressed_in_code", "reviewed"].includes(reason) || !!byReason?.some((f) => f.value === reason);
+  const known = ["tests", "examples", "tooling", "vendored", "suppressed_in_code", "reviewed", "unmaintained", "unsound", "notice", "accepted_by_project"].includes(reason) || !!byReason?.some((f) => f.value === reason);
   return (known && asideLabel(reason)?.words) || "for a reason this page does not know";
 }
 

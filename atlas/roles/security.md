@@ -8,7 +8,7 @@ checked: 2026-11-06
 ---
 # Security
 
-A built-in role of the `iohr` catalogue. Its lines come from primary sources, named under each one. `iohr sync` imports it into InOrbit from the catalogue, not from this file: an edit here is not read back.
+This role began as a copy from a catalogue. Its lines come from primary sources, named under each one. This file is the one that counts.
 
 ## Core: always in the brief
 

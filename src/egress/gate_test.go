@@ -617,6 +617,28 @@ func TestHostRefusal(t *testing.T) {
 	}
 }
 
+// TestHostNetwork: an address of the host or in the network of an interface is near, also a
+// public one, and every address is when the interfaces cannot be read.
+func TestHostNetwork(t *testing.T) {
+	old := hostNets
+	t.Cleanup(func() { hostNets = old })
+	hostNets = func() ([]netip.Prefix, error) {
+		return []netip.Prefix{netip.MustParsePrefix("198.51.100.7/28"), netip.MustParsePrefix("2001:db8:1::7/64"), netip.MustParsePrefix("203.0.113.9/32")}, nil
+	}
+	for a, want := range map[string]bool{
+		"198.51.100.7": true, "::ffff:198.51.100.7": true, "198.51.100.1": true, "198.51.100.16": false, "2001:db8:1::ffff": true,
+		"2001:db8:1::ffff%eth0": true, "2001:db8:2::1": false, "203.0.113.9": true, "203.0.113.8": false,
+	} {
+		if got := HostNetwork(netip.MustParseAddr(a)); got != want {
+			t.Errorf("%s: %v", a, got)
+		}
+	}
+	hostNets = func() ([]netip.Prefix, error) { return nil, errors.New("no interfaces") }
+	if !HostNetwork(netip.MustParseAddr("198.51.100.200")) {
+		t.Error("far although nothing is known")
+	}
+}
+
 // TestGateRefusesHostAddresses checks that the gate and its socket check refuse the
 // host's own address, which the address ranges would allow, so a guest cannot reach a
 // service the host serves on it.

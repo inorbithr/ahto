@@ -143,7 +143,7 @@ func (c *crawler) readBlobs(ctx context.Context, blobs []git.ObjectInfo, pending
 				return err
 			}
 			n.fileVersions++
-			if string(v.path) == ".gitmodules" && v.mode != modeSymlink && !modules[i.OID] {
+			if b != nil && string(v.path) == ".gitmodules" && v.mode != modeSymlink && !modules[i.OID] {
 				modules[i.OID] = true
 				if err := c.writeSubmodules(ctx, i.OID); err != nil {
 					return err

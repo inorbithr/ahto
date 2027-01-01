@@ -471,18 +471,18 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 	if err := s.spend(req.GetNonce(), now); err != nil {
 		return nil, err
 	}
+	var opened *identityv1.Session
 	if cur == nil {
-		if cur, err = s.open(ctx, g.Person, key, now); err != nil {
+		if opened, err = s.open(ctx, g.Person, key, now); err != nil {
 			return nil, err
 		}
 	} else {
 		action = "session.reauth"
 		s.sessions.touch(cur, now, 0)
 		cur.proved.Store(now.Unix())
+		opened = s.sessionPB(cur, true)
 	}
-	return &identityv1.VerifySignInResponse{
-		Session: s.sessionPB(cur, true), Person: s.personPB(g.Person),
-	}, nil
+	return &identityv1.VerifySignInResponse{Session: opened, Person: s.personPB(g.Person)}, nil
 }
 
 // verify checks a device key's signature over a challenge of this node for the caller's
@@ -600,13 +600,11 @@ func (s *Service) redeem(ctx context.Context, code string) (*identityv1.VerifySi
 	if !ok {
 		return nil, status.Error(codes.Unauthenticated, "the node's key is not a live credential")
 	}
-	cur, err := s.open(ctx, g.Person, s.Owner, now)
+	opened, err := s.open(ctx, g.Person, s.Owner, now)
 	if err != nil {
 		return nil, err
 	}
-	return &identityv1.VerifySignInResponse{
-		Session: s.sessionPB(cur, true), Person: s.personPB(g.Person),
-	}, nil
+	return &identityv1.VerifySignInResponse{Session: opened, Person: s.personPB(g.Person)}, nil
 }
 
 // spend records a verified challenge until it expires, so it serves once: one sign-in or
@@ -627,21 +625,33 @@ func (s *Service) spend(nonce []byte, now time.Time) error {
 	return nil
 }
 
-// open starts a session and sends its secret to the gateway, which alone hands it on.
-func (s *Service) open(ctx context.Context, person string, cred []byte, now time.Time) (*session, error) {
-	var secret [32]byte
-	_, _ = rand.Read(secret[:])
-	n := &session{id: sha256.Sum256(secret[:]), person: person, cred: cred, client: protocol.FromGateway(ctx, protocol.MDClient), created: now.Unix()}
+// open starts a session and sends its secret to the gateway, which alone hands it on. The answer
+// is the session as the API shows it to the caller that opened it: a web page's holds the second
+// part of the secret (page_secret), which goes nowhere else.
+func (s *Service) open(ctx context.Context, person string, cred []byte, now time.Time) (*identityv1.Session, error) {
+	var b [64]byte
+	_, _ = rand.Read(b[:])
+	secret, second := b[:32], ""
+	n := &session{person: person, cred: cred, client: protocol.FromGateway(ctx, protocol.MDClient), created: now.Unix(), parts: 1}
+	if protocol.FromGateway(ctx, protocol.MDPage) != "" {
+		n.id, n.parts, second = sha256.Sum256(b[:]), 2, hex.EncodeToString(b[32:])
+	} else {
+		n.id = sha256.Sum256(secret)
+	}
 	n.used.Store(now.Unix())
 	n.proved.Store(now.Unix())
 	if err := s.sessions.add(n); err != nil {
 		return nil, status.Error(codes.Internal, "the session was not stored")
 	}
-	if err := grpc.SetHeader(ctx, metadata.Pairs(protocol.MDSetSession, hex.EncodeToString(secret[:]))); err != nil {
+	if err := grpc.SetHeader(ctx, metadata.Pairs(protocol.MDSetSession, hex.EncodeToString(secret))); err != nil {
 		_, _ = s.sessions.end(n.id, endUndelivered)
 		return nil, status.Error(codes.Internal, "the session could not be sent")
 	}
-	return n, nil
+	pb := s.sessionPB(n, true)
+	if second != "" {
+		pb.PageSecret = &second
+	}
+	return pb, nil
 }
 
 // sessionPB is a session as the API shows it, under the network's profile: the personal

@@ -1,0 +1,167 @@
+{
+  "artifact": "art-119cbee314ee890b6a5c",
+  "edges": [
+    {
+      "from": "osv",
+      "style": "data",
+      "to": "parse"
+    },
+    {
+      "from": "parse",
+      "style": "data",
+      "to": "rows"
+    },
+    {
+      "from": "serve",
+      "label": "Reread",
+      "style": "call",
+      "to": "parse"
+    },
+    {
+      "from": "timer",
+      "label": "sync",
+      "state": "ok",
+      "style": "call",
+      "to": "parse"
+    },
+    {
+      "from": "rows",
+      "label": "matched entry",
+      "style": "data",
+      "to": "match"
+    },
+    {
+      "from": "repo",
+      "label": "read",
+      "style": "data",
+      "to": "lists"
+    },
+    {
+      "from": "lists",
+      "label": "accepted",
+      "style": "flow",
+      "to": "match"
+    },
+    {
+      "from": "match",
+      "style": "flow",
+      "to": "out"
+    },
+    {
+      "from": "out",
+      "state": "changed",
+      "style": "flow",
+      "to": "ui"
+    }
+  ],
+  "height": 396,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "informational marker",
+      "h": 60,
+      "id": "osv",
+      "kind": "web",
+      "name": "OSV feed",
+      "w": 200,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "advisory: reads marker, Reread",
+      "h": 60,
+      "id": "parse",
+      "kind": "app",
+      "name": "Feed sync",
+      "w": 200,
+      "x": 280,
+      "y": 20
+    },
+    {
+      "detail": "new column informational",
+      "h": 60,
+      "id": "rows",
+      "kind": "db",
+      "name": "Advisory tables",
+      "w": 200,
+      "x": 540,
+      "y": 20
+    },
+    {
+      "detail": "refills old rows from kept copies",
+      "h": 60,
+      "id": "serve",
+      "kind": "app",
+      "name": "ahto serve start",
+      "w": 200,
+      "x": 280,
+      "y": 120
+    },
+    {
+      "detail": "CLI or timer: rewrites all rows, 304 too",
+      "h": 60,
+      "id": "timer",
+      "kind": "app",
+      "name": "ahto security sync",
+      "state": "ok",
+      "w": 200,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "audit.toml, deny.toml, scripts",
+      "h": 60,
+      "id": "repo",
+      "kind": "file",
+      "name": "Repository at commit",
+      "w": 200,
+      "x": 20,
+      "y": 220
+    },
+    {
+      "detail": "scope proven, else warning",
+      "h": 60,
+      "id": "lists",
+      "kind": "app",
+      "name": "Cargo list readers",
+      "w": 200,
+      "x": 280,
+      "y": 220
+    },
+    {
+      "detail": "aside; Low or unrated twin follows",
+      "h": 60,
+      "id": "match",
+      "kind": "app",
+      "name": "Commit analysis",
+      "state": "changed",
+      "w": 200,
+      "x": 540,
+      "y": 220
+    },
+    {
+      "detail": "listed, counted, not graded",
+      "h": 60,
+      "id": "out",
+      "kind": "gateway",
+      "name": "Posture and findings",
+      "w": 200,
+      "x": 800,
+      "y": 220
+    },
+    {
+      "detail": "web shows VEX and list warnings",
+      "h": 60,
+      "id": "ui",
+      "kind": "person",
+      "name": "CLI and web app",
+      "state": "changed",
+      "w": 200,
+      "x": 800,
+      "y": 320
+    }
+  ],
+  "text": "OSV feed (informational marker)\nFeed sync (advisory: reads marker, Reread)\nAdvisory tables (new column informational)\nahto serve start (refills old rows from kept copies)\nahto security sync (CLI or timer: rewrites all rows, 304 too) (ok)\nRepository at commit (audit.toml, deny.toml, scripts)\nCargo list readers (scope proven, else warning)\nCommit analysis (aside; Low or unrated twin follows) (changed)\nPosture and findings (listed, counted, not graded)\nCLI and web app (web shows VEX and list warnings) (changed)\nOSV feed → Feed sync\nFeed sync → Advisory tables\nahto serve start → Feed sync: Reread\nahto security sync → Feed sync: sync (ok)\nAdvisory tables → Commit analysis: matched entry\nRepository at commit → Cargo list readers: read\nCargo list readers → Commit analysis: accepted\nCommit analysis → Posture and findings\nPosture and findings → CLI and web app (changed)",
+  "title": "Set aside: RustSec notices and cargo ignore lists",
+  "width": 1016
+}

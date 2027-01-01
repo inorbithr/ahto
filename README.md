@@ -9,18 +9,18 @@
 
 # ahto
 
-Your coding agent stops running `git log` and `grep` over and over.
+Your coding agent knows the code before it changes it.
 
-ahto keeps every commit, file, author and symbol of your repositories as tables on your
-disk. Your agent asks, and gets the answer fast. One binary and a local lake: no account,
-no cloud, nothing uploaded.
+One call tells it who uses a function, who last changed it and why, and which tests to run.
+ahto keeps every commit, file, author and symbol of your repositories as tables on your disk.
+One binary and a local lake: no account, no cloud, nothing uploaded.
 
 <!-- private:start -->
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/scene-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/images/scene-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/scene-wide-dark.svg">
-  <img src="docs/images/scene-wide-light.svg" alt="One question about the function String of github.com/golang/example. The agent calls explain_symbol once. The answer: main calls it in hello/hello.go, line 68, and two tests use it. Russ Cox added it on 2023-07-28, and his commit says why. A second call, relevant_tests, gives the command that tests it." width="100%">
+  <img src="docs/images/scene-wide-light.svg" alt="One question about the function String of github.com/golang/example. The agent calls explain_symbol once. The answer: main calls it in hello/hello.go, line 68, and two tests use it. Russ Cox changed it last, on 2023-07-28, and that commit says why. A second call, relevant_tests, gives the command that tests it." width="100%">
 </picture>
 
 <sub>Real answers of ahto v0.2.11 about [golang/example](https://github.com/golang/example), shortened. The [quick start](#quick-start) crawls the same repository.</sub>
@@ -67,12 +67,13 @@ used to chain `grep`, `git log` and `git blame`. With ahto it is one MCP call:
   "name": "explain_symbol",
   "arguments": {
     "repository": "<id>",
-    "name": "cleanListing"
+    "name": "cleanListing",
+    "section": "all"
   }
 }
 ```
 
-One answer, 22 rows in 7 sections on v0.2.2 (shortened here). The first call took 55 to 88 ms,
+One answer, 12 rows in 7 sections (shortened here). The first call took 55 to 88 ms,
 measured on an Apple M4 Pro with v0.1.4 ([study 0020](atlas/studies/0020-the-readme-and-docs-overhaul.md)):
 
 ```text
@@ -80,12 +81,13 @@ definition  internal/cmd/weave/weave.go:243  function (text string) string (33 l
 doc         internal/cmd/weave/weave.go:241  cleanListing removes entirely blank leading and trailing lines from text, and removes n leading tabs.
 caller      internal/cmd/weave/weave.go:186  main
 callee      internal/cmd/weave/weave.go:252  leadingTabs
-history     7f05d217867b                     2025-09-15  internal/cmd/weave: print two levels of headings in TOC
-owner       Rob Findley                      3 changes, last 2025-09-15
-co_change   gotypes/weave.go                 1 of 7 commits that changed it
+history     1d341ffebc2d                     2023-05-11  added: cmd/weave: move weave to a common location
+owner       Jonathan Amsterdam               1 change, last 2023-05-11
+co_change   gotypes/weave.go                 1 of 1 commits that changed it
 ```
 
-The full answer has 5 callees, 7 history rows, 3 owners and 4 co-changes. A symbol that
+The full answer has 5 callees and 2 co-changes. The history of a symbol starts where its
+file was added or moved to its path. A symbol that
 has tests, references or a security fix in its file also gets `test`, `reference` and
 `security` rows; this one has none.
 
@@ -106,7 +108,7 @@ hello/reverse/example_test.go:14  ExampleString  calls String  go test ./hello/r
 hello/reverse/reverse_test.go:17  TestString     calls String  go test ./hello/reverse -run '^TestString$'
 ```
 
-The answers are from ahto v0.2.2, measured on `golang/example` (76 commits), loopback
+The first answer is from 2026-12-29, the second from v0.2.2, both on `golang/example` (76 commits)
 ([how](atlas/studies/0020-the-readme-and-docs-overhaul.md)).
 
 Status: open source and in active development. Commands, tables and settings can still
@@ -118,7 +120,7 @@ change between releases.
 curl -fsSL https://ahto.dev/install.sh | sh          # Linux and macOS, amd64 and arm64; no sudo
 ahto setup                                           # connect your coding agents
 ahto crawl https://github.com/golang/example         # copy the history to your disk and parse it
-ahto function call explain_symbol name=cleanListing  # what a symbol is, who calls it, who owns it
+ahto function call explain_symbol name=cleanListing  # what a symbol is, who calls it, which tests reach it
 ahto security sync                                   # optional: `ahto serve` runs this first sync itself; posture says unknown until feeds exist
 ahto security posture                                # check the repository's safety at its head
 ahto history gotypes/weave.go                        # the commits that changed a path

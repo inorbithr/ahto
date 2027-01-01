@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -29,6 +31,13 @@ const codeIndexEntries = 256
 // binarySniff is how many leading bytes decide that a blob is binary, as git does
 // (buffer_is_binary): a NUL among them.
 const binarySniff = 8000
+
+// lowered is the budget of bytes for the copies of files over freeRead that searches make (codeIndex.grep).
+// A larger file takes all of it. Variables for the test.
+var (
+	lowerBytes int64 = wholeBytes
+	lowered          = semaphore.NewWeighted(lowerBytes)
+)
 
 // errIndexTooBig stops a build whose text outgrows the search memory.
 var errIndexTooBig = errors.New("code index: the head's text is larger than search_memory")
@@ -119,7 +128,7 @@ func (ib *indexBuilder) bloom(b []byte) []uint64 {
 
 // buildCodeIndex reads the text files of commit in the mirror at dir. It skips what git
 // grep -I skips: symlinks, submodules, and blobs with a NUL in their first 8,000 bytes. A head whose
-// text passes limit bytes is a tooBig index.
+// text passes limit bytes, or has one file much too large for it, is a tooBig index.
 func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit git.OID, limit int64, reserve func(int64) bool) (*codeIndex, error) {
 	type entry struct {
 		path string
@@ -167,25 +176,57 @@ func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit 
 			}
 		}
 	}
-	isBlob := func(info git.ObjectInfo) bool { return info.Type == "blob" }
+	// A blob is held beside the text while it is copied, so one file may take an eighth of the limit, or 16 MB of a small
+	// one: 96 MB with the default search memory. The largest text of the Linux kernel has 23.
+	most := min(limit, max(limit/8, 16<<20))
+	isBlob := func(info git.ObjectInfo) bool { return info.Type == "blob" && (limit <= 0 || info.Size <= most) }
 	x := &codeIndex{}
 	// The sizes are known before the bodies are read (git cat-file reports them), so the text
 	// is allocated once at its largest size, not grown by append, which holds the old and the
 	// new array together while it copies (#1088). Binary blobs are counted too (they are known
 	// only when read), so the text may end shorter and is then copied once to its size. The
-	// sum is capped at the limit and is not asked of reserve: a repository of assets would
-	// evict other indexes for room its text never takes. Each blob asks for the text it keeps.
+	// sum is not asked of reserve: a repository of assets would evict other indexes for room
+	// its text never takes. Each blob asks for the text it keeps.
 	var want int64
+	var large []git.OID // blobs over that size: only the start is read
 	if err := stream.Each(ctx, ids(), func(info git.ObjectInfo) bool {
 		if isBlob(info) {
 			want += info.Size
+		} else if info.Type == "blob" {
+			large = append(large, info.OID)
 		}
 		return false
 	}, func(git.ObjectInfo, []byte) error { return nil }); err != nil {
 		return nil, err
 	}
-	if limit > 0 {
-		want = min(want, limit)
+	for _, id := range large {
+		b, err := stream.Head(ctx, id, binarySniff)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.IndexByte(b, 0) < 0 {
+			return &codeIndex{tooBig: true}, nil
+		}
+	}
+	// Blobs that are over the limit together may still hold little text. Their text is counted first, and nothing of it is held:
+	// an index that does not fit then never takes the memory of one that does. The price is a second read of such a head.
+	if limit > 0 && want > limit {
+		want = 0
+		err := stream.Each(ctx, ids(), isBlob, func(_ git.ObjectInfo, b []byte) error {
+			if bytes.IndexByte(b[:min(len(b), binarySniff)], 0) < 0 {
+				want += int64(len(b))
+			}
+			if want > limit {
+				return errIndexTooBig
+			}
+			return nil
+		})
+		if errors.Is(err, errIndexTooBig) {
+			return &codeIndex{tooBig: true}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	if want > 0 {
 		x.text = make([]byte, 0, want)
@@ -243,61 +284,181 @@ func (x *codeIndex) textOf(path string) ([]byte, bool) {
 	return x.text[f.off : f.off+f.size], true
 }
 
-// grep finds the lines that hold every word, ignoring ASCII case, in path and line order:
-// the first max of them, and whether there are more. ok is false when the index cannot
-// answer the same as git grep (a word with a byte outside ASCII or a line feed); the
-// caller runs git grep then.
-func (x *codeIndex) grep(ctx context.Context, words []string, max int) (lines []git.GrepLine, more, ok bool) {
+// under is the files at or under path, all of them when path is "": one run of the path
+// order, found by binary search, so the files outside it are never read.
+func (x *codeIndex) under(path string) []indexedFile {
+	if path == "" {
+		return x.files
+	}
+	at := func(p string) (int, bool) {
+		return slices.BinarySearchFunc(x.files, p, func(f indexedFile, p string) int { return strings.Compare(f.path, p) })
+	}
+	if i, ok := at(path); ok {
+		return x.files[i : i+1]
+	}
+	lo, _ := at(path + "/")
+	hi, _ := at(path + "0") // '0' is the byte after '/'
+	return x.files[lo:hi]
+}
+
+// lowerWord is w with ASCII lower case, and false when git grep folds it differently (a
+// byte outside ASCII) or it is empty (an empty pattern matches every line in git grep; not worth a copy).
+func lowerWord(w string) ([]byte, bool) {
+	b := []byte(w)
+	for j, c := range b {
+		if c >= 0x80 {
+			return nil, false
+		}
+		b[j] = lowerASCII[c]
+	}
+	return b, len(b) > 0
+}
+
+func trigrams(tris []uint32, b []byte) []uint32 {
+	for j := 0; j+3 <= len(b); j++ {
+		tris = append(tris, uint32(b[j])<<16|uint32(b[j+1])<<8|uint32(b[j+2]))
+	}
+	return tris
+}
+
+// orWord is a word with alternatives: a file or a line holds it when it holds one of them.
+type orWord struct {
+	alts [][]byte
+	tris [][]uint32 // of each alternative
+}
+
+func (o *orWord) mayBeIn(f *indexedFile) bool { return slices.ContainsFunc(o.tris, f.mayHold) }
+
+func (o *orWord) in(line []byte) bool {
+	return slices.ContainsFunc(o.alts, func(a []byte) bool { return bytes.Contains(line, a) })
+}
+
+// nextOf is where the first of keys starts in low at or after at, or -1. next holds where
+// each was found last (-1 before the first look), so each key reads the text once.
+func nextOf(low []byte, at int, keys [][]byte, next []int) int {
+	best := len(low)
+	for k, key := range keys {
+		if next[k] < at {
+			next[k] = len(low)
+			if i := bytes.Index(low[at:], key); i >= 0 {
+				next[k] = at + i
+			}
+		}
+		best = min(best, next[k])
+	}
+	if best == len(low) {
+		return -1
+	}
+	return best
+}
+
+// answers is whether grep answers these words as git grep does; there may be no index yet (nil), or none that fits.
+func (x *codeIndex) answers(words []string) bool {
+	if x == nil || x.tooBig {
+		return false
+	}
+	for _, w := range words {
+		for a := range strings.SplitSeq(w, query.Alt) {
+			if _, ok := lowerWord(a); !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// grep finds the lines that hold every word (one of its alternatives, see query.Alt),
+// ignoring ASCII case, in the files at or under path, in path and line order: the first max
+// of them, and whether there are more. ok is false when the index cannot answer the same as
+// git grep (a word with a byte outside ASCII); the caller runs git grep then.
+func (x *codeIndex) grep(ctx context.Context, words []string, path string, max int) (lines []git.GrepLine, more, ok bool) {
 	if x == nil || x.tooBig {
 		return nil, false, false
 	}
 	if len(words) == 0 || max <= 0 {
 		return nil, false, true
 	}
-	lw := make([][]byte, len(words))
+	lw := make([][]byte, 0, len(words)) // the words with no alternative
+	var ors []orWord
 	longest := 0
 	var tris []uint32
-	for i, w := range words {
-		b := []byte(w)
-		for j, c := range b {
-			if c >= 0x80 || c == '\n' {
-				return nil, false, false
+	for _, w := range words {
+		if strings.Contains(w, query.Alt) {
+			var o orWord
+			for a := range strings.SplitSeq(w, query.Alt) {
+				b, ok := lowerWord(a)
+				if !ok {
+					return nil, false, false
+				}
+				o.alts, o.tris = append(o.alts, b), append(o.tris, trigrams(nil, b))
 			}
-			b[j] = lowerASCII[c]
+			ors = append(ors, o)
+			continue
 		}
-		if len(b) == 0 {
-			return nil, false, false // git grep -e '' matches every line; not worth a copy
+		b, ok := lowerWord(w)
+		if !ok {
+			return nil, false, false
 		}
-		lw[i] = b
-		if len(b) > len(lw[longest]) {
-			longest = i
+		if len(lw) > 0 && len(b) > len(lw[longest]) {
+			longest = len(lw)
 		}
-		for j := 0; j+3 <= len(b); j++ {
-			tris = append(tris, uint32(b[j])<<16|uint32(b[j+1])<<8|uint32(b[j+2]))
-		}
+		lw = append(lw, b)
+		tris = trigrams(tris, b)
 	}
-	key := lw[longest]
+	// Lines are found by the longest word every line must hold, or, when each word has
+	// alternatives, by the alternatives of the first one.
+	var keys [][]byte
+	var next []int
+	if len(lw) == 0 {
+		keys, next = ors[0].alts, make([]int, len(ors[0].alts))
+	}
+	var key []byte
+	if len(lw) > 0 {
+		key = lw[longest]
+	}
 	var low []byte
-	for fi := range x.files {
-		f := &x.files[fi]
+files:
+	for fi, files := 0, x.under(path); fi < len(files); fi++ {
+		f := &files[fi]
 		if !f.mayHold(tris) {
 			continue
+		}
+		for i := range ors {
+			if !ors[i].mayBeIn(f) {
+				continue files
+			}
 		}
 		if fi%256 == 0 && ctx.Err() != nil {
 			return lines, true, true
 		}
 		orig := x.text[f.off : f.off+f.size]
+		copied := min(int64(f.size), lowerBytes)
+		if f.size > freeRead { // large copies share a budget over all callers, and are not kept for the next file
+			if lowered.Acquire(ctx, copied) != nil {
+				return lines, true, true
+			}
+			low = make([]byte, 0, f.size)
+		}
 		low = append(low[:0], orig...)
 		for i, c := range low {
 			low[i] = lowerASCII[c]
 		}
+		for k := range next {
+			next[k] = -1
+		}
 		line, from := 1, 0 // line is the number of the line that starts at byte from
 		for at := 0; at < len(low); {
-			i := bytes.Index(low[at:], key)
+			var i int
+			if keys == nil {
+				if i = bytes.Index(low[at:], key); i >= 0 {
+					i += at
+				}
+			} else {
+				i = nextOf(low, at, keys, next)
+			}
 			if i < 0 {
 				break
 			}
-			i += at
 			start := bytes.LastIndexByte(low[:i], '\n') + 1
 			end := bytes.IndexByte(low[i:], '\n')
 			if end < 0 {
@@ -305,15 +466,22 @@ func (x *codeIndex) grep(ctx context.Context, words []string, max int) (lines []
 			} else {
 				end += i
 			}
-			if holdsAll(low[start:end], lw, longest) {
+			if holdsAll(low[start:end], lw, longest) && holdsEach(low[start:end], ors) {
 				line += bytes.Count(low[from:start], []byte{'\n'})
 				from = start
 				if len(lines) == max {
+					if f.size > freeRead {
+						lowered.Release(copied)
+					}
 					return lines, true, true
 				}
-				lines = append(lines, git.GrepLine{Path: f.path, Line: line, Text: string(bytes.TrimSuffix(orig[start:end], []byte{'\r'}))})
+				lines = append(lines, git.GrepLine{Path: f.path, Line: line, Text: git.LineText(bytes.TrimSuffix(orig[start:end], []byte{'\r'}), words)})
 			}
 			at = end + 1
+		}
+		if f.size > freeRead {
+			lowered.Release(copied)
+			low = nil
 		}
 	}
 	return lines, false, true
@@ -323,6 +491,16 @@ func (x *codeIndex) grep(ctx context.Context, words []string, max int) (lines []
 func holdsAll(line []byte, words [][]byte, skip int) bool {
 	for i, w := range words {
 		if i != skip && !bytes.Contains(line, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// holdsEach says whether line holds one alternative of every word of ors.
+func holdsEach(line []byte, ors []orWord) bool {
+	for i := range ors {
+		if !ors[i].in(line) {
 			return false
 		}
 	}

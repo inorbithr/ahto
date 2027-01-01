@@ -1,0 +1,154 @@
+{
+  "artifact": "art-e5884f871949d92366df",
+  "edges": [
+    {
+      "from": "caller",
+      "label": "add, test",
+      "style": "call",
+      "to": "service"
+    },
+    {
+      "from": "service",
+      "label": "saves",
+      "style": "data",
+      "to": "file"
+    },
+    {
+      "from": "file",
+      "label": "after a step back",
+      "style": "data",
+      "to": "older"
+    },
+    {
+      "from": "service",
+      "label": "starts",
+      "style": "flow",
+      "to": "runner"
+    },
+    {
+      "from": "runner",
+      "label": "when due",
+      "style": "call",
+      "to": "probe"
+    },
+    {
+      "from": "probe",
+      "label": "every address",
+      "style": "call",
+      "to": "guard"
+    },
+    {
+      "from": "probe",
+      "label": "SERVING?",
+      "state": "new",
+      "style": "call",
+      "to": "target"
+    },
+    {
+      "from": "runner",
+      "label": "result",
+      "style": "data",
+      "to": "ring"
+    }
+  ],
+  "height": 340,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "one address: grpc:// or grpcs://",
+      "h": 64,
+      "id": "caller",
+      "kind": "app",
+      "name": "Term, CLI, API",
+      "w": 190,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "checks the address, refuses all else",
+      "h": 64,
+      "id": "service",
+      "kind": "gateway",
+      "name": "MonitorService",
+      "state": "changed",
+      "w": 200,
+      "x": 270,
+      "y": 120
+    },
+    {
+      "detail": "kind: grpc, no new field",
+      "h": 64,
+      "id": "file",
+      "kind": "db",
+      "name": "Saved settings",
+      "state": "changed",
+      "w": 200,
+      "x": 270,
+      "y": 260
+    },
+    {
+      "detail": "keeps it, paused",
+      "h": 64,
+      "id": "older",
+      "kind": "gateway",
+      "name": "ahto 0.2.19",
+      "w": 190,
+      "x": 20,
+      "y": 260
+    },
+    {
+      "detail": "same timer, same limits",
+      "h": 64,
+      "id": "runner",
+      "kind": "queue",
+      "name": "Runner",
+      "w": 170,
+      "x": 530,
+      "y": 120
+    },
+    {
+      "detail": "one call, one connection",
+      "h": 64,
+      "id": "probe",
+      "kind": "app",
+      "name": "Prober",
+      "state": "changed",
+      "w": 180,
+      "x": 760,
+      "y": 120
+    },
+    {
+      "detail": "checked when it connects",
+      "h": 64,
+      "id": "guard",
+      "kind": "key",
+      "name": "Address rules",
+      "w": 180,
+      "x": 760,
+      "y": 260
+    },
+    {
+      "detail": "grpc.health.v1",
+      "h": 64,
+      "id": "target",
+      "kind": "cloud",
+      "name": "Watched service",
+      "w": 170,
+      "x": 1000,
+      "y": 120
+    },
+    {
+      "detail": "8 bytes a check",
+      "h": 64,
+      "id": "ring",
+      "kind": "db",
+      "name": "History file",
+      "w": 170,
+      "x": 530,
+      "y": 260
+    }
+  ],
+  "text": "Term, CLI, API (one address: grpc:// or grpcs://)\nMonitorService (checks the address, refuses all else) (changed)\nSaved settings (kind: grpc, no new field) (changed)\nahto 0.2.19 (keeps it, paused)\nRunner (same timer, same limits)\nProber (one call, one connection) (changed)\nAddress rules (checked when it connects)\nWatched service (grpc.health.v1)\nHistory file (8 bytes a check)\nTerm, CLI, API → MonitorService: add, test\nMonitorService → Saved settings: saves\nSaved settings → ahto 0.2.19: after a step back\nMonitorService → Runner: starts\nRunner → Prober: when due\nProber → Address rules: every address\nProber → Watched service: SERVING? (new)\nRunner → History file: result",
+  "title": "A gRPC health check as a monitor",
+  "width": 1186
+}

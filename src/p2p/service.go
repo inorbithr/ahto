@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,11 +35,15 @@ type Server struct {
 
 	// nodes is an immutable slice, replaced whole by Swap (RFC 0051 section 7): a reader
 	// loads it once and holds no lock.
-	nodes  atomic.Pointer[[]*Node]
-	shares *Shares
-	ops    Ops
-	phone  *PhoneLink
-	rl     reloader
+	nodes     atomic.Pointer[[]*Node]
+	shares    *Shares
+	ops       Ops
+	phone     *PhoneLink
+	rl        reloader
+	applied   atomic.Pointer[Settings] // SetApplied
+	appliedMu sync.Mutex               // orders SetApplied and OnApplied
+	onApplied []func(Settings)
+	signIn    string // the network that carries the gateway's sign-in: SetSignIn
 	// revoked is the revoked invite ids, set by WithOps when Ops.RevokedPath is.
 	revoked *Revoked
 }
@@ -50,10 +55,18 @@ func (s *Server) WithPhone(p *PhoneLink) *Server { s.phone = p; return s }
 // Phone is the phone link, nil when p2p.phone.enabled is off.
 func (s *Server) Phone() *PhoneLink { return s.phone }
 
+// Undo undoes a change that saved network id: see Ops.Begin.
+type Undo func(id string, reload func() error) error
+
 // Ops is what CreateNetwork, CreateInvite, JoinNetwork, AdmitMember, PublishLog and FinishJoin do. The command line owns the code (the CA key,
 // the saved settings file), so the gateway is given it here, and the command and the
 // service run the same functions. Unset, each answers UNIMPLEMENTED.
 type Ops struct {
+	// Begin is called before each change the server may have to undo (Create, Join, Finish,
+	// Forget), under the server's lock; the function it returns undoes the change for the
+	// network it saved, and calls reload between putting the settings back and removing files.
+	// Unset, a change whose networks do not start stays saved.
+	Begin  func() (undo Undo)
 	Create func(context.Context, *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error)
 	Invite func(context.Context, *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error)
 	Join   func(context.Context, *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error)
@@ -119,8 +132,12 @@ func CodedReasonMeta(code codes.Code, reason string, meta map[string]string, err
 	return &codedError{code: code, reason: reason, meta: meta, err: err}
 }
 
-// opError is the gRPC status of an Op's error: its tag, else INVALID_ARGUMENT.
+// opError is the gRPC status of an Op's error: its tag, else INVALID_ARGUMENT. An answer of
+// the server itself, which names its reason, stays as it is.
 func opError(err error) error {
+	if protocol.Reason(err) != "" {
+		return err
+	}
 	var c *codedError
 	if errors.As(err, &c) {
 		if c.reason != "" {
@@ -152,6 +169,7 @@ func (s *Server) CreateNetwork(ctx context.Context, req *p2pv1.CreateNetworkRequ
 		return nil, status.Error(codes.InvalidArgument, "network is required")
 	}
 	var res *p2pv1.CreateNetworkResponse
+	before := s.runningIDs()
 	running, err := s.Reconfigure(ctx, func() (id string, err error) {
 		res, err = s.ops.Create(ctx, req)
 		return res.GetNetwork(), err
@@ -160,7 +178,7 @@ func (s *Server) CreateNetwork(ctx context.Context, req *p2pv1.CreateNetworkRequ
 	if err != nil {
 		return nil, err
 	}
-	res.RestartRequired = restart
+	res.RestartRequired, res.AlsoStarted = restart, s.startedSince(before, res.GetNetwork())
 	return res, nil
 }
 
@@ -218,6 +236,7 @@ func (s *Server) JoinNetwork(ctx context.Context, req *p2pv1.JoinNetworkRequest)
 		return nil, status.Error(codes.InvalidArgument, "invite and fingerprint are required")
 	}
 	var res *p2pv1.JoinNetworkResponse
+	before := s.runningIDs()
 	running, err := s.Reconfigure(ctx, func() (id string, err error) {
 		res, err = s.ops.Join(ctx, req)
 		return res.GetNetwork(), err
@@ -226,7 +245,7 @@ func (s *Server) JoinNetwork(ctx context.Context, req *p2pv1.JoinNetworkRequest)
 	if err != nil {
 		return nil, err
 	}
-	res.RestartRequired = restart
+	res.RestartRequired, res.AlsoStarted = restart, s.startedSince(before, res.GetNetwork())
 	return res, nil
 }
 
@@ -423,6 +442,44 @@ func NewServer(nodes []*Node, shares *Shares) *Server {
 	return s
 }
 
+// SetApplied records the settings that hold now, as the last Reload put them into effect.
+// The node list does not say whether networking is on: a network can wait for its key file.
+func (s *Server) SetApplied(c Settings) {
+	s.appliedMu.Lock()
+	defer s.appliedMu.Unlock()
+	s.applied.Store(&c)
+	for _, fn := range s.onApplied {
+		fn(c)
+	}
+}
+
+// OnApplied calls fn with the settings that hold now, and again after every Reload that puts
+// others into effect, one call at a time and before the call that caused it answers. For what
+// lives outside this service and follows it, such as the task store's identity.
+func (s *Server) OnApplied(fn func(Settings)) {
+	s.appliedMu.Lock()
+	defer s.appliedMu.Unlock()
+	s.onApplied = append(s.onApplied, fn)
+	if c := s.applied.Load(); c != nil {
+		fn(*c)
+	}
+}
+
+// Applied is the settings that hold now; the zero value before any was put into effect.
+func (s *Server) Applied() Settings {
+	if c := s.applied.Load(); c != nil {
+		return *c
+	}
+	return Settings{}
+}
+
+// SetSignIn names the network that carries the gateway's sign-in (authority.member); its node
+// is not taken away while the gateway runs. Set once, before the server serves.
+func (s *Server) SetSignIn(network string) { s.signIn = network }
+
+// On reports whether networking is on in this process now.
+func (s *Server) On() bool { return s.Applied().Enabled }
+
 // Local is the service as the gateway serves it in this process.
 func (s *Server) Local() (protocol.Local, error) {
 	files, err := pb.Files()
@@ -463,6 +520,7 @@ func (s *Server) ListNetworks(ctx context.Context, _ *p2pv1.ListNetworksRequest)
 			Shares:       ps,
 			IsMember:     st.Member,
 			HoldsCaKey:   st.HoldsCA,
+			Running:      proto.Bool(true),
 		})
 	}
 	return &p2pv1.ListNetworksResponse{Networks: s.appendStopped(ctx, out)}, nil
@@ -493,10 +551,26 @@ func (s *Server) appendStopped(ctx context.Context, out []*p2pv1.Network) []*p2p
 			PeerId:          peerID,
 			Mode:            saved.Mode,
 			RestartRequired: true,
+			Running:         proto.Bool(false),
 			HoldsCaKey:      holdsCA(saved, n),
 		})
 	}
 	return out
+}
+
+// runningIDs is the ids of the networks that run, in config order.
+func (s *Server) runningIDs() []string {
+	nodes := s.Nodes()
+	ids := make([]string, len(nodes))
+	for i, nd := range nodes {
+		ids[i] = nd.n.ID
+	}
+	return ids
+}
+
+// startedSince is the networks that run now, were not in before and are not made.
+func (s *Server) startedSince(before []string, made string) []string {
+	return slices.DeleteFunc(s.runningIDs(), func(id string) bool { return id == made || slices.Contains(before, id) })
 }
 
 // running reports whether a node runs network id.

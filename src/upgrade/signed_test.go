@@ -115,7 +115,8 @@ func (f fx) install(t *testing.T, r rel, want string) (string, error) {
 	if name == "" {
 		name = Asset(runtime.GOOS, runtime.GOARCH)
 	}
-	return f.c.Install(t.Context(), r.make(t), name, f.target, want)
+	in, err := f.c.Install(t.Context(), r.make(t), name, f.target, want)
+	return in.Version, err
 }
 
 func (f fx) unchanged(t *testing.T) {
@@ -337,8 +338,8 @@ func TestRollback(t *testing.T) {
 	}
 	// The real thing.
 	tag, err := f.c.Trust.Rollback(f.target, goos, goarch)
-	if err != nil || tag != "v0.2.1" {
-		t.Fatalf("Rollback = %q, %v", tag, err)
+	if err != nil || tag.Version != "v0.2.1" {
+		t.Fatalf("Rollback = %+v, %v", tag, err)
 	}
 	if now, _ := os.ReadFile(f.target); string(now) != string(fakeBinary("v0.2.1")) {
 		t.Errorf("target = %q", now)
@@ -404,7 +405,7 @@ func TestInstallHTTP(t *testing.T) {
 	name := Asset(runtime.GOOS, runtime.GOARCH)
 	srv := httptest.NewServer(http.StripPrefix("/download/v9.9.9/", http.FileServer(http.Dir(dir))))
 	defer srv.Close()
-	if got, err := f.c.Install(t.Context(), srv.URL+"/download/v9.9.9", name, f.target, "v9.9.9"); err != nil || got != "v9.9.9" {
+	if got, err := f.c.Install(t.Context(), srv.URL+"/download/v9.9.9", name, f.target, "v9.9.9"); err != nil || got.Version != "v9.9.9" {
 		t.Fatalf("Install = %q, %v", got, err)
 	}
 	if _, err := f.c.Install(t.Context(), srv.URL+"/download/v9.9.9", name, f.target, "v9.9.8"); err == nil {
@@ -427,7 +428,7 @@ func TestInstallZipSigned(t *testing.T) {
 	good := fakeBinary("v9.9.9")
 	z := zipArchive(t, map[string][]byte{"ahto-windows-amd64/ahto.exe": good})
 	dir := rel{priv: f.priv, name: name, arc: z, bin: good}.make(t)
-	if got, err := f.c.Install(t.Context(), dir, name, f.target, "v9.9.9"); err != nil || got != "v9.9.9" {
+	if got, err := f.c.Install(t.Context(), dir, name, f.target, "v9.9.9"); err != nil || got.Version != "v9.9.9" {
 		t.Fatalf("Install = %q, %v", got, err)
 	}
 	f.target = target(t)
@@ -498,8 +499,8 @@ func TestInstallRealDist(t *testing.T) {
 		return tag, nil
 	}
 	got, err := c.Install(t.Context(), dir, name, target, tag)
-	if err != nil || got != tag {
-		t.Fatalf("Install = %q, %v (want %q)", got, err, tag)
+	if err != nil || got.Version != tag {
+		t.Fatalf("Install = %+v, %v (want %q)", got, err, tag)
 	}
 }
 

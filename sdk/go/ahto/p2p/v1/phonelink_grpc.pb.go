@@ -41,6 +41,8 @@ const (
 	PhoneLinkService_ResolvePhoneRequest_FullMethodName = "/ahto.p2p.v1.PhoneLinkService/ResolvePhoneRequest"
 	PhoneLinkService_PublishShares_FullMethodName       = "/ahto.p2p.v1.PhoneLinkService/PublishShares"
 	PhoneLinkService_PushTerminalFrame_FullMethodName   = "/ahto.p2p.v1.PhoneLinkService/PushTerminalFrame"
+	PhoneLinkService_PublishViews_FullMethodName        = "/ahto.p2p.v1.PhoneLinkService/PublishViews"
+	PhoneLinkService_PushViewPart_FullMethodName        = "/ahto.p2p.v1.PhoneLinkService/PushViewPart"
 	PhoneLinkService_ListPhones_FullMethodName          = "/ahto.p2p.v1.PhoneLinkService/ListPhones"
 )
 
@@ -128,6 +130,26 @@ type PhoneLinkServiceClient interface {
 	// request_id, a terminal_id that differs from the frame's or data over 16 KiB;
 	// FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off.
 	PushTerminalFrame(ctx context.Context, in *PushTerminalFrameRequest, opts ...grpc.CallOption) (*PushTerminalFrameResponse, error)
+	// Says what the paired phones may open (RFC 0074): the views, at most 128, and the phones they
+	// are for, at most 32. Both lists are one value and replace the last one whole. Only the named
+	// phones are sent it, as one PhoneViews; with no views or no phones nobody has any. A phone that
+	// is taken off the list is sent an empty PhoneViews at once, and an open request on a view that is
+	// gone, or of a phone that is not named any more, ends with UNSHARED. The value lives until the
+	// next call or the end of the publisher's WatchLink stream; a phone that is unpaired leaves it.
+	// Errors: INVALID_ARGUMENT for an empty, long or repeated id or a text over its length;
+	// RESOURCE_EXHAUSTED for too many views or phones or a list over one frame; FAILED_PRECONDITION
+	// without an open WatchLink stream on the network or with p2p.phone.views off; NOT_FOUND for a
+	// network this node does not run.
+	PublishViews(ctx context.Context, in *PublishViewsRequest, opts ...grpc.CallOption) (*PublishViewsResponse, error)
+	// Hands one part of a view to the one phone the request belongs to. The part's request_id comes
+	// from ViewRequested; the gateway puts the phone's own in its place. A part for an unknown or ended
+	// request, or for another view's, is dropped. accepted is false when the request is gone (ended,
+	// revoked, not offered any more) or the phone is too slow: stop sending, and read why in ended. A
+	// part with end set is the last one and carries no data. The gateway reads the size of the data
+	// and nothing else, and keeps none of it. Errors: INVALID_ARGUMENT for an empty request_id, a
+	// view_id that differs from the part's, data over 16 KiB or data beside an end;
+	// FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.views off.
+	PushViewPart(ctx context.Context, in *PushViewPartRequest, opts ...grpc.CallOption) (*PushViewPartResponse, error)
 	// Lists the phones connected to the phone link now. No side effects.
 	ListPhones(ctx context.Context, in *ListPhonesRequest, opts ...grpc.CallOption) (*ListPhonesResponse, error)
 }
@@ -249,6 +271,26 @@ func (c *phoneLinkServiceClient) PushTerminalFrame(ctx context.Context, in *Push
 	return out, nil
 }
 
+func (c *phoneLinkServiceClient) PublishViews(ctx context.Context, in *PublishViewsRequest, opts ...grpc.CallOption) (*PublishViewsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishViewsResponse)
+	err := c.cc.Invoke(ctx, PhoneLinkService_PublishViews_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *phoneLinkServiceClient) PushViewPart(ctx context.Context, in *PushViewPartRequest, opts ...grpc.CallOption) (*PushViewPartResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PushViewPartResponse)
+	err := c.cc.Invoke(ctx, PhoneLinkService_PushViewPart_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *phoneLinkServiceClient) ListPhones(ctx context.Context, in *ListPhonesRequest, opts ...grpc.CallOption) (*ListPhonesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListPhonesResponse)
@@ -343,6 +385,26 @@ type PhoneLinkServiceServer interface {
 	// request_id, a terminal_id that differs from the frame's or data over 16 KiB;
 	// FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.terminals off.
 	PushTerminalFrame(context.Context, *PushTerminalFrameRequest) (*PushTerminalFrameResponse, error)
+	// Says what the paired phones may open (RFC 0074): the views, at most 128, and the phones they
+	// are for, at most 32. Both lists are one value and replace the last one whole. Only the named
+	// phones are sent it, as one PhoneViews; with no views or no phones nobody has any. A phone that
+	// is taken off the list is sent an empty PhoneViews at once, and an open request on a view that is
+	// gone, or of a phone that is not named any more, ends with UNSHARED. The value lives until the
+	// next call or the end of the publisher's WatchLink stream; a phone that is unpaired leaves it.
+	// Errors: INVALID_ARGUMENT for an empty, long or repeated id or a text over its length;
+	// RESOURCE_EXHAUSTED for too many views or phones or a list over one frame; FAILED_PRECONDITION
+	// without an open WatchLink stream on the network or with p2p.phone.views off; NOT_FOUND for a
+	// network this node does not run.
+	PublishViews(context.Context, *PublishViewsRequest) (*PublishViewsResponse, error)
+	// Hands one part of a view to the one phone the request belongs to. The part's request_id comes
+	// from ViewRequested; the gateway puts the phone's own in its place. A part for an unknown or ended
+	// request, or for another view's, is dropped. accepted is false when the request is gone (ended,
+	// revoked, not offered any more) or the phone is too slow: stop sending, and read why in ended. A
+	// part with end set is the last one and carries no data. The gateway reads the size of the data
+	// and nothing else, and keeps none of it. Errors: INVALID_ARGUMENT for an empty request_id, a
+	// view_id that differs from the part's, data over 16 KiB or data beside an end;
+	// FAILED_PRECONDITION without an open WatchLink stream or with p2p.phone.views off.
+	PushViewPart(context.Context, *PushViewPartRequest) (*PushViewPartResponse, error)
 	// Lists the phones connected to the phone link now. No side effects.
 	ListPhones(context.Context, *ListPhonesRequest) (*ListPhonesResponse, error)
 	mustEmbedUnimplementedPhoneLinkServiceServer()
@@ -384,6 +446,12 @@ func (UnimplementedPhoneLinkServiceServer) PublishShares(context.Context, *Publi
 }
 func (UnimplementedPhoneLinkServiceServer) PushTerminalFrame(context.Context, *PushTerminalFrameRequest) (*PushTerminalFrameResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PushTerminalFrame not implemented")
+}
+func (UnimplementedPhoneLinkServiceServer) PublishViews(context.Context, *PublishViewsRequest) (*PublishViewsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishViews not implemented")
+}
+func (UnimplementedPhoneLinkServiceServer) PushViewPart(context.Context, *PushViewPartRequest) (*PushViewPartResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PushViewPart not implemented")
 }
 func (UnimplementedPhoneLinkServiceServer) ListPhones(context.Context, *ListPhonesRequest) (*ListPhonesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListPhones not implemented")
@@ -582,6 +650,42 @@ func _PhoneLinkService_PushTerminalFrame_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PhoneLinkService_PublishViews_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishViewsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PhoneLinkServiceServer).PublishViews(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PhoneLinkService_PublishViews_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PhoneLinkServiceServer).PublishViews(ctx, req.(*PublishViewsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PhoneLinkService_PushViewPart_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PushViewPartRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PhoneLinkServiceServer).PushViewPart(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PhoneLinkService_PushViewPart_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PhoneLinkServiceServer).PushViewPart(ctx, req.(*PushViewPartRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PhoneLinkService_ListPhones_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListPhonesRequest)
 	if err := dec(in); err != nil {
@@ -642,6 +746,14 @@ var PhoneLinkService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PushTerminalFrame",
 			Handler:    _PhoneLinkService_PushTerminalFrame_Handler,
+		},
+		{
+			MethodName: "PublishViews",
+			Handler:    _PhoneLinkService_PublishViews_Handler,
+		},
+		{
+			MethodName: "PushViewPart",
+			Handler:    _PhoneLinkService_PushViewPart_Handler,
 		},
 		{
 			MethodName: "ListPhones",

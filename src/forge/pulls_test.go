@@ -73,6 +73,35 @@ func TestPullStates(t *testing.T) {
 	}
 }
 
+// One failed or cancelled check makes GitHub's sum FAILURE while others go on. Running counts
+// every check that has no result yet, also past the hundred contexts that are read.
+func TestPullStatesChecksStillRunning(t *testing.T) {
+	counts := func(runs, statuses string) string {
+		return strings.Replace(onePull, `"totalCount":3,`, `"totalCount":150,"checkRunCountsByState":[`+runs+`],"statusContextCountsByState":[`+statuses+`],`, 1)
+	}
+	for name, tc := range map[string]struct {
+		pull string
+		want int
+	}{
+		"runs and statuses": {counts(`{"state":"CANCELLED","count":2},{"state":"FAILURE","count":1},{"state":"SUCCESS","count":20},{"state":"SKIPPED","count":3},{"state":"QUEUED","count":100},{"state":"IN_PROGRESS","count":4},{"state":"WAITING","count":2},{"state":"PENDING","count":1}`, `{"state":"PENDING","count":5},{"state":"EXPECTED","count":1},{"state":"SUCCESS","count":1}`), 113},
+		"all done":          {counts(`{"state":"CANCELLED","count":2},{"state":"COMPLETED","count":1},{"state":"STALE","count":1},{"state":"IN_PROGRESS","count":0}`, ``), 0},
+		"no counts":         {onePull, 0},
+	} {
+		var query string
+		c := fakeGitHub(t, 200, nil, `{"data":{"repository":{"nameWithOwner":"o/r","n7":`+tc.pull+`}}}`, &query)
+		got, err := c.PullStates(t.Context(), "o", "r", false, []int{7}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := got.Pulls[7]; p.Checks.State != ChecksFailed || p.Checks.Running != tc.want {
+			t.Errorf("%s: %+v, want %d running", name, p.Checks, tc.want)
+		}
+		if !strings.Contains(query, "checkRunCountsByState") || !strings.Contains(query, "statusContextCountsByState") {
+			t.Errorf("%s: the counts were not asked for", name)
+		}
+	}
+}
+
 func TestPullStatesChecksRefused(t *testing.T) {
 	noChecks := strings.Replace(onePull, `"statusCheckRollup":{"state":"FAILURE"`, `"statusCheckRollup":null,"x":{"state":"FAILURE"`, 1)
 	c := fakeGitHub(t, 200, nil, `{"data":{"repository":{"nameWithOwner":"o/renamed","n7":`+noChecks+`}},

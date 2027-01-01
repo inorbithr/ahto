@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	pq "github.com/parquet-go/parquet-go"
@@ -501,5 +502,102 @@ func TestCompactSpillCapCutsRange(t *testing.T) {
 	}
 	if got != "28.6 MiB" {
 		t.Errorf("max_temp_directory_size = %q, want 28.6 MiB (30MB)", got)
+	}
+}
+
+// CompactSmall puts the files a table got since together and leaves its big one alone, whatever the
+// average of all files is, and does nothing while they are few. A table every question opens is due
+// earlier, and takes the others with it.
+func TestCompactSmallLeavesBigFiles(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l, rows := pathChangeFixture(t, s, 30_000, 1_000_000, 300)
+	if fs := l.Current().Files(lake.TablePathChanges); len(fs) != 1 {
+		t.Fatalf("%d files to start with, want 1", len(fs))
+	}
+	big := l.Current().Tables[lake.TablePathChanges][0]
+	grow := func(files int) {
+		t.Helper()
+		for range files {
+			r, err := l.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := lake.NewTableWriter[lake.PathChangeRow](l, r, lake.TablePathChanges)
+			more := rows[:50:50]
+			if _, err := w.Write(more...); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Publish(t.Context(), lake.ManifestChange{}); err != nil {
+				t.Fatal(err)
+			}
+			rows = append(rows, more...)
+		}
+	}
+	merge := func(name string, want ...int) {
+		t.Helper()
+		ws, err := CompactSmall(t.Context(), l, big.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int
+		for _, w := range ws {
+			got = append(got, w.FilesBefore, w.FilesAfter)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: files before and after %v, want %v", name, got, want)
+		}
+	}
+	grow(CompactMinFiles)
+	merge("as many as the limit")
+	grow(1)
+	merge("one more", CompactMinFiles+2, 2)
+	grow(CompactReadFiles + 1)
+	calls := func(files int) {
+		t.Helper()
+		for range files {
+			r, err := l.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := lake.NewTableWriter[lake.CallRow](l, r, lake.TableCalls)
+			if _, err := w.Write(lake.CallRow{BlobOID: strings.Repeat("a", 40), Callee: "F"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Publish(t.Context(), lake.ManifestChange{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	calls(CompactReadFiles)
+	merge("few files of a table questions read")
+	calls(1)
+	// path_changes: the big one, the one put together above, and the new ones.
+	merge("one more of them", CompactReadFiles+3, 2, CompactReadFiles+1, 1)
+	if now := l.Current().Tables[lake.TablePathChanges]; now[0] != big {
+		t.Fatalf("the big file was rewritten: %+v, was %+v", now[0], big)
+	}
+	got, err := lake.ReadTable[lake.PathChangeRow](l, lake.TablePathChanges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	for _, r := range rows {
+		count[*r.Subject+r.CommitOID+*r.NewOID]++
+	}
+	for _, r := range got {
+		count[*r.Subject+r.CommitOID+*r.NewOID]--
+	}
+	for k, n := range count {
+		if n != 0 {
+			t.Fatalf("row %s: %d too few after it", k, n)
+		}
 	}
 }

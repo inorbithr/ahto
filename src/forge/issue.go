@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -131,16 +132,44 @@ func (c *Client) CommentIssue(ctx context.Context, repo string, n int64, text st
 	return err
 }
 
-// CloseIssueNotPlanned closes issue n as not planned. It is the only close call ahto
-// makes: nothing here closes an issue as completed.
-func (c *Client) CloseIssueNotPlanned(ctx context.Context, repo string, n int64) error {
+// Commented is whether a comment on issue n of the repository key contains text.
+func (c *Client) Commented(ctx context.Context, repo string, n int64, text string) (bool, error) {
+	path, err := issuePath(repo, n, "/comments")
+	if err != nil {
+		return false, err
+	}
+	var talk []ghComment
+	if err := pagesOf(ctx, c, c.api()+path, &talk); err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(talk, func(m ghComment) bool { return strings.Contains(m.Body, text) }), nil
+}
+
+// CloseIssue closes issue n, as completed or as not planned. It is the only close call ahto makes.
+func (c *Client) CloseIssue(ctx context.Context, repo string, n int64, completed bool) error {
 	path, err := issuePath(repo, n, "")
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(map[string]string{"state": "closed", "state_reason": "not_planned"})
+	reason := "not_planned"
+	if completed {
+		reason = "completed"
+	}
+	body, _ := json.Marshal(map[string]string{"state": "closed", "state_reason": reason})
 	_, err = send(ctx, c.client(), http.MethodPatch, c.api()+path, c.token(ctx).Reveal(), body, nil)
 	return err
+}
+
+// PullNumber is the number of the pull request that url names, when it is one of the
+// repository key (github.com/owner/repo).
+func PullNumber(repo, url string) (int, bool) {
+	owner, name, ok := GitHubRepo(repo)
+	want := "https://github.com/" + owner + "/" + name + "/pull/"
+	if !ok || len(url) <= len(want) || !strings.EqualFold(url[:len(want)], want) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimSuffix(url[len(want):], "/"))
+	return n, err == nil && n > 0
 }
 
 // ParseIssueRef reads an issue named as owner/repo#123, github.com/owner/repo#123 or the

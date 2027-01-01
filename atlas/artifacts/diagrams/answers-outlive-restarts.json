@@ -1,0 +1,150 @@
+{
+  "artifact": "art-471687be395ce3fc2276",
+  "edges": [
+    {
+      "from": "web",
+      "label": "opens",
+      "style": "call",
+      "to": "gate"
+    },
+    {
+      "from": "gate",
+      "label": "1. asked before",
+      "style": "call",
+      "to": "cache"
+    },
+    {
+      "from": "gate",
+      "label": "2. about the head",
+      "state": "changed",
+      "style": "call",
+      "to": "kept"
+    },
+    {
+      "from": "kept",
+      "label": "3. after a restart",
+      "state": "new",
+      "style": "data",
+      "to": "files"
+    },
+    {
+      "from": "kept",
+      "label": "4. else",
+      "style": "data",
+      "to": "lake"
+    },
+    {
+      "from": "lake",
+      "label": "new snapshot",
+      "style": "event",
+      "to": "warm"
+    },
+    {
+      "from": "warm",
+      "label": "writes",
+      "state": "new",
+      "style": "data",
+      "to": "files"
+    },
+    {
+      "from": "clean",
+      "label": "removes",
+      "state": "new",
+      "style": "data",
+      "to": "files"
+    }
+  ],
+  "height": 400,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "one authors call, not two",
+      "h": 64,
+      "id": "web",
+      "kind": "web",
+      "name": "Web page",
+      "state": "changed",
+      "w": 190,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "before every kept answer",
+      "h": 64,
+      "id": "gate",
+      "kind": "gateway",
+      "name": "Access check",
+      "w": 190,
+      "x": 270,
+      "y": 120
+    },
+    {
+      "detail": "key: the repository's version",
+      "h": 64,
+      "id": "cache",
+      "kind": "db",
+      "name": "Answers in memory",
+      "state": "changed",
+      "w": 220,
+      "x": 520,
+      "y": 20
+    },
+    {
+      "detail": "commit id, first page, months",
+      "h": 64,
+      "id": "kept",
+      "kind": "db",
+      "name": "Kept head answers",
+      "state": "changed",
+      "w": 220,
+      "x": 520,
+      "y": 120
+    },
+    {
+      "detail": "warm/, one per answer and repository",
+      "h": 64,
+      "id": "files",
+      "kind": "file",
+      "name": "Files beside the lake",
+      "state": "new",
+      "w": 220,
+      "x": 520,
+      "y": 220
+    },
+    {
+      "detail": "tables of the snapshot",
+      "h": 64,
+      "id": "lake",
+      "kind": "db",
+      "name": "Lake",
+      "w": 170,
+      "x": 820,
+      "y": 120
+    },
+    {
+      "detail": "root folder and file list too",
+      "h": 64,
+      "id": "warm",
+      "kind": "app",
+      "name": "Warm-up",
+      "state": "changed",
+      "w": 170,
+      "x": 820,
+      "y": 220
+    },
+    {
+      "detail": "delete the files",
+      "h": 64,
+      "id": "clean",
+      "kind": "app",
+      "name": "Repair and removal",
+      "state": "changed",
+      "w": 220,
+      "x": 520,
+      "y": 320
+    }
+  ],
+  "text": "Web page (one authors call, not two) (changed)\nAccess check (before every kept answer)\nAnswers in memory (key: the repository's version) (changed)\nKept head answers (commit id, first page, months) (changed)\nFiles beside the lake (warm/, one per answer and repository) (new)\nLake (tables of the snapshot)\nWarm-up (root folder and file list too) (changed)\nRepair and removal (delete the files) (changed)\nWeb page → Access check: opens\nAccess check → Answers in memory: 1. asked before\nAccess check → Kept head answers: 2. about the head (changed)\nKept head answers → Files beside the lake: 3. after a restart (new)\nKept head answers → Lake: 4. else\nLake → Warm-up: new snapshot\nWarm-up → Files beside the lake: writes (new)\nRepair and removal → Files beside the lake: removes (new)",
+  "title": "Answers a page opens with outlive restarts",
+  "width": 1006
+}

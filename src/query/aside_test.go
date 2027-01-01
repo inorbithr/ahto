@@ -2,6 +2,7 @@ package query
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/filerole"
@@ -59,17 +60,24 @@ func TestAsideIsNotAnIssue(t *testing.T) {
 }
 
 // A call set aside with a reason, of high severity, is in the default list with its kind and
-// reason (ADR 0072); a medium one, a path-based aside and the aside list itself are as before.
-// The shown call is not graded.
+// reason (ADR 0072), and so is a flaw of that severity the project's own list accepts; a medium
+// one, a path-based aside and the aside list itself are as before. What is shown is not graded,
+// and the reason says how many of each severity were accepted.
 func TestHighAsideShownByDefault(t *testing.T) {
 	high := Finding{Kind: KindDangerous, Severity: "high", Path: "a/tls.go", Line: 3, RuleID: "go-tls-insecure-skip-verify", Aside: AsideSuppressedInCode, AsideReason: "a lab broker"}
 	crit := Finding{Kind: KindDangerous, Severity: "critical", Path: "a/x.go", Line: 1, RuleID: "r", Aside: AsideReviewed, AsideReason: "triaged"}
 	medium := Finding{Kind: KindDangerous, Severity: "medium", Path: "a/e.go", Line: 2, RuleID: "go-exec-variable", Aside: AsideSuppressedInCode, AsideReason: "fixed tool"}
 	tests := Finding{Kind: KindSecret, Severity: "high", Path: "t/k.json", RuleID: "github-pat", Aside: "tests"}
+	ownHigh := Finding{Kind: KindDependency, Severity: "high", ID: "A", Aside: AsideAcceptedByProject}
+	ownCrit := Finding{Kind: KindDependency, Severity: "critical", ID: "B", Aside: AsideAcceptedByProject}
+	ownMedium := Finding{Kind: KindDependency, Severity: "medium", ID: "C", Aside: AsideAcceptedByProject}
+	ownNone := Finding{Kind: KindDependency, ID: "D", Aside: AsideAcceptedByProject}
+	ownOdd := Finding{Kind: KindDependency, Severity: "severe", ID: "E", Aside: AsideAcceptedByProject} // no word of ours: counted all the same
 	for _, c := range []struct {
 		f           Finding
 		def, listed bool
-	}{{high, true, true}, {crit, true, true}, {medium, false, true}, {tests, false, true}} {
+	}{{high, true, true}, {crit, true, true}, {medium, false, true}, {tests, false, true},
+		{ownHigh, true, true}, {ownCrit, true, true}, {ownMedium, false, true}} {
 		if got := (FindingFilter{}).Keep(&c.f); got != c.def {
 			t.Errorf("%s in the default list = %v, want %v", c.f.Key(), got, c.def)
 		}
@@ -82,6 +90,20 @@ func TestHighAsideShownByDefault(t *testing.T) {
 	}
 	if g, _ := (&Analysis{Manifests: []ManifestStatus{{Path: "go.mod"}}, Findings: []Finding{high, crit}}).Grade(); g != "A" {
 		t.Fatalf("grade with only high calls set aside: %s", g)
+	}
+	for want, fs := range map[string][]Finding{
+		"2 accepted by the project's own list (1 medium, 1 not rated), listed, not counted":        {ownNone, ownMedium},
+		"3 accepted by the project's own list (1 critical, 1 high, 1 medium), listed, not counted": {ownMedium, ownCrit, ownHigh},
+		"2 accepted by the project's own list (2 not rated), listed, not counted":                  {ownNone, ownOdd},
+	} {
+		a := &Analysis{Manifests: []ManifestStatus{{Path: "Cargo.lock"}}, Findings: fs}
+		g, why := a.Grade() // nothing else is left to count
+		if g != "A" || !strings.Contains(why, want) {
+			t.Errorf("grade %s, reason %q, want %q", g, why, want)
+		}
+		if c := findingsCheck(a, g, why, PostureFacts{}); !strings.Contains(c.Why, want) {
+			t.Errorf("posture check %q lacks %q", c.Why, want)
+		}
 	}
 }
 
@@ -151,8 +173,9 @@ func TestAsideReasonFilter(t *testing.T) {
 }
 
 // TestGradedKindsOneRule (#1470): the graded kinds are every kind but the dangerous calls,
-// and Graded, ShownAside and Grade read that one list; no graded kind is ever shown by
-// default while set aside, so ListFindings' graded view equals GetPosture's counts.
+// and Graded, ShownAside and Grade read that one list. Of the graded kinds only what the
+// project's own list accepts is shown by default while set aside (TestHighAsideShownByDefault),
+// and ListFindings counts it nowhere.
 func TestGradedKindsOneRule(t *testing.T) {
 	for _, k := range Kinds {
 		if IsGradedKind(k) != (k != KindDangerous) || slices.Contains(GradedKinds, k) != IsGradedKind(k) {

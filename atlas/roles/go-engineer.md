@@ -9,7 +9,7 @@ checked: 2026-11-22
 ---
 # Go engineer
 
-A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-22 (local_revision 1, study 0002). This copy now differs from the built-in catalogue: `iohr sync` imports the role into InOrbit from the catalogue, not from this file, so these edits are not read back. Every line comes from a primary source, named under it. Lines marked "(checked 2026-11-22)" depend on the Go version and must be checked again before they are repeated.
+This role began as a copy from a catalogue and was deepened in this repository on 2026-11-22 (local_revision 1, study 0002). This file is the one that counts. Every line comes from a primary source, named under it. Lines marked "(checked 2026-11-22)" depend on the Go version and must be checked again before they are repeated.
 
 ## Core: always in the brief
 

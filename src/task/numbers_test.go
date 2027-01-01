@@ -56,6 +56,7 @@ func (n *peerNode) writeAll(t *testing.T) {
 // An op that an import brings in this node's name moves the node's own numbers nowhere: each
 // is given once, over restarts, and the node's export still imports. With a key and without.
 func TestOwnNumbersAreGivenOnce(t *testing.T) {
+	t.Parallel()
 	for name, seed := range map[string]string{"with a key": "h", "without a key": ""} {
 		t.Run(name, func(t *testing.T) {
 			clk := newClock()
@@ -82,8 +83,41 @@ func TestOwnNumbersAreGivenOnce(t *testing.T) {
 	}
 }
 
+// The same while the node's id changes under a running store: neither id's numbers move, and
+// each goes on from its own when it comes back.
+func TestOwnNumbersWhenTheIdentityChanges(t *testing.T) {
+	t.Parallel()
+	clk := newClock()
+	n := nodeWith(t, clk, "h")
+	key, sign := n.peer, n.sign
+	plant := int64(1 << 53)
+	for range 3 {
+		for _, id := range []string{"", key} {
+			by := sign
+			if id == "" {
+				by = nil
+			}
+			if err := n.SetIdentity(t.Context(), id, by); err != nil {
+				t.Fatal(err)
+			}
+			plant++
+			n.take(t, exportOf(named(t, clk, n.peer, plant)))
+			add(t, n.Store, "", "a task")
+			n.numbersOnce(t)
+			if n.seq > 100 {
+				t.Fatalf("%s counts on from %d", n.peer, n.seq)
+			}
+		}
+	}
+	live := n.seq
+	if n.restart(t); n.peer != key || n.seq != live {
+		t.Errorf("after a restart %s is at %d, want %s at %d", n.peer, n.seq, key, live)
+	}
+}
+
 // More planted ops than numbers looks at, above the node's own.
 func TestOwnNumbersUnderManyPlantedOps(t *testing.T) {
+	t.Parallel()
 	clk := newClock()
 	n := nodeWith(t, clk, "h")
 	n.writeAll(t)
@@ -107,6 +141,7 @@ func TestOwnNumbersUnderManyPlantedOps(t *testing.T) {
 // A node's own backup in an empty store: it goes on above it, also where artifact ops, which
 // an export leaves out, have left holes.
 func TestOwnNumbersGoOnAfterABackup(t *testing.T) {
+	t.Parallel()
 	for name, seed := range map[string]string{"signed": "h", "unsigned": ""} {
 		t.Run(name, func(t *testing.T) {
 			clk := newClock()
@@ -134,6 +169,7 @@ func TestOwnNumbersGoOnAfterABackup(t *testing.T) {
 // The signature of a marker is over its id only, so its number proves nothing. An import leaves
 // a marker with a changed number out already; this one is written into the file.
 func TestOwnNumbersDoNotTrustAMarker(t *testing.T) {
+	t.Parallel()
 	n := nodeWith(t, newClock(), "h")
 	n.noteAndForget(t)
 	res, err := n.db.ExecContext(t.Context(), `UPDATE task_ops SET seq = ? WHERE peer_id = ? AND starts_with(CAST(body AS VARCHAR), ?)`, int64(math.MaxInt64-1), n.peer, markerStart)

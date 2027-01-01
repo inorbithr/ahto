@@ -23,7 +23,7 @@ func TestHeldStreamClosesIdleAndReopens(t *testing.T) {
 	t.Cleanup(b.reset)
 	read := func() {
 		t.Helper()
-		data, err := b.read(t.Context(), srv, "repo", dir, oid)
+		data, err := b.read(t.Context(), srv, "repo", dir, oid, 0)
 		if err != nil || len(data) == 0 {
 			t.Fatalf("read: %q, %v", data, err)
 		}

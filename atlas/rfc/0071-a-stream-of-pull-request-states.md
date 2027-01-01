@@ -123,6 +123,12 @@ the glob form of `tasks.issues.repos`. Details that the decision left open:
 - The closed list is the first 50 closed or merged pull requests by last change, then cut to those ended in the last day.
 - One repository's reader holds at most 200 named numbers across its listeners.
 - `source.pulls.repos` is read at the start (a restart applies it); `never_share` is judged per message and reloads.
+- `checks.running` (added for the version after 0.2.13) is how many check runs and commit statuses have no result yet, by
+  GitHub's own counts per state, so also past the hundred contexts that are read. `checks.state` is GitHub's sum, which is
+  FAILED as soon as one failed or was cancelled, also while a newer run of the same check goes on: it is final when
+  `running` is 0. The field is not set when the checks may not be read, and by an older gateway. A watcher gets a message
+  when the count changes, at most one per read. Seen on a real pull request on 2026-12-28: 12 checks, 3 cancelled, 1
+  failed, 8 passed.
 - The two calls are also MCP tools, `source_get_pulls` and `source_watch_pulls`. There is no CLI command: the other
   Watch calls have none.
 

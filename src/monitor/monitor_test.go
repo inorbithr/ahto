@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -149,7 +150,7 @@ func TestRingWrapsAtRetentionAndSurvivesRestart(t *testing.T) {
 	if capacity != 336 {
 		t.Fatalf("capacity %d for 14 days at 1 h, want 336", capacity)
 	}
-	r, err := OpenRing(path, capacity)
+	r, err := OpenRing(path, capacity, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +173,7 @@ func TestRingWrapsAtRetentionAndSurvivesRestart(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r, err = OpenRing(path, capacity)
+	r, err = OpenRing(path, capacity, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,7 @@ func TestRingWrapsAtRetentionAndSurvivesRestart(t *testing.T) {
 
 func TestRingRecoversSamplesAfterACrash(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "m.ring")
-	r, err := OpenRing(path, 100)
+	r, err := OpenRing(path, 100, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +197,7 @@ func TestRingRecoversSamplesAfterACrash(t *testing.T) {
 		_ = r.Record(Sample{At: uint32(500 + i), Flags: 1})
 	}
 	_ = r.f.Close() // a crash: no Close, so no final header write
-	r, err = OpenRing(path, 100)
+	r, err = OpenRing(path, 100, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,18 +208,105 @@ func TestRingRecoversSamplesAfterACrash(t *testing.T) {
 	}
 }
 
-func TestRingWithAnotherCapacityStartsEmpty(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "m.ring")
-	r, _ := OpenRing(path, 10)
+// A longer or shorter interval keeps the history: the file grows, and never shrinks.
+func TestRingGrowsAndKeepsItsSamples(t *testing.T) {
+	for _, n := range []int{0, 7, 10, 25} { // empty, not full, full, gone round
+		path := filepath.Join(t.TempDir(), "m.ring")
+		r, err := OpenRing(path, 10, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range n {
+			_ = r.Record(Sample{At: uint32(100 + i), Flags: 1})
+		}
+		keep := min(n, 10)
+		check := func(what string, r *Ring, more int) {
+			t.Helper()
+			ss, err := r.Samples(nil)
+			if err != nil || len(ss) != keep+more {
+				t.Fatalf("%d samples, %s: %d kept, want %d (%v)", n, what, len(ss), keep+more, err)
+			}
+			for i, x := range ss {
+				if want := uint32(100 + n - keep + i); x.At != want {
+					t.Fatalf("%d samples, %s: sample %d is from %d, want %d", n, what, i, x.At, want)
+				}
+			}
+		}
+		if err := r.Grow(20); err != nil {
+			t.Fatal(err)
+		}
+		check("grown while open", r, 0)
+		_ = r.Record(Sample{At: uint32(100 + n), Flags: 1})
+		check("grown and written", r, 1)
+		_ = r.Close()
+		for _, room := range []uint32{20, 40, 5, 0} {
+			if room == 0 { // and a reset leaves nothing, also after a restart
+				room, keep = 5, -1
+				if r, err = OpenRing(path, room, 1); err == nil {
+					err = errors.Join(r.Reset(1), r.Close())
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r, err = OpenRing(path, room, 1); err != nil {
+				t.Fatal(err)
+			}
+			check("opened again", r, 1)
+			_ = r.Close()
+		}
+	}
+	path := filepath.Join(t.TempDir(), "other.ring")
+	r, err := OpenRing(path, 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_ = r.Record(Sample{At: 1})
 	_ = r.Close()
-	r, err := OpenRing(path, 20)
+	if r, err = OpenRing(path, 10, 2); err != nil || r.Count() != 0 {
+		t.Fatalf("another target begins with %d samples, %v", r.Count(), err)
+	}
+	_ = r.Close()
+	path = filepath.Join(t.TempDir(), "bad.ring")
+	if err := os.WriteFile(path, make([]byte, 500), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err = OpenRing(path, 20, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = r.Close() }()
 	if r.Count() != 0 {
-		t.Errorf("count %d after a capacity change, want 0", r.Count())
+		t.Errorf("a file with no header holds %d samples", r.Count())
+	}
+}
+
+// A file that cannot grow, such as on a full disk, is used as it is: the gateway starts.
+func TestRingThatCannotGrowIsKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "m.ring")
+	r, err := OpenRing(path, 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 12 {
+		_ = r.Record(Sample{At: uint32(100 + i), Flags: 1})
+	}
+	_ = r.Close()
+	if err := os.MkdirAll(filepath.Join(path+newSuffix, "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = OpenRing(path, 20, 1); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if err := r.Record(Sample{At: 112, Flags: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if ss, err := r.Samples(nil); err != nil || len(ss) != 10 || ss[0].At != 103 || ss[9].At != 112 {
+		t.Errorf("%v %v", ss, err)
+	}
+	if err := r.Grow(20); err == nil {
+		t.Error("it grew")
 	}
 }
 
@@ -379,14 +467,20 @@ func TestMonitorsPersistThroughTheSettingsFile(t *testing.T) {
 		return s, cfg.Monitors
 	}
 	s, _ := open()
-	if err := add(s, "demo", "https://demo.example.com/healthz", 60, false); err != nil {
+	if err := add(s, "first name", "https://demo.example.com/healthz", 60, false); err != nil {
 		t.Fatal(err)
 	}
 	id := s.Runner().Monitors()[0].item.ID
 	s.Close()
 
+	s, _ = open()
+	if _, err := change(s, id, &monitorv1.Monitor{Name: "demo", IntervalSecs: 90, Paused: true}, "name", "interval_secs", "paused"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
 	s, cfg := open() // a restart
-	if len(cfg.Items) != 1 || cfg.Items[0].ID != id || cfg.Items[0].Name != "demo" {
+	if len(cfg.Items) != 1 || cfg.Items[0].ID != id || cfg.Items[0].Name != "demo" || cfg.Items[0].IntervalSecs != 90 || !cfg.Items[0].Paused {
 		t.Fatalf("the settings hold %+v after a restart", cfg.Items)
 	}
 	got, err := s.GetMonitor(t.Context(), &monitorv1.GetMonitorRequest{Id: "demo"})
@@ -428,6 +522,9 @@ func TestPublicGatewayRefusesWritesAndHidesTargets(t *testing.T) {
 	s.opts.Public = true
 	if err := add(s, "x", "https://example.com/", 60, false); status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("a public add: %v", err)
+	}
+	if _, err := change(s, "demo", &monitorv1.Monitor{Paused: true}, "paused"); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("a public change: %v", err)
 	}
 	out, _ := s.ListMonitors(t.Context(), &monitorv1.ListMonitorsRequest{})
 	if len(out.GetMonitors()) != 1 || out.GetMonitors()[0].GetTarget() != "" {
@@ -557,5 +654,15 @@ func TestRedirectNotFollowed(t *testing.T) {
 	res := NewNetProber().Probe(context.Background(), it, true)
 	if res.StatusClass != 3 || hits.Load() != 1 {
 		t.Fatalf("status class %d, hits %d: want 3 and 1", res.StatusClass, hits.Load())
+	}
+}
+
+// A check made in the second the series is read in is in its last bucket, one before the window in none.
+func TestSeriesHasTheCheckJustMade(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	at := func(age int64) Sample { return Sample{At: uint32(now.Unix() - age)} }
+	bs, width := series([]Sample{at(60), at(59), at(1), at(0)}, now, 60, 6)
+	if len(bs) != 6 || width != 10 || bs[0].Runs != 1 || bs[5].Runs != 2 {
+		t.Errorf("%d buckets of %d s: %+v, want the check of 59 s ago in the first and the last two in the last", len(bs), width, bs)
 	}
 }

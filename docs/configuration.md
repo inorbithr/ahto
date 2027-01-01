@@ -23,8 +23,8 @@ Settings come from five places; a later one wins:
 
 `GET /v1/settings` lists every setting with its value, default and source. `POST
 /v1/settings` with `{"values": {"log.level": "debug"}}` saves to the saved file. All the
-values are checked first, and one bad value saves nothing. `log.level`, `log.format` and
-the agents' switches, sign-in, models, sandboxes and default apply at once; every other key
+values are checked first, and one bad value saves nothing. `log.level`, `log.format`,
+`p2p.enabled` and the phone link's switches ([when](p2p.md)), the agents' switches, sign-in, models, sandboxes and default apply at once; every other key
 applies after a restart. `POST /v1/settings/restart` (admin; refused on a public gateway, on Windows and when the program file is gone) restarts `ahto serve`: it answers, drains the calls in flight, closes the lake, then starts the same program again in the same process, so systemd, Docker and launchd keep tracking it; `GET /v1/settings` says `can_restart`. Over MCP an admin connection on a default or `tools=all` view can call `settings_restart_gateway`; it is not in the core tool set and is refused on a pinned (`?pin=1`) view, so a sandboxed run cannot call it. The restart re-execs the binary at the same path, so an upgraded binary is picked up; it is not a sandbox. A key that a variable or a flag sets is locked, and so are `env`,
 `public` and `protocol.allow_remote`. Maps are locked, except `agents.custom` and
 `agents.mcp.servers`, which are saved one entry at a time (`agents.custom.kimi.model`), and
@@ -217,10 +217,13 @@ A task can link a GitHub issue (`ahto task add --issue owner/repo#123`). The lin
 whatever `issues.repos` says, but the node reads or writes an issue only on a repository the
 globs match, and makes no request at all while the list is empty. A pass moves the task as the
 issue moved: an open pull request puts it in review, a merged one marks it done, closed as not
-planned drops it, a reopen reopens it. It mirrors two things back: a task a person drops closes
-the issue as not planned, with the reason as a comment, and a task set done with evidence adds
-a comment and leaves the issue open. The first read of a link only records what the issue
-looks like; it changes nothing ([RFC 0046](../atlas/rfc/0046-task-to-forge-issue-link.md)).
+planned drops it, a reopen reopens it. It mirrors three things back: a task a person drops closes
+the issue as not planned; a task set done with a pull request that is merged in the issue's
+repository closes it as completed ("Done with #N."); and a task set done without a pull request
+there leaves it open with the comment "The work on this is finished." While a pull request there
+is not merged, nothing is written. With several tasks on one issue, all of this waits until the last
+of them has ended. The task's own words, such as its evidence or the reason, never go to the issue.
+The first read of a link only records what the issue looks like; it changes nothing ([RFC 0046](../atlas/rfc/0046-task-to-forge-issue-link.md)).
 
 The node holds the GitHub token and makes the calls itself. It looks for the token in this
 order: `tasks.issues.token`, a pointer to a secret (an environment variable, a file or a

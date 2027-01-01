@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"path"
 	"runtime"
 	"slices"
@@ -20,12 +21,14 @@ import (
 // dangerous calls and sensitive files.
 
 // The bounds of a code scan. A file above MaxCodeFileBytes is not read (generated code,
-// data, minified bundles); the scan stops at MaxCodeFiles files or MaxCodeBytes bytes read
-// and says it is Truncated. torvalds/linux at v6.12 is about 88,000 files and 1.4 GB.
+// data, minified bundles); the scan stops at MaxCodeFiles files or MaxCodeBytes bytes read, or
+// once it has listed MaxCodeFindings, and says it is Truncated. torvalds/linux at v6.12 is about 88,000 files and 1.4 GB, and
+// has 2,005 findings, the most of linux, kubernetes, elasticsearch and node (2026-12-31).
 const (
 	MaxCodeFileBytes = 1 << 20
 	MaxCodeFiles     = 200_000
 	MaxCodeBytes     = 2 << 30
+	MaxCodeFindings  = 50_000
 )
 
 // CodeScan is what a scan of a commit's files found.
@@ -177,9 +180,81 @@ func skipRead(p, role string) bool {
 // low: tests and fixtures hold fake keys and call what code should not on purpose. A code
 // finding is Direct: it is in the repository's own files, not a dependency's.
 func (r *Repo) ScanCode(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error), emit func(Finding) error) (*CodeScan, error) {
+	cs, _, err := r.ScanCodeFrom(ctx, commit, nil, read, emit)
+	return cs, err
+}
+
+// CodeFiles is what a code scan read in each file, so the scan of another commit of the same
+// repository reads only the files it has not seen (ScanCodeFrom). A file is named by its path and
+// its blob, which are all secscan.Scan looks at. What a finding becomes (its severity in a test,
+// whether it counts, whether it is set aside) is not in it: that also depends on the other files
+// of the commit. It does not change once a scan has returned it.
+type CodeFiles struct {
+	files    map[codeFileKey]codeFile
+	hits     map[codeFileKey][]secscan.Hit // of the few files that have any; nil once they are too many
+	hitBytes int64
+}
+
+// MaxCodeFilesBytes is the most a scan keeps for the next one, by CodeFiles.Size. The audit hits of a
+// file have no limit of their own, so without this one a scan of files full of them would hold them all.
+const MaxCodeFilesBytes = 32 << 20
+
+// codeFileKey is the start of the SHA-256 of a file's blob id and path. The two strings would take
+// most of the memory: 88,000 files is a large repository.
+type codeFileKey [16]byte
+
+// codeFile is what the read of a file decided.
+type codeFile struct {
+	size       int32 // bytes read, at most MaxCodeFileBytes
+	skipped    bool  // read, and then binary or too big to scan
+	publicCert bool  // secscan.PublicCertOnly, looked at only when the path alone is a hit
+}
+
+// newCodeFiles gives the map no size: most files of a commit can be vendored ones that never go in,
+// and a map keeps its room.
+func newCodeFiles() *CodeFiles {
+	return &CodeFiles{files: map[codeFileKey]codeFile{}, hits: map[codeFileKey][]secscan.Hit{}}
+}
+
+func keyOfCodeFile(p string, oid git.OID) codeFileKey {
+	h := sha256.Sum256([]byte(string(oid) + "\x00" + p))
+	return codeFileKey(h[:16])
+}
+
+// Size is about the bytes k takes in memory.
+func (k *CodeFiles) Size() int64 {
+	if k == nil {
+		return 0
+	}
+	return 50*int64(len(k.files)) + k.hitBytes // a map slot of 25 bytes with up to half of the slots empty
+}
+
+// addHits keeps the hits of the file key, or none of any file once they are too many.
+func (k *CodeFiles) addHits(key codeFileKey, hits []secscan.Hit) {
+	if k.hits == nil {
+		return
+	}
+	k.hits[key] = hits
+	// A hit is 136 bytes and its texts (the others are constants of the rules).
+	k.hitBytes += 96 + 136*int64(cap(hits))
+	for i := range hits {
+		k.hitBytes += int64(len(hits[i].Fingerprint) + len(hits[i].Reason))
+	}
+	if k.hitBytes > MaxCodeFilesBytes {
+		k.hits = nil
+	}
+}
+
+// ScanCodeFrom is ScanCode that reads and scans only the files that are not in old, the files of
+// an earlier scan of this repository (nil when there is none). It gives the same answer, and the
+// files of this scan for the next one, nil when they weigh more than MaxCodeFilesBytes.
+func (r *Repo) ScanCodeFrom(ctx context.Context, commit git.OID, old *CodeFiles, read func(git.OID) ([]byte, error), emit func(Finding) error) (*CodeScan, *CodeFiles, error) {
+	if old == nil {
+		old = &CodeFiles{}
+	}
 	from, args, err := r.filesOf(ctx, commit)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	type file struct {
 		path, role string
@@ -187,6 +262,7 @@ func (r *Repo) ScanCode(ctx context.Context, commit git.OID, read func(git.OID) 
 		size       int64 // -1 when the lake does not know it
 		binary     bool
 		data       []byte
+		key        codeFileKey
 	}
 	var files []file
 	err = r.e.Each(ctx, `WITH f AS (SELECT path, oid FROM (SELECT path, kind, oid FROM `+from+`)
@@ -205,7 +281,7 @@ ORDER BY f.path`, args, func(row []any) error {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	fixtures := fixtureKeys(len(files), func(i int) (string, git.OID, int64, bool) {
@@ -215,7 +291,8 @@ ORDER BY f.path`, args, func(row []any) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cs := &CodeScan{}
-	var mu sync.Mutex // cs and emit
+	next := newCodeFiles()
+	var mu sync.Mutex // cs, emit and next.hits
 	var failed error
 	counts := map[string]*CodeCount{}
 	add := func(f *file, h secscan.Hit) {
@@ -272,7 +349,13 @@ ORDER BY f.path`, args, func(row []any) error {
 		safego.Go("code scan worker", func() {
 			defer wg.Done()
 			for f := range work {
-				for _, h := range secscan.Scan(f.path, f.data) {
+				hits := secscan.Scan(f.path, f.data)
+				if len(hits) > 0 {
+					mu.Lock()
+					next.addHits(f.key, hits)
+					mu.Unlock()
+				}
+				for _, h := range hits {
 					add(f, h)
 				}
 				f.data = nil
@@ -282,6 +365,13 @@ ORDER BY f.path`, args, func(row []any) error {
 	for i := range files {
 		f := &files[i]
 		if ctx.Err() != nil {
+			break
+		}
+		mu.Lock()
+		listed := len(cs.Findings)
+		mu.Unlock()
+		if listed >= MaxCodeFindings { // the files the workers have are still listed
+			cs.Truncated = true
 			break
 		}
 		if f.role == filerole.Vendor {
@@ -310,27 +400,48 @@ ORDER BY f.path`, args, func(row []any) error {
 			cs.Truncated = true
 			break
 		}
-		data, err := read(f.oid)
-		if err != nil {
-			flush()
-			if ctx.Err() != nil {
-				break
+		f.key = keyOfCodeFile(f.path, f.oid)
+		seen, known := old.files[f.key]
+		if !known {
+			data, err := read(f.oid)
+			if err != nil {
+				flush()
+				if ctx.Err() != nil {
+					break
+				}
+				cs.Skipped++ // a submodule's file, or a blob the mirror lost: read again next time
+				continue
 			}
-			cs.Skipped++ // a submodule's file, or a blob the mirror lost
-			continue
+			if len(data) > MaxCodeFileBytes || secscan.Binary(data) {
+				seen.skipped = true
+			} else {
+				seen.size, f.data = int32(len(data)), data
+				seen.publicCert = hasPath && secscan.PublicCertOnly(data)
+			}
 		}
-		if len(data) > MaxCodeFileBytes || secscan.Binary(data) {
+		next.files[f.key] = seen
+		if seen.skipped {
 			flush()
 			cs.Skipped++
 			continue
 		}
-		if hasPath && secscan.PublicCertOnly(data) {
+		if seen.publicCert {
 			hasPath = false // a public certificate is normal in a repository
 		}
 		flush()
 		cs.Files++
-		cs.Bytes += int64(len(data))
-		f.data = data
+		cs.Bytes += int64(seen.size)
+		if known {
+			if hits := old.hits[f.key]; len(hits) > 0 {
+				mu.Lock()
+				next.addHits(f.key, hits)
+				mu.Unlock()
+				for _, h := range hits {
+					add(f, h)
+				}
+			}
+			continue
+		}
 		select {
 		case work <- f:
 		case <-ctx.Done():
@@ -340,9 +451,9 @@ ORDER BY f.path`, args, func(row []any) error {
 	wg.Wait()
 	switch {
 	case failed != nil:
-		return nil, failed
+		return nil, nil, failed
 	case ctx.Err() != nil:
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	slices.SortFunc(cs.Findings, CompareRisk)
 	for _, c := range counts {
@@ -351,7 +462,10 @@ ORDER BY f.path`, args, func(row []any) error {
 	slices.SortFunc(cs.Counted, func(a, b CodeCount) int {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.RuleID, b.RuleID))
 	})
-	return cs, nil
+	if next.hits == nil || next.Size() > MaxCodeFilesBytes {
+		next = nil
+	}
+	return cs, next, nil
 }
 
 // WithCode is a copy of a with the findings of the code scan c among its own, riskiest

@@ -32,17 +32,43 @@ func (s *Server) repoVersion(repo string) string {
 	}
 	if st.catalog != nil {
 		if row, err := st.catalog.Select(repo, "repo"); err == nil {
-			if v, ok := st.since[row.RepoID]; ok {
-				return v.at
-			}
+			return st.version(row.RepoID)
 		}
+	}
+	return st.at
+}
+
+// comingVersion names the commit that a sync is bringing in for repo, "" for none: an answer from before
+// it does not say that it is from an old commit (unreadHint).
+func (s *Server) comingVersion(repo string) string {
+	st := s.peek()
+	if st == nil || st.catalog == nil {
+		return ""
+	}
+	row, err := st.catalog.Select(repo, "repo")
+	if err != nil {
+		return ""
+	}
+	r := st.repos[row.RepoID]
+	if r == nil {
+		return ""
+	}
+	return string(r.Bringing())
+}
+
+// version names the lake snapshot at which the answers about the repository with this id last
+// changed: st's own where none is known.
+func (st *state) version(id string) string {
+	if v, ok := st.since[id]; ok {
+		return v.at
 	}
 	return st.at
 }
 
 // keepVersions fills st.since: a repository keeps the version it had in prev when nothing the
 // lake holds of it changed since (query.SameRepo, Engine.SameSince), and then also its head uses
-// index. When that cannot be told it starts a new version.
+// index. When that cannot be told it starts a new version, and its next index starts from the
+// last one (query.Repo.KeepUses).
 func (s *Server) keepVersions(ctx context.Context, st, prev *state, ms []lake.Manifest) {
 	st.since = map[string]repoVersion{}
 	if len(ms) != 1 {
@@ -56,6 +82,7 @@ func (s *Server) keepVersions(ctx context.Context, st, prev *state, ms []lake.Ma
 		}
 		v, ok := prev.since[id]
 		if !ok || !query.SameRepo(v.m, ms[0], id) {
+			r.KeepUses(prev.repos[id], false)
 			continue
 		}
 		keep, known := same[v.m.Seq]
@@ -68,8 +95,8 @@ func (s *Server) keepVersions(ctx context.Context, st, prev *state, ms []lake.Ma
 		}
 		if keep {
 			st.since[id] = v
-			r.KeepUses(prev.repos[id])
 		}
+		r.KeepUses(prev.repos[id], keep)
 	}
 }
 

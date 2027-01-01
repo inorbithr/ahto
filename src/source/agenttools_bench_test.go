@@ -280,6 +280,31 @@ func BenchmarkAgentExplain(b *testing.B) {
 	})
 }
 
+// BenchmarkAgentExplainNames is explain_symbol on three names in one call against three
+// calls of one, with their code and without, and with every section.
+func BenchmarkAgentExplainNames(b *testing.B) {
+	srv, repo := benchServer(b, benchRepo(b))
+	bs := srv.Builtins()
+	names := []string{benchTarget, "F0_0_1", "F0_0_2"}
+	run := func(arm, section string, names ...string) {
+		b.Run(arm, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				for _, n := range names {
+					benchBuiltin(b, bs, repo, "explain_symbol", map[string]string{"name": n, "section": section})
+				}
+			}
+		})
+	}
+	three := strings.Join(names, ",")
+	run("one", "", benchTarget)
+	run("one-all", "all", benchTarget)
+	run("three", "", three)
+	run("three-singles", "", names...)
+	run("three-code", "definition,caller,code", three)
+	run("three-code-singles", "definition,caller,code", names...)
+}
+
 // BenchmarkAgentImpact is impact on the target's file against git: the references to
 // the file's functions (one grep for all of them) and the files changed in the commits
 // that changed it (log --name-only).

@@ -448,7 +448,7 @@ func TestNodeStatsWithoutP2PServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := Settings{P2P: p2p.Settings{Dir: dir, Networks: []p2p.Network{{ID: "acme"}}}}
-	if c := nodeStats(&ucli.Command{}, cfg, nil, nil); c != nil {
+	if c := nodeStats(&ucli.Command{}, cfg, nil, nil, time.Now()); c != nil {
 		t.Fatalf("collector without a p2p server: %+v", c)
 	}
 }
@@ -706,11 +706,13 @@ func TestGetInfoCapabilitiesFollowSettings(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		{name: "off", not: []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals"}},
+		{name: "off", not: []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.views"}},
+		{name: "link off", set: "    enabled: false\n", not: []string{"p2p.phone", "p2p.phone.views"}},
 		{name: "phone", set: "    enabled: true\n",
-			want: []string{"p2p.phone"}, not: []string{"p2p.phone.agents", "p2p.phone.terminals"}},
+			want: []string{"p2p.phone", "p2p.phone.views"}, not: []string{"p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.may_type"}},
+		{name: "views off", set: "    enabled: true\n    views: false\n", want: []string{"p2p.phone"}, not: []string{"p2p.phone.views"}},
 		{name: "phone agents terminals", set: "    enabled: true\n    agents: true\n    terminals: true\n",
-			want: []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals"}},
+			want: []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.may_type"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.set != "" {

@@ -244,7 +244,7 @@ func (t *tsx) swiftFunc(n *tsn, c tctx) tctx {
 	idx := t.sym(kind, name, n, container, t.swiftPublic(n, c.traitImpl), sig, sigEnd, body)
 	if idx >= 0 && name != nil && !c.iface && t.swiftTest(n, t.text(name), c) {
 		a := n.start
-		t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Name: t.text(name),
+		t.addImport(lake.ImportRow{Name: t.text(name),
 			StartByte: a, EndByte: n.end, StartLine: t.x.line(a), Kind: t.x.strp("test_fn")})
 	}
 	c2 := inFn(c, idx)
@@ -299,14 +299,14 @@ func (t *tsx) swiftProperty(n *tsn, c tctx) (tctx, bool) {
 	}
 	computed := n.f("computed_value")
 	exported := t.swiftPublic(n, c.traitImpl)
+	body := computed
+	if body == nil {
+		body = n.f("value")
+	}
 	first := int32(-1)
 	var names func(p *tsn)
 	names = func(p *tsn) {
 		if p.kind == "simple_identifier" {
-			body := computed
-			if body == nil {
-				body = n.f("value")
-			}
 			idx := t.sym(kind, p, n, memberContainer(c), exported, nil, nil, body)
 			if first < 0 {
 				first = idx
@@ -477,7 +477,10 @@ func (t *tsx) swiftLocal(top *tsn, name string, at int32) (string, bool) {
 	}
 	if s[i].ty == swiftProp {
 		// The property again, unless a parameter of top hides it: callers read that one's type.
-		return "", slices.ContainsFunc(top.kids, func(k *tsn) bool { return k.kind == "parameter" && t.swiftParamName(k) == name })
+		return "", slices.ContainsFunc(top.kids, func(k *tsn) bool {
+			t.x.tick()
+			return k.kind == "parameter" && t.swiftParamName(k) == name
+		})
 	}
 	// make() of a local closure or function is not the make that others declare.
 	if f, call := strings.CutSuffix(s[i].ty, "()"); call && locals[f] != nil {

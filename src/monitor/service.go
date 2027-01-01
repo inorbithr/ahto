@@ -5,13 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
+	"github.com/rs/zerolog/log"
 	"go.yaml.in/yaml/v4"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/inorbithr/ahto/sdk/go"
@@ -86,8 +90,11 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 	}
 	for _, it := range o.Settings.Items {
-		if err := it.normalize(o.Settings.AllowPrivate); err != nil {
+		if err := it.load(o.Settings.AllowPrivate); err != nil {
 			return nil, err
+		}
+		if it.later() {
+			log.Warn().Str("monitor", it.ID).Msg("monitor: saved by a later ahto: this one keeps it, paused")
 		}
 		if err := s.run.Add(it); err != nil {
 			s.run.Close()
@@ -112,7 +119,7 @@ func (s *Service) Local() (protocol.Local, error) {
 	if err != nil {
 		return protocol.Local{}, err
 	}
-	return protocol.Local{Name: Name, Desc: &monitorv1.MonitorService_ServiceDesc, Impl: s, Files: files}, nil
+	return protocol.Local{Name: Name, Desc: &monitorv1.MonitorService_ServiceDesc, Impl: s, Files: files, NoTools: []string{"GetLastFailure"}}, nil
 }
 
 func fromMaps(in []any) ([]Item, error) {
@@ -136,7 +143,8 @@ func toMap(it Item) (map[string]any, error) {
 	return m, yaml.Load(b, &m)
 }
 
-var kindToProto = map[string]monitorv1.MonitorKind{KindHTTP: monitorv1.MonitorKind_MONITOR_KIND_HTTP, KindTCP: monitorv1.MonitorKind_MONITOR_KIND_TCP}
+var kindToProto = map[string]monitorv1.MonitorKind{KindHTTP: monitorv1.MonitorKind_MONITOR_KIND_HTTP, KindTCP: monitorv1.MonitorKind_MONITOR_KIND_TCP,
+	KindGRPC: monitorv1.MonitorKind_MONITOR_KIND_GRPC}
 
 func (s *Service) isSaved(id string) bool {
 	s.smu.RLock()
@@ -224,6 +232,12 @@ func (s *Service) spec(ctx context.Context, p *monitorv1.Monitor) (Item, error) 
 		it.Kind = KindHTTP
 	case monitorv1.MonitorKind_MONITOR_KIND_TCP:
 		it.Kind = KindTCP
+	case monitorv1.MonitorKind_MONITOR_KIND_GRPC:
+		it.Kind = KindGRPC
+	}
+	// Not a rule of normalize: a TCP monitor saved before with such a host still loads.
+	if strings.ContainsFunc(it.Target, unicode.IsControl) {
+		return it, invalid("the target holds a control character")
 	}
 	return it, it.normalize(s.opts.Settings.AllowPrivate)
 }
@@ -268,8 +282,82 @@ func (s *Service) AddMonitor(ctx context.Context, req *monitorv1.AddMonitorReque
 // drop takes the saved monitor id out of the settings.
 func (s *Service) drop(ctx context.Context, id string) error {
 	return s.opts.Store.EditList(ctx, ItemsKey, func(saved []any) ([]any, error) {
-		return slices.DeleteFunc(saved, func(v any) bool { m, _ := v.(map[string]any); return m["id"] == id }), nil
+		return slices.DeleteFunc(saved, hasID(id)), nil
 	})
+}
+
+// hasID says whether a saved monitor has the id.
+func hasID(id string) func(any) bool {
+	return func(v any) bool { m, _ := v.(map[string]any); return m["id"] == id }
+}
+
+// changeable are the fields UpdateMonitor changes.
+var changeable = []string{"name", "target", "interval_secs", "timeout_ms", "expect_status", "max_ms", "fail_after", "private", "paused", "tags"}
+
+// UpdateMonitor changes the named fields of a monitor, saves it and runs it as it is now.
+func (s *Service) UpdateMonitor(ctx context.Context, req *monitorv1.UpdateMonitorRequest) (*monitorv1.UpdateMonitorResponse, error) {
+	if s.opts.Public {
+		return nil, status.Error(codes.FailedPrecondition, "monitor: monitors are read only on a public gateway")
+	}
+	if s.opts.Store == nil {
+		return nil, status.Error(codes.FailedPrecondition, "monitor: no saved settings file: monitors cannot be changed here")
+	}
+	paths := req.GetUpdateMask().GetPaths()
+	if len(paths) == 0 {
+		return nil, invalid("update_mask names no field; name the fields to change, such as paused")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.one(req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	old := m.item
+	if !s.isSaved(old.ID) {
+		return nil, status.Error(codes.FailedPrecondition, "monitor: a config file defines this monitor: change it there")
+	}
+	if old.later() {
+		return nil, errLater
+	}
+	want, set := s.view(m, true), req.GetMonitor().ProtoReflect()
+	for _, p := range paths {
+		if !slices.Contains(changeable, p) {
+			return nil, invalid("update_mask names a field that cannot be changed; these can: %s", strings.Join(changeable, ", "))
+		}
+		if f := want.ProtoReflect().Descriptor().Fields().ByName(protoreflect.Name(p)); set.Has(f) {
+			want.ProtoReflect().Set(f, set.Get(f))
+		} else {
+			want.ProtoReflect().Clear(f)
+		}
+	}
+	it, err := s.spec(ctx, want)
+	if err != nil {
+		return nil, err
+	}
+	it.ID, it.CreatedBy = old.ID, old.CreatedBy
+	if x := s.run.Find(it.Name); x != nil && x != m {
+		return nil, status.Error(codes.AlreadyExists, "monitor: a monitor has that name")
+	}
+	row, err := toMap(it)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "monitor: cannot write the monitor")
+	}
+	if err := s.opts.Store.EditList(ctx, ItemsKey, func(saved []any) ([]any, error) {
+		i := slices.IndexFunc(saved, hasID(it.ID))
+		if i < 0 {
+			return nil, status.Error(codes.NotFound, "monitor: the saved settings no longer hold this monitor")
+		}
+		saved = slices.Clone(saved)
+		saved[i] = row
+		return saved, nil
+	}); err != nil {
+		return nil, err
+	}
+	s.run.Replace(it)
+	if m, err = s.one(it.ID); err != nil {
+		return nil, err
+	}
+	return &monitorv1.UpdateMonitorResponse{Monitor: s.view(m, true)}, nil
 }
 
 // RemoveMonitor stops a monitor, takes it out of the settings and deletes its history.
@@ -298,6 +386,9 @@ func (s *Service) RemoveMonitor(ctx context.Context, req *monitorv1.RemoveMonito
 	return &monitorv1.RemoveMonitorResponse{}, nil
 }
 
+// errLater refuses to check or change a monitor this ahto cannot read whole.
+var errLater = status.Error(codes.FailedPrecondition, "monitor: a later ahto saved this monitor: update ahto to check or change it")
+
 // RunGap is the least time between two out-of-schedule checks of one destination (host and
 // port), asked for through RunOnce and TestMonitor.
 const RunGap = 5 * time.Second
@@ -315,12 +406,49 @@ func runOf(r Result, at time.Time) *monitorv1.Run {
 		ErrorClass: monitorv1.ErrorClass(r.Class)}
 }
 
+// eventRun is the run of an evRun event, at its exact time.
+func eventRun(e event) *monitorv1.Run {
+	r := sampleRun(e.run)
+	r.At = timestamppb.New(e.at)
+	return r
+}
+
 // sampleRun is a run the ring keeps, as ListRuns and the watch snapshot show it.
 func sampleRun(x Sample) *monitorv1.Run {
 	return &monitorv1.Run{
 		At: timestamppb.New(time.Unix(int64(x.At), 0)), Ok: x.OK(), LatencyMs: uint32(x.LatencyMS),
 		StatusClass: uint32(x.StatusClass()) * 100, ErrorClass: monitorv1.ErrorClass(x.ErrClass()),
 	}
+}
+
+func (d *Detail) proto() *monitorv1.Parts {
+	if d == nil {
+		return nil
+	}
+	p := d.Parts
+	return &monitorv1.Parts{DnsMs: uint32(p.DNS), ConnectMs: uint32(p.Connect), TlsMs: uint32(p.TLS), WaitMs: uint32(p.Wait), ReceiveMs: uint32(p.Receive)}
+}
+
+// GetLastFailure answers the last failed check of one monitor, with what the server said.
+func (s *Service) GetLastFailure(_ context.Context, req *monitorv1.GetLastFailureRequest) (*monitorv1.GetLastFailureResponse, error) {
+	if err := s.readOnly(); err != nil {
+		return nil, err
+	}
+	m, err := s.one(req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	f := m.failed
+	m.mu.Unlock()
+	if f.at.IsZero() {
+		return &monitorv1.GetLastFailureResponse{}, nil
+	}
+	out := &monitorv1.LastFailure{At: timestamppb.New(f.at), ErrorClass: monitorv1.ErrorClass(f.res.Class), LatencyMs: uint32(f.res.LatencyMS), Parts: f.res.Detail.proto()}
+	if d := f.res.Detail; d != nil {
+		out.HttpStatus, out.GrpcStatus, out.Text = uint32(d.HTTPStatus), d.GRPCStatus, d.Text
+	}
+	return &monitorv1.GetLastFailureResponse{Failure: out}, nil
 }
 
 // RunOnce checks one monitor now and keeps the result in its history.
@@ -331,6 +459,9 @@ func (s *Service) RunOnce(ctx context.Context, req *monitorv1.RunOnceRequest) (*
 	m, err := s.one(req.GetId())
 	if err != nil {
 		return nil, err
+	}
+	if m.item.later() {
+		return nil, errLater
 	}
 	tk, err := s.take(&m.item)
 	if err != nil {
@@ -344,9 +475,16 @@ func (s *Service) RunOnce(ctx context.Context, req *monitorv1.RunOnceRequest) (*
 	case ctx.Err() != nil:
 		return nil, status.FromContextError(ctx.Err()).Err()
 	case err != nil:
+		if s.run.Find(m.item.ID) != nil {
+			return nil, status.Error(codes.Aborted, "monitor: the monitor was changed during the run")
+		}
 		return nil, status.Error(codes.NotFound, "monitor: the monitor was removed during the run")
 	}
-	return &monitorv1.RunOnceResponse{Run: runOf(res, at), Monitor: s.view(m, s.showTarget(ctx))}, nil
+	out := &monitorv1.RunOnceResponse{Run: runOf(res, at), Monitor: s.view(m, s.showTarget(ctx))}
+	if req.GetParts() {
+		out.Parts = res.Detail.proto()
+	}
+	return out, nil
 }
 
 // take lets one out-of-schedule check of it through: one per destination every RunGap and
@@ -381,7 +519,11 @@ func (s *Service) TestMonitor(ctx context.Context, req *monitorv1.TestMonitorReq
 	if err := ctx.Err(); err != nil {
 		return nil, status.FromContextError(err).Err()
 	}
-	return &monitorv1.TestMonitorResponse{Run: runOf(res, s.opts.Now())}, nil
+	out := &monitorv1.TestMonitorResponse{Run: runOf(res, s.opts.Now())}
+	if req.GetParts() {
+		out.Parts = res.Detail.proto()
+	}
+	return out, nil
 }
 
 // RunBurst is how many out-of-schedule checks the gateway starts in one RunGap, whatever
@@ -581,7 +723,7 @@ func (s *Service) eventMsg(e event, target bool) *monitorv1.WatchMonitorsRespons
 		if e.src == SourceRunOnce {
 			src = monitorv1.RunSource_RUN_SOURCE_RUN_ONCE
 		}
-		out.Event = &monitorv1.WatchMonitorsResponse_Run{Run: &monitorv1.MonitorRun{Monitor: s.view(e.m, target), Run: runOf(e.res, e.at), Source: src}}
+		out.Event = &monitorv1.WatchMonitorsResponse_Run{Run: &monitorv1.MonitorRun{Monitor: s.view(e.m, target), Run: eventRun(e), Source: src}}
 	case evAdded:
 		out.Event = &monitorv1.WatchMonitorsResponse_Added{Added: s.view(e.m, target)}
 	case evChanged:

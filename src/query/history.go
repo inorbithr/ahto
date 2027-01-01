@@ -78,7 +78,7 @@ func oidsOf(g *graph, ids []int32) []string {
 // path_commits (how many commits changed path), the most first, then by path. A rename
 // is a delete and an add, so a renamed file shows under both names. limit 0 is every row.
 func (r *Repo) CoChangesQuery(ctx context.Context, head git.OID, path string, limit int) (Named, error) {
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil {
 		return Named{}, err
 	}
@@ -120,7 +120,7 @@ func (r *Repo) HotWindowQuery(ctx context.Context, head, not git.OID, path strin
 	if err := rg.check(); err != nil {
 		return Named{}, err
 	}
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil {
 		return Named{}, err
 	}
@@ -203,7 +203,7 @@ const sinceMaxPaths = 20
 // author (the author's name, emails hidden), subject, body (BodySQL), files (how many
 // files under path it changed) and paths (the first of them, comma separated).
 func (r *Repo) SinceQuery(ctx context.Context, head, not git.OID, path string, limit int) (Named, error) {
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil {
 		return Named{}, err
 	}
@@ -277,9 +277,12 @@ func (r *Repo) IntroducedByQuery(ctx context.Context, head git.OID, path, text s
 		if re.Match(nil) {
 			return Named{}, invalid("introduced_by regex matches the empty string; every commit would count")
 		}
-		countIn = func(data []byte) int64 { return int64(len(re.FindAllIndex(data, -1))) }
+		countIn = func(data []byte) (n int64) { // without a list of the matches, which takes many times the file
+			re.ReplaceAllFunc(data, func([]byte) []byte { n++; return nil })
+			return n
+		}
 	}
-	path, err := cleanPath(path)
+	path, err := CleanPath(path)
 	if err != nil {
 		return Named{}, err
 	}

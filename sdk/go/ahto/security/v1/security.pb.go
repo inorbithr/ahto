@@ -2341,8 +2341,9 @@ type GetPostureResponse struct {
 	// because a record says they are not affected or accepted, with its evidence.
 	Vex *VexSummary `protobuf:"bytes,18,opt,name=vex,proto3" json:"vex,omitempty"`
 	// How many findings were set aside, not counted in findings or the summary level: all of
-	// them, whatever the reason (in tests, examples, tooling or vendored code, or a dangerous
-	// call set aside in code with a reason or reviewed). It is the sum of aside_by_reason. List
+	// them, whatever the reason (in tests, examples, tooling or vendored code, a dangerous
+	// call set aside in code with a reason or reviewed, a RustSec informational notice, or an
+	// advisory on the project's own ignore list). It is the sum of aside_by_reason. List
 	// them with ListFindings aside; a high or critical call set aside in code is also in the
 	// default list.
 	Aside int64 `protobuf:"varint,19,opt,name=aside,proto3" json:"aside,omitempty"`
@@ -2361,8 +2362,8 @@ type GetPostureResponse struct {
 	// feeds. Maintenance and ownership are read for the whole repository.
 	Checks []*PostureCheck `protobuf:"bytes,24,rep,name=checks,proto3" json:"checks,omitempty"`
 	// The findings set aside (aside) by reason, the same values as Finding.aside: tests, examples,
-	// tooling, vendored, suppressed_in_code or reviewed. Only reasons with a finding
-	// are listed, the largest first. Each count is what ListFindings returns with aside set,
+	// tooling, vendored, suppressed_in_code, reviewed, unmaintained, unsound, notice or
+	// accepted_by_project. Only reasons with a finding are listed, the largest first. Each count is what ListFindings returns with aside set,
 	// grouped by Finding.aside, on the same commit.
 	// Field 22 to 24 are taken by status, status_check and checks (#1420).
 	AsideByReason []*Facet `protobuf:"bytes,25,rep,name=aside_by_reason,json=asideByReason,proto3" json:"aside_by_reason,omitempty"`
@@ -2376,8 +2377,17 @@ type GetPostureResponse struct {
 	// The graded findings with a fix known: the fixable count ListFindings returns for the
 	// graded kinds on the same commit.
 	GradedFixable int64 `protobuf:"varint,28,opt,name=graded_fixable,json=gradedFixable,proto3" json:"graded_fixable,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Findings in packages a project's own manifest marks as used for development only (every
+	// use of the package is so marked): counted here and in no other count of this answer
+	// (findings, by_severity, by_kind, graded_*, kev, fixable, advisories, oldest_open_published),
+	// and not in the summary level or the status. A known exploited or malware (MAL-) finding is
+	// never here: it counts in findings. A package with no such mark counts in findings.
+	// ListFindings lists them, with Finding.development set.
+	Development int64 `protobuf:"varint,29,opt,name=development,proto3" json:"development,omitempty"`
+	// development per severity, every key present like by_severity.
+	DevelopmentBySeverity []*Facet `protobuf:"bytes,30,rep,name=development_by_severity,json=developmentBySeverity,proto3" json:"development_by_severity,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *GetPostureResponse) Reset() {
@@ -2604,6 +2614,20 @@ func (x *GetPostureResponse) GetGradedFixable() int64 {
 		return x.GradedFixable
 	}
 	return 0
+}
+
+func (x *GetPostureResponse) GetDevelopment() int64 {
+	if x != nil {
+		return x.Development
+	}
+	return 0
+}
+
+func (x *GetPostureResponse) GetDevelopmentBySeverity() []*Facet {
+	if x != nil {
+		return x.DevelopmentBySeverity
+	}
+	return nil
 }
 
 // PostureCheck is one check behind the posture status.
@@ -2995,11 +3019,17 @@ type Dependency struct {
 	// Whether one of them is known exploited.
 	Kev bool `protobuf:"varint,8,opt,name=kev,proto3" json:"kev,omitempty"`
 	// Why its findings are set aside, not counted as issues (the same reason as Finding.aside:
-	// tests, examples, tooling, vendored); empty when they count or it has none. Findings still
+	// tests, examples, tooling, vendored, unmaintained, unsound, notice, accepted_by_project);
+	// empty when they count or it has none. Findings still
 	// counts them, so a client says "set aside" for a dependency whose aside is set.
-	Aside         string `protobuf:"bytes,9,opt,name=aside,proto3" json:"aside,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Aside string `protobuf:"bytes,9,opt,name=aside,proto3" json:"aside,omitempty"`
+	// Every use of it is marked by a manifest as for development only.
+	Development bool `protobuf:"varint,10,opt,name=development,proto3" json:"development,omitempty"`
+	// How many of findings have Finding.development. Known exploited and malware findings are
+	// not among them. findings less this is what counts for the package.
+	DevelopmentFindings int64 `protobuf:"varint,11,opt,name=development_findings,json=developmentFindings,proto3" json:"development_findings,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Dependency) Reset() {
@@ -3095,6 +3125,20 @@ func (x *Dependency) GetAside() string {
 	return ""
 }
 
+func (x *Dependency) GetDevelopment() bool {
+	if x != nil {
+		return x.Development
+	}
+	return false
+}
+
+func (x *Dependency) GetDevelopmentFindings() int64 {
+	if x != nil {
+		return x.DevelopmentFindings
+	}
+	return 0
+}
+
 // ListDependenciesResponse is one page of dependencies.
 type ListDependenciesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3114,7 +3158,10 @@ type ListDependenciesResponse struct {
 	// ones ListFindings leaves out unless aside is set; the Overview does not count them. It
 	// counts dependencies; ListFindingsResponse.aside counts findings (advisories), so one
 	// dependency with two advisories adds 1 here and 2 there.
-	Aside         int64 `protobuf:"varint,7,opt,name=aside,proto3" json:"aside,omitempty"`
+	Aside int64 `protobuf:"varint,7,opt,name=aside,proto3" json:"aside,omitempty"`
+	// How many of the dependencies that match (over every page) have findings that are all
+	// counted apart as development only (development_findings equals findings, and no aside).
+	Development   int64 `protobuf:"varint,8,opt,name=development,proto3" json:"development,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3198,6 +3245,13 @@ func (x *ListDependenciesResponse) GetAside() int64 {
 	return 0
 }
 
+func (x *ListDependenciesResponse) GetDevelopment() int64 {
+	if x != nil {
+		return x.Development
+	}
+	return 0
+}
+
 // ListFindingsRequest is the input of ListFindings.
 type ListFindingsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3231,7 +3285,8 @@ type ListFindingsRequest struct {
 	Aside bool `protobuf:"varint,13,opt,name=aside,proto3" json:"aside,omitempty"`
 	// With aside set: only the findings set aside for this reason, one of the values of
 	// Finding.aside and GetPostureResponse.aside_by_reason (tests, examples, tooling, vendored,
-	// suppressed_in_code, reviewed). Empty means every reason. Ignored when aside is not set.
+	// suppressed_in_code, reviewed, unmaintained, unsound, notice, accepted_by_project). Empty
+	// means every reason. Ignored when aside is not set.
 	AsideReason   string `protobuf:"bytes,14,opt,name=aside_reason,json=asideReason,proto3" json:"aside_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3430,7 +3485,10 @@ type Finding struct {
 	// Why the finding is set aside, not counted as an issue: tests, examples, tooling (a
 	// code generator's folder) or vendored, or for a dangerous call: "suppressed_in_code" (a
 	// reasoned linter comment, as //nolint:gosec // why) or "reviewed" (an "ahto-scan: reviewed
-	// <reason>" note added after a triage). Empty for a finding in the product.
+	// <reason>" note added after a triage). For a dependency finding also "unmaintained",
+	// "unsound" or "notice" (RustSec marks the advisory informational) or "accepted_by_project"
+	// (the repository's cargo audit or cargo deny ignore list names it). Empty for a finding
+	// that counts.
 	Aside string `protobuf:"bytes,23,opt,name=aside,proto3" json:"aside,omitempty"`
 	// For a dependency finding: every record of the flaw that names the package, with its
 	// range and whether it matched the pinned version. The flaw counts when any record
@@ -3439,7 +3497,11 @@ type Finding struct {
 	Records []*FindingRecord `protobuf:"bytes,24,rep,name=records,proto3" json:"records,omitempty"`
 	// The author's reason for a dangerous call set aside as "suppressed_in_code" or "reviewed":
 	// the text of the comment after its mark. Empty for every other finding.
-	AsideReason   string `protobuf:"bytes,25,opt,name=aside_reason,json=asideReason,proto3" json:"aside_reason,omitempty"`
+	AsideReason string `protobuf:"bytes,25,opt,name=aside_reason,json=asideReason,proto3" json:"aside_reason,omitempty"`
+	// The package is marked by the project's own manifests as used for development only, and the
+	// finding is neither known exploited nor malware. It is listed like any other, but counted in
+	// development, not in the totals, the facets or the summary level.
+	Development   bool `protobuf:"varint,26,opt,name=development,proto3" json:"development,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3647,6 +3709,13 @@ func (x *Finding) GetAsideReason() string {
 		return x.AsideReason
 	}
 	return ""
+}
+
+func (x *Finding) GetDevelopment() bool {
+	if x != nil {
+		return x.Development
+	}
+	return false
 }
 
 // FindingRecord is one advisory record of a flaw and its affected range for the package.
@@ -3943,9 +4012,14 @@ type ListFindingsResponse struct {
 	Folders []*Facet `protobuf:"bytes,12,rep,name=folders,proto3" json:"folders,omitempty"`
 	// How many findings were set aside (in tests, examples, generator folders), left out
 	// of total and of every facet, and listed with aside set on the request.
-	Aside         int64 `protobuf:"varint,13,opt,name=aside,proto3" json:"aside,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Aside int64 `protobuf:"varint,13,opt,name=aside,proto3" json:"aside,omitempty"`
+	// Matches, with every filter applied, in development-only packages: listed among findings but
+	// left out of total and of every facet. Always zero with aside set on the request.
+	Development int64 `protobuf:"varint,14,opt,name=development,proto3" json:"development,omitempty"`
+	// development per severity, every key present like severities.
+	DevelopmentBySeverity []*Facet `protobuf:"bytes,15,rep,name=development_by_severity,json=developmentBySeverity,proto3" json:"development_by_severity,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *ListFindingsResponse) Reset() {
@@ -4067,6 +4141,20 @@ func (x *ListFindingsResponse) GetAside() int64 {
 		return x.Aside
 	}
 	return 0
+}
+
+func (x *ListFindingsResponse) GetDevelopment() int64 {
+	if x != nil {
+		return x.Development
+	}
+	return 0
+}
+
+func (x *ListFindingsResponse) GetDevelopmentBySeverity() []*Facet {
+	if x != nil {
+		return x.DevelopmentBySeverity
+	}
+	return nil
 }
 
 // StreamFindingsRequest is the input of StreamFindings.
@@ -4448,8 +4536,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x10DependencyCounts\x12\x14\n" +
 	"\x05total\x18\x01 \x01(\x03R\x05total\x12\x16\n" +
 	"\x06direct\x18\x02 \x01(\x03R\x06direct\x12:\n" +
-	"\fby_ecosystem\x18\x03 \x03(\v2\x17.ahto.security.v1.FacetR\vbyEcosystem\"\x98\n" +
-	"\n" +
+	"\fby_ecosystem\x18\x03 \x03(\v2\x17.ahto.security.v1.FacetR\vbyEcosystem\"\x8b\v\n" +
 	"\x12GetPostureResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12-\n" +
@@ -4482,7 +4569,9 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x0faside_by_reason\x18\x19 \x03(\v2\x17.ahto.security.v1.FacetR\rasideByReason\x12'\n" +
 	"\x0fgraded_findings\x18\x1a \x01(\x03R\x0egradedFindings\x12E\n" +
 	"\x12graded_by_severity\x18\x1b \x03(\v2\x17.ahto.security.v1.FacetR\x10gradedBySeverity\x12%\n" +
-	"\x0egraded_fixable\x18\x1c \x01(\x03R\rgradedFixable\"\x92\x01\n" +
+	"\x0egraded_fixable\x18\x1c \x01(\x03R\rgradedFixable\x12 \n" +
+	"\vdevelopment\x18\x1d \x01(\x03R\vdevelopment\x12O\n" +
+	"\x17development_by_severity\x18\x1e \x03(\v2\x17.ahto.security.v1.FacetR\x15developmentBySeverity\"\x92\x01\n" +
 	"\fPostureCheck\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x122\n" +
@@ -4514,7 +4603,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x0fvulnerable_only\x18\x06 \x01(\bR\x0evulnerableOnly\x12\x1b\n" +
 	"\tpage_size\x18\a \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\b \x01(\tR\tpageToken\"\x89\x02\n" +
+	"page_token\x18\b \x01(\tR\tpageToken\"\xde\x02\n" +
 	"\n" +
 	"Dependency\x12\x1c\n" +
 	"\tecosystem\x18\x01 \x01(\tR\tecosystem\x12\x12\n" +
@@ -4525,7 +4614,10 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\bfindings\x18\x06 \x01(\x03R\bfindings\x12=\n" +
 	"\fmax_severity\x18\a \x01(\x0e2\x1a.ahto.security.v1.SeverityR\vmaxSeverity\x12\x10\n" +
 	"\x03kev\x18\b \x01(\bR\x03kev\x12\x14\n" +
-	"\x05aside\x18\t \x01(\tR\x05aside\"\x95\x02\n" +
+	"\x05aside\x18\t \x01(\tR\x05aside\x12 \n" +
+	"\vdevelopment\x18\n" +
+	" \x01(\bR\vdevelopment\x121\n" +
+	"\x14development_findings\x18\v \x01(\x03R\x13developmentFindings\"\xb7\x02\n" +
 	"\x18ListDependenciesResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12@\n" +
@@ -4535,7 +4627,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\n" +
 	"ecosystems\x18\x06 \x03(\v2\x17.ahto.security.v1.FacetR\n" +
 	"ecosystems\x12\x14\n" +
-	"\x05aside\x18\a \x01(\x03R\x05aside\"\xd4\x03\n" +
+	"\x05aside\x18\a \x01(\x03R\x05aside\x12 \n" +
+	"\vdevelopment\x18\b \x01(\x03R\vdevelopment\"\xd4\x03\n" +
 	"\x13ListFindingsRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12=\n" +
@@ -4553,7 +4646,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"page_token\x18\v \x01(\tR\tpageToken\x12\x14\n" +
 	"\x05kinds\x18\f \x03(\tR\x05kinds\x12\x14\n" +
 	"\x05aside\x18\r \x01(\bR\x05aside\x12!\n" +
-	"\faside_reason\x18\x0e \x01(\tR\vasideReason\"\x87\x06\n" +
+	"\faside_reason\x18\x0e \x01(\tR\vasideReason\"\xa9\x06\n" +
 	"\aFinding\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x126\n" +
@@ -4580,7 +4673,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x03vex\x18\x16 \x01(\v2\x15.ahto.security.v1.VexR\x03vex\x12\x14\n" +
 	"\x05aside\x18\x17 \x01(\tR\x05aside\x129\n" +
 	"\arecords\x18\x18 \x03(\v2\x1f.ahto.security.v1.FindingRecordR\arecords\x12!\n" +
-	"\faside_reason\x18\x19 \x01(\tR\vasideReason\"O\n" +
+	"\faside_reason\x18\x19 \x01(\tR\vasideReason\x12 \n" +
+	"\vdevelopment\x18\x1a \x01(\bR\vdevelopment\"O\n" +
 	"\rFindingRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05range\x18\x02 \x01(\tR\x05range\x12\x18\n" +
@@ -4600,7 +4694,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\baccepted\x18\x03 \x01(\x03R\baccepted\x12\x16\n" +
 	"\x06lapsed\x18\x04 \x01(\x03R\x06lapsed\x12\x14\n" +
 	"\x05error\x18\x05 \x01(\tR\x05error\x12\x1a\n" +
-	"\bwarnings\x18\x06 \x03(\tR\bwarnings\"\xf0\x03\n" +
+	"\bwarnings\x18\x06 \x03(\tR\bwarnings\"\xe3\x04\n" +
 	"\x14ListFindingsResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x125\n" +
@@ -4619,7 +4713,9 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	" \x01(\x03R\vmanifestSeq\x12-\n" +
 	"\x05kinds\x18\v \x03(\v2\x17.ahto.security.v1.FacetR\x05kinds\x121\n" +
 	"\afolders\x18\f \x03(\v2\x17.ahto.security.v1.FacetR\afolders\x12\x14\n" +
-	"\x05aside\x18\r \x01(\x03R\x05aside\"\xab\x02\n" +
+	"\x05aside\x18\r \x01(\x03R\x05aside\x12 \n" +
+	"\vdevelopment\x18\x0e \x01(\x03R\vdevelopment\x12O\n" +
+	"\x17development_by_severity\x18\x0f \x03(\v2\x17.ahto.security.v1.FacetR\x15developmentBySeverity\"\xab\x02\n" +
 	"\x15StreamFindingsRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12=\n" +
@@ -4800,46 +4896,48 @@ var file_ahto_security_v1_security_proto_depIdxs = []int32{
 	30, // 39: ahto.security.v1.GetPostureResponse.checks:type_name -> ahto.security.v1.PostureCheck
 	15, // 40: ahto.security.v1.GetPostureResponse.aside_by_reason:type_name -> ahto.security.v1.Facet
 	15, // 41: ahto.security.v1.GetPostureResponse.graded_by_severity:type_name -> ahto.security.v1.Facet
-	5,  // 42: ahto.security.v1.PostureCheck.level:type_name -> ahto.security.v1.CheckLevel
-	32, // 43: ahto.security.v1.CodeScan.counted:type_name -> ahto.security.v1.CodeCount
-	0,  // 44: ahto.security.v1.Dependency.max_severity:type_name -> ahto.security.v1.Severity
-	34, // 45: ahto.security.v1.ListDependenciesResponse.dependencies:type_name -> ahto.security.v1.Dependency
-	15, // 46: ahto.security.v1.ListDependenciesResponse.ecosystems:type_name -> ahto.security.v1.Facet
-	0,  // 47: ahto.security.v1.ListFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
-	6,  // 48: ahto.security.v1.ListFindingsRequest.order:type_name -> ahto.security.v1.FindingOrder
-	14, // 49: ahto.security.v1.Finding.advisory:type_name -> ahto.security.v1.Advisory
-	0,  // 50: ahto.security.v1.Finding.severity:type_name -> ahto.security.v1.Severity
-	39, // 51: ahto.security.v1.Finding.vex:type_name -> ahto.security.v1.Vex
-	38, // 52: ahto.security.v1.Finding.records:type_name -> ahto.security.v1.FindingRecord
-	37, // 53: ahto.security.v1.ListFindingsResponse.findings:type_name -> ahto.security.v1.Finding
-	15, // 54: ahto.security.v1.ListFindingsResponse.severities:type_name -> ahto.security.v1.Facet
-	15, // 55: ahto.security.v1.ListFindingsResponse.ecosystems:type_name -> ahto.security.v1.Facet
-	15, // 56: ahto.security.v1.ListFindingsResponse.kinds:type_name -> ahto.security.v1.Facet
-	15, // 57: ahto.security.v1.ListFindingsResponse.folders:type_name -> ahto.security.v1.Facet
-	0,  // 58: ahto.security.v1.StreamFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
-	37, // 59: ahto.security.v1.StreamFindingsResponse.finding:type_name -> ahto.security.v1.Finding
-	31, // 60: ahto.security.v1.StreamFindingsResponse.code:type_name -> ahto.security.v1.CodeScan
-	8,  // 61: ahto.security.v1.SecurityService.GetSources:input_type -> ahto.security.v1.GetSourcesRequest
-	10, // 62: ahto.security.v1.SecurityService.SyncAdvisories:input_type -> ahto.security.v1.SyncAdvisoriesRequest
-	13, // 63: ahto.security.v1.SecurityService.SearchAdvisories:input_type -> ahto.security.v1.SearchAdvisoriesRequest
-	17, // 64: ahto.security.v1.SecurityService.GetAdvisory:input_type -> ahto.security.v1.GetAdvisoryRequest
-	25, // 65: ahto.security.v1.SecurityService.GetPosture:input_type -> ahto.security.v1.GetPostureRequest
-	33, // 66: ahto.security.v1.SecurityService.ListDependencies:input_type -> ahto.security.v1.ListDependenciesRequest
-	36, // 67: ahto.security.v1.SecurityService.ListFindings:input_type -> ahto.security.v1.ListFindingsRequest
-	42, // 68: ahto.security.v1.SecurityService.StreamFindings:input_type -> ahto.security.v1.StreamFindingsRequest
-	9,  // 69: ahto.security.v1.SecurityService.GetSources:output_type -> ahto.security.v1.GetSourcesResponse
-	11, // 70: ahto.security.v1.SecurityService.SyncAdvisories:output_type -> ahto.security.v1.SyncAdvisoriesResponse
-	16, // 71: ahto.security.v1.SecurityService.SearchAdvisories:output_type -> ahto.security.v1.SearchAdvisoriesResponse
-	24, // 72: ahto.security.v1.SecurityService.GetAdvisory:output_type -> ahto.security.v1.GetAdvisoryResponse
-	29, // 73: ahto.security.v1.SecurityService.GetPosture:output_type -> ahto.security.v1.GetPostureResponse
-	35, // 74: ahto.security.v1.SecurityService.ListDependencies:output_type -> ahto.security.v1.ListDependenciesResponse
-	41, // 75: ahto.security.v1.SecurityService.ListFindings:output_type -> ahto.security.v1.ListFindingsResponse
-	43, // 76: ahto.security.v1.SecurityService.StreamFindings:output_type -> ahto.security.v1.StreamFindingsResponse
-	69, // [69:77] is the sub-list for method output_type
-	61, // [61:69] is the sub-list for method input_type
-	61, // [61:61] is the sub-list for extension type_name
-	61, // [61:61] is the sub-list for extension extendee
-	0,  // [0:61] is the sub-list for field type_name
+	15, // 42: ahto.security.v1.GetPostureResponse.development_by_severity:type_name -> ahto.security.v1.Facet
+	5,  // 43: ahto.security.v1.PostureCheck.level:type_name -> ahto.security.v1.CheckLevel
+	32, // 44: ahto.security.v1.CodeScan.counted:type_name -> ahto.security.v1.CodeCount
+	0,  // 45: ahto.security.v1.Dependency.max_severity:type_name -> ahto.security.v1.Severity
+	34, // 46: ahto.security.v1.ListDependenciesResponse.dependencies:type_name -> ahto.security.v1.Dependency
+	15, // 47: ahto.security.v1.ListDependenciesResponse.ecosystems:type_name -> ahto.security.v1.Facet
+	0,  // 48: ahto.security.v1.ListFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
+	6,  // 49: ahto.security.v1.ListFindingsRequest.order:type_name -> ahto.security.v1.FindingOrder
+	14, // 50: ahto.security.v1.Finding.advisory:type_name -> ahto.security.v1.Advisory
+	0,  // 51: ahto.security.v1.Finding.severity:type_name -> ahto.security.v1.Severity
+	39, // 52: ahto.security.v1.Finding.vex:type_name -> ahto.security.v1.Vex
+	38, // 53: ahto.security.v1.Finding.records:type_name -> ahto.security.v1.FindingRecord
+	37, // 54: ahto.security.v1.ListFindingsResponse.findings:type_name -> ahto.security.v1.Finding
+	15, // 55: ahto.security.v1.ListFindingsResponse.severities:type_name -> ahto.security.v1.Facet
+	15, // 56: ahto.security.v1.ListFindingsResponse.ecosystems:type_name -> ahto.security.v1.Facet
+	15, // 57: ahto.security.v1.ListFindingsResponse.kinds:type_name -> ahto.security.v1.Facet
+	15, // 58: ahto.security.v1.ListFindingsResponse.folders:type_name -> ahto.security.v1.Facet
+	15, // 59: ahto.security.v1.ListFindingsResponse.development_by_severity:type_name -> ahto.security.v1.Facet
+	0,  // 60: ahto.security.v1.StreamFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
+	37, // 61: ahto.security.v1.StreamFindingsResponse.finding:type_name -> ahto.security.v1.Finding
+	31, // 62: ahto.security.v1.StreamFindingsResponse.code:type_name -> ahto.security.v1.CodeScan
+	8,  // 63: ahto.security.v1.SecurityService.GetSources:input_type -> ahto.security.v1.GetSourcesRequest
+	10, // 64: ahto.security.v1.SecurityService.SyncAdvisories:input_type -> ahto.security.v1.SyncAdvisoriesRequest
+	13, // 65: ahto.security.v1.SecurityService.SearchAdvisories:input_type -> ahto.security.v1.SearchAdvisoriesRequest
+	17, // 66: ahto.security.v1.SecurityService.GetAdvisory:input_type -> ahto.security.v1.GetAdvisoryRequest
+	25, // 67: ahto.security.v1.SecurityService.GetPosture:input_type -> ahto.security.v1.GetPostureRequest
+	33, // 68: ahto.security.v1.SecurityService.ListDependencies:input_type -> ahto.security.v1.ListDependenciesRequest
+	36, // 69: ahto.security.v1.SecurityService.ListFindings:input_type -> ahto.security.v1.ListFindingsRequest
+	42, // 70: ahto.security.v1.SecurityService.StreamFindings:input_type -> ahto.security.v1.StreamFindingsRequest
+	9,  // 71: ahto.security.v1.SecurityService.GetSources:output_type -> ahto.security.v1.GetSourcesResponse
+	11, // 72: ahto.security.v1.SecurityService.SyncAdvisories:output_type -> ahto.security.v1.SyncAdvisoriesResponse
+	16, // 73: ahto.security.v1.SecurityService.SearchAdvisories:output_type -> ahto.security.v1.SearchAdvisoriesResponse
+	24, // 74: ahto.security.v1.SecurityService.GetAdvisory:output_type -> ahto.security.v1.GetAdvisoryResponse
+	29, // 75: ahto.security.v1.SecurityService.GetPosture:output_type -> ahto.security.v1.GetPostureResponse
+	35, // 76: ahto.security.v1.SecurityService.ListDependencies:output_type -> ahto.security.v1.ListDependenciesResponse
+	41, // 77: ahto.security.v1.SecurityService.ListFindings:output_type -> ahto.security.v1.ListFindingsResponse
+	43, // 78: ahto.security.v1.SecurityService.StreamFindings:output_type -> ahto.security.v1.StreamFindingsResponse
+	71, // [71:79] is the sub-list for method output_type
+	63, // [63:71] is the sub-list for method input_type
+	63, // [63:63] is the sub-list for extension type_name
+	63, // [63:63] is the sub-list for extension extendee
+	0,  // [0:63] is the sub-list for field type_name
 }
 
 func init() { file_ahto_security_v1_security_proto_init() }

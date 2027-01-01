@@ -409,6 +409,9 @@ func pullMessage(p forge.PullStatus) *sourcev1.Pull {
 		Draft: p.Draft, Conflict: p.Conflict,
 		Checks: &sourcev1.PullChecks{Total: int32(p.Checks.Total), Failed: p.Checks.Failed},
 	}
+	if p.Checks.State != forge.ChecksUnknown {
+		m.Checks.Running = proto.Int32(int32(p.Checks.Running))
+	}
 	switch p.State {
 	case forge.PullOpen:
 		m.State = sourcev1.PullState_PULL_STATE_OPEN

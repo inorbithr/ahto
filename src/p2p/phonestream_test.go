@@ -995,9 +995,8 @@ func TestPhoneLinkFollowWiresFingerprint(t *testing.T) {
 
 // Server.Close swaps in an empty list and Swap hands it to the phone link: the link keeps no
 // hub, Follow with nil or an empty list is harmless however often it runs, a Reload after Close
-// still says reload_failed, and nothing is left running. A watcher open at Close is not ended by
-// it (the app's stream lives as long as its context, which the gateway's stop cancels); it ends
-// at once when that context is cancelled.
+// still says reload_failed, and nothing is left running. A watcher open at Close ends with
+// node_restarted, as it does whenever its network stops: the app asks again.
 func TestServerCloseFollowsPhoneLink(t *testing.T) {
 	m := newRelayMesh(t, nil)
 	base := settledGoroutines()
@@ -1062,17 +1061,11 @@ func TestServerCloseFollowsPhoneLink(t *testing.T) {
 
 	select {
 	case err := <-watchDone:
-		t.Fatalf("the watcher ended at Close on its own: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	wcancel() // the gateway's stop cancels the stream contexts
-	select {
-	case err := <-watchDone:
-		if err != nil {
+		if protocol.Reason(err) != ReasonNodeRestarted {
 			t.Fatalf("the watcher ended with %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the watcher hung after its context ended")
+		t.Fatal("the watcher hung after its network stopped")
 	}
 	for _, nd := range nodes {
 		_ = nd.Close()

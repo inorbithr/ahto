@@ -3,14 +3,17 @@ package p2p
 import (
 	"context"
 	"errors"
+	"maps"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -81,6 +84,9 @@ type watchers struct {
 // returns the server. Unset (p2p off), a saving call answers restart_required=true.
 func (s *Server) WithReload(fn func(context.Context) error) *Server { s.rl.fn = fn; return s }
 
+// CanReload reports whether Reload does anything here.
+func (s *Server) CanReload() bool { return s.rl.fn != nil }
+
 // Nodes is the running nodes in config order: an immutable slice, one atomic load. Do not
 // change it.
 func (s *Server) Nodes() []*Node {
@@ -145,7 +151,12 @@ func (s *Server) reloadLocked(ctx context.Context) error {
 		return nil
 	}
 	if err := s.rl.fn(ctx); err != nil {
-		return protocol.ReasonStatus(codes.FailedPrecondition, ReasonReloadFailed, "p2p: reload: "+err.Error(), map[string]string{"restart_required": "true"})
+		meta := map[string]string{"restart_required": "true"}
+		var se *StartError
+		if errors.As(err, &se) {
+			meta[metaFailed] = se.Network
+		}
+		return protocol.ReasonStatus(codes.FailedPrecondition, ReasonReloadFailed, "p2p: reload: "+err.Error(), meta)
 	}
 	return nil
 }
@@ -153,26 +164,73 @@ func (s *Server) reloadLocked(ctx context.Context) error {
 // Reconfigure runs change, which saves settings and names the network it saved, then
 // Reload, all under the one mutex, so two calls cannot overwrite each other's settings and
 // a reload never reads a half-written file. running is whether that network runs after
-// the reload; false means restart_required. A failed Reload leaves the settings saved and
-// answers *savedNotReloaded (see reconfigured).
+// the reload; false means restart_required. A change that does not start is undone (Ops.Begin)
+// and answers network_not_started: saved, it would end the gateway at its next start. One that
+// cannot be undone answers *savedNotReloaded (see reconfigured).
 func (s *Server) Reconfigure(ctx context.Context, change func() (id string, err error)) (running bool, err error) {
 	s.rl.mu.Lock()
 	defer s.rl.mu.Unlock()
 	if s.rl.closed {
 		return false, errServerClosed()
 	}
+	undo := s.begin()
 	id, err := change()
 	if err != nil {
 		return false, err
 	}
 	if err := s.reloadLocked(ctx); err != nil {
-		return false, &savedNotReloaded{err}
+		return false, s.undone(ctx, id, err, undo)
 	}
 	return s.rl.fn != nil && s.running(id), nil
 }
 
-// savedNotReloaded is the error of a Reconfigure whose change was saved and whose Reload
-// failed: the saved result is still the caller's to return.
+// metaFailed is the metadata key of the network that did not start, in reload_failed and
+// network_not_started.
+const metaFailed = "failed_network"
+
+// StartError is a network that did not start, and why.
+type StartError struct {
+	Network string
+	Err     error
+}
+
+func (e *StartError) Error() string {
+	return "network " + e.Network + " did not start: " + e.Err.Error()
+}
+func (e *StartError) Unwrap() error { return e.Err }
+
+// NotStarted is the answer of a call whose change was undone because the networks did not
+// start with it; err is Reload's, more is metadata beside the network that failed.
+func NotStarted(what string, err error, more map[string]string) error {
+	meta := map[string]string{}
+	maps.Copy(meta, more)
+	if f := protocol.Meta(err, metaFailed); f != "" {
+		meta[metaFailed] = f
+	}
+	return protocol.ReasonStatus(codes.FailedPrecondition, ReasonNotStarted, what+strings.TrimPrefix(status.Convert(err).Message(), "p2p: reload: "), meta)
+}
+
+// begin is Ops.Begin, or an undo that says there is none. Under rl.mu.
+func (s *Server) begin() Undo {
+	if s.ops.Begin == nil {
+		return func(string, func() error) error { return errors.New("this gateway cannot undo a saved change") }
+	}
+	return s.ops.Begin()
+}
+
+// undone runs undo for network id after its change failed with err, and returns the answer. The
+// networks are loaded again from the settings put back: a change that reached some of them (a
+// moved announce restarts another network) must not stay in part. Under rl.mu.
+func (s *Server) undone(ctx context.Context, id string, err error, undo Undo) error {
+	if uerr := undo(id, func() error { return s.reloadLocked(ctx) }); uerr != nil {
+		log.Error().Err(uerr).Str("network", id).Msg("p2p: a change that did not start could not be undone; the next start may fail on it")
+		return &savedNotReloaded{err}
+	}
+	return NotStarted("p2p: nothing was changed for network "+id+": ", err, map[string]string{"network": id})
+}
+
+// savedNotReloaded is the error of a Reconfigure whose change was saved, whose Reload
+// failed and which could not be undone: the saved result is still the caller's to return.
 type savedNotReloaded struct{ err error }
 
 func (e *savedNotReloaded) Error() string { return e.err.Error() }

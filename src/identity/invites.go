@@ -469,15 +469,18 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 	}
 	key := nk.f[0]
 	_ = s.counted(key, nk.count) // a lost first count only lets the next sign-in set it
-	n, err := s.open(ctx, person, key, now)
+	opened, err := s.open(ctx, person, key, now)
 	if err != nil {
 		return nil, err
 	}
 	// The code has done its work; the device is what the sender sees. A lost write only leaves both blank.
-	_ = s.invites.update(id, func(m *inviteMeta) bool { m.Salt, m.Hash, m.Client, m.End = "", "", n.client, now.Unix(); return true })
+	_ = s.invites.update(id, func(m *inviteMeta) bool {
+		m.Salt, m.Hash, m.Client, m.End = "", "", opened.GetClient(), now.Unix()
+		return true
+	})
 	s.noteInvite("invite.used", person, id, inv.By, "", "ok")
 	return &identityv1.AcceptInviteResponse{
-		Person: s.personPB(person), Session: s.sessionPB(n, true),
+		Person: s.personPB(person), Session: opened,
 	}, nil
 }
 

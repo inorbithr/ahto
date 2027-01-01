@@ -5,7 +5,7 @@ title: "A task links to a forge issue, can file it, and the two states stay in s
 status: accepted
 date: 2026-12-07
 public: false
-summary: "Today a task (`ahto.task.v1`) and a GitHub issue for the same work are two records a person keeps equal by hand. This RFC adds a typed `Task.issue` link; an opt-in create that files the issue once (a body marker plus a search make a retry, a restart or a second node safe); and a sync, a timer in `ahto serve` plus `ahto task sync`, that moves the task from the issue (open pull request to review, merged to done, not planned to dropped, reopened to doing) and mirrors only two things back (dropped closes the issue as not planned; done with evidence adds a comment and never closes). Writes to the forge are off unless a setting lists the repositories, by the same globs as `agents.dispatch.repos`, and the token never reaches a log, an error or the call log. Gerrit is link only. Decided 2026-12-08: the node holds the token and makes the calls (Q1 = A, the gh sign-in is one token source), and an issue is created only when asked (Q2 = A). Built in three chunks: link and sync, create on request, token sources."
+summary: "Today a task (`ahto.task.v1`) and a GitHub issue for the same work are two records a person keeps equal by hand. This RFC adds a typed `Task.issue` link; an opt-in create that files the issue once (a body marker plus a search make a retry, a restart or a second node safe); and a sync, a timer in `ahto serve` plus `ahto task sync`, that moves the task from the issue (open pull request to review, merged to done, not planned to dropped, reopened to doing) and mirrors only two things back (dropped closes the issue as not planned; done with a merged pull request closes it as completed; no word of the task goes out). Writes to the forge are off unless a setting lists the repositories, by the same globs as `agents.dispatch.repos`, and the token never reaches a log, an error or the call log. Gerrit is link only. Decided 2026-12-08: the node holds the token and makes the calls (Q1 = A, the gh sign-in is one token source), and an issue is created only when asked (Q2 = A). Built in three chunks: link and sync, create on request, token sources."
 ---
 
 # A task links to a forge issue, can file it, and the two states stay in step
@@ -23,8 +23,8 @@ behaviour, from the issue:
 2. create: `ahto task add ... --issue create` files the issue from the task, and
    `--issue owner/repo#123` links an existing one; a retry never files a second issue;
 3. issue to task: a sync moves the task as the issue and its pull request move;
-4. task to issue: a dropped task closes the issue as not planned; a task done by hand adds a
-   comment and does not close it;
+4. task to issue: a dropped task closes the issue as not planned; a task done by hand closes it
+   only with a merged pull request (changed 2026-12-28, last section);
 5. writes are opt-in and narrow, and the token never leaks;
 6. rate limits and failures back off and show; Gerrit is link only.
 
@@ -197,18 +197,22 @@ Rules for every row:
 
 | # | Task change | Issue now | Writes | Why |
 |---|---|---|---|---|
-| 6 | set `dropped` by a person, with a reason | open | comment with the reason, then close as not planned | a dropped task is work nobody will do; leaving the issue open lies to its readers |
+| 6 | set `dropped` by a person, with a reason | open | a fixed sentence, without the reason, then close as not planned | a dropped task is work nobody will do; leaving the issue open lies to its readers |
 | 6b | same | already closed | nothing | including the echo of row 3 |
-| 7 | set `done` by hand with evidence or a pr | open | one comment with the evidence; the issue is **not** closed | see below |
+| 7 | set `done` by hand, its pr is merged in the issue's repository | open | "Done with #N.", then close as completed | the merge shows that the work shipped |
+| 7b | set `done` by hand, it names a pull request of the issue's repository that is not merged, or one is open on the issue | open | nothing | the pull request speaks for itself |
+| 7c | set `done` by hand, no pull request there | open | "The work on this is finished.", the issue stays open | a reader learns that nobody works on it any more (last section) |
+| 7d | set `done` or `dropped` by a person while another task linked to the issue is open | open | nothing yet | the issue is about their work too (last section) |
 | 8 | any other change: comments, edits, `review`, `doing`, reopen of the task, moves | any | nothing | not mirrored |
 
 Echo and loop control: a change made by the actor `forge-sync` is never mirrored back, and a
 write checks the freshly read issue state first (row 6b), so the pair of directions cannot
-chase each other. Each mirrored write is recorded in the local table by op id and carries a
-marker in the comment (`<!-- ahto-task:<task id> op:<op id> -->`), so a restart or a second
-node does not post the same comment twice.
+chase each other. Each mirrored write is recorded in the local table by op id, so the same
+node does not write twice after a restart. A second node finds the issue closed and writes
+nothing. The comment also carries a marker (`<!-- ahto-task:<task id> op:<op id> -->`) that
+names the task and the op for a reader; the sync does not search for it.
 
-**Why `done` does not close an issue.**
+**Why `done` without a merged pull request does not close an issue.** (Until 2026-12-28 this held for every `done`.)
 
 1. The merge is what completes an issue. GitHub closes it when the linked pull request merges,
    and row 2 reads that as `done`. If `done` closed the issue too, the two would be one fact
@@ -218,10 +222,7 @@ node does not post the same comment twice.
    enough to say the task is done in ahto. It is not enough to tell a reader of the repository
    the work shipped.
 3. Closing an issue is visible to everyone who follows the repository and sends notifications.
-   A comment is the narrowest thing that still records the evidence; the issue's own workflow
-   (a pull request, a person) decides the close.
-4. It keeps the write path small: create, comment, and one close, used only for `dropped`,
-   where nothing else will ever close the issue.
+   The issue's own workflow (a pull request, a person) decides the close.
 
 The task side of the same idea: a task set back out of `done` does not reopen the issue.
 
@@ -830,3 +831,64 @@ Not covered: the check does not look the task up, so a made-up or unassigned id 
 written after "None." in the same paragraph passes; a name is taken on its form; mistakes in
 other kinds of drawing and other sequence mistakes pass.
 
+## Update 2026-12-28: a task that ends says less, and a merged one closes its issue
+
+Diagram: art-6fb74a9e2ef7bd03d3cf (artifacts/diagrams/task-sync-what-an-ended-task-does-to-its-issue.json)
+
+Asked: the issues of this repository stay open after their work is merged, and somebody closes them by hand.
+
+Found (main 733e71ab): row 7 left the issue open also when the task named a merged pull request, because GitHub closes an
+issue only when the pull request carries a closing word. Rows 6 and 7 sent the reason and the evidence as they were
+written. Those words are for the people of the task tree; an issue may be read by everybody.
+
+Decided:
+- `done` with a pull request that is merged in the issue's repository: "Done with #N." and closed as completed. The
+  issue's own timeline answers first; the sync asks GitHub for the pull request only when it is not there.
+- `done` without one: nothing is written. The reasons above still hold for a note.
+- `dropped`: one fixed sentence, closed as not planned.
+- No title, body, evidence, reason, label or acceptance line goes out in either case, only the two ids in the
+  hidden marker. Filing an issue from a task (`--issue create`) still sends the
+  title, the body and the acceptance lines: the caller asks for it each time.
+- The issue is closed first and the comment follows. The closed issue, and the record of the op on the same node, stop
+  a second write. A close that fails is tried again at the next pass and leaves no comment behind; a comment that fails
+  is not sent again, and the reason GitHub shows for the close still says why.
+- A pull request that is still open when the task is set done is not waited for: its merge is read by row 2 when it
+  closes the issue.
+
+Built: `IssueSync.mirror`, `forge.Client.CloseIssue` (one call for both reasons), `forge.PullNumber`. Proof: `TestMirror`
+in `src/task/forge_sync_test.go`, with a planted word in every field of the task.
+
+Not proven live: a close as completed on a real issue.
+
+## Addition (2026-12-28): an issue hears once, when the last of its tasks ends
+
+Diagram: art-6fb74a9e2ef7bd03d3cf (artifacts/diagrams/task-sync-what-an-ended-task-does-to-its-issue.json)
+
+Asked: a task that is done without a merged pull request left its issue open and silent, so its readers cannot
+know that the work is over.
+
+Found on the way (main 133ecf99, by a test with two tasks on one issue): dropping one of them closed the issue as not
+planned, and the next pass read that close and dropped the other task, which somebody was still working on. A merge
+that one of them named did the same with `done`.
+
+Decided:
+- While another task linked to the issue is open, nothing is written. The end of the first one waits and is looked at
+  again at each pass; a reopen forgets it.
+- When all of them have ended: a merged pull request of the issue's repository closes it as completed. Else, when
+  one of them is done and none of the done ones names a pull request there, the fixed sentence "The work on this is
+  finished." is left and the issue stays open. Only when all were dropped it is closed as not planned.
+- The reasons above against closing an issue without a merge still hold: a person closes it.
+- Nothing is said when any of its done tasks names a pull request of the issue's repository that is not merged, or when
+  one is open on the issue.
+- A pull request of another repository is not named: it may be private.
+- The note is said once for an issue. Before it is sent, the sync reads the issue's comments and looks for it. So a second
+  gateway with the same tasks, a second task, a call that failed after the comment had arrived, and a stop in that
+  moment write no second one. Work taken up and finished again is not told again.
+- No state set before the sync last looked is told: an update writes nothing about old tasks.
+
+Known limits: two gateways that look in the same seconds can both write the note; the first 1,000 comments are read.
+
+Built: `IssueSync.sayFinished`, `Store.othersOnIssue` in `src/task/forge_sync.go`, `forge.Client.Commented`. Proof: the 7b and
+"two tasks on one issue" cases of `TestMirror`, and its case with a stop and a second gateway.
+
+Not proven live: a comment on a real issue.

@@ -1,0 +1,141 @@
+{
+  "artifact": "art-5539ad06e3bdc60f4fa1",
+  "edges": [
+    {
+      "from": "sync",
+      "to": "count"
+    },
+    {
+      "from": "count",
+      "to": "some"
+    },
+    {
+      "from": "some",
+      "label": "no",
+      "to": "ranges"
+    },
+    {
+      "from": "some",
+      "label": "yes",
+      "to": "one"
+    },
+    {
+      "from": "one",
+      "to": "lack"
+    },
+    {
+      "from": "lack",
+      "label": "any error",
+      "to": "drop"
+    },
+    {
+      "from": "drop",
+      "to": "ranges"
+    },
+    {
+      "from": "lack",
+      "label": "a cancel",
+      "to": "fail"
+    },
+    {
+      "from": "lack",
+      "label": "yes",
+      "to": "parse"
+    },
+    {
+      "from": "ranges",
+      "to": "parse"
+    },
+    {
+      "from": "parse",
+      "to": "line"
+    }
+  ],
+  "height": 894,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "h": 46,
+      "id": "sync",
+      "name": "A sync of one repository",
+      "w": 196,
+      "x": 91,
+      "y": 16
+    },
+    {
+      "h": 46,
+      "id": "count",
+      "name": "Count the rows of the whole lake and choose the ranges",
+      "w": 200,
+      "x": 89,
+      "y": 118
+    },
+    {
+      "h": 46,
+      "id": "some",
+      "name": "Some of the repositories, and more than one range?",
+      "w": 200,
+      "x": 89,
+      "y": 220
+    },
+    {
+      "h": 46,
+      "id": "one",
+      "name": "List the blobs in one range",
+      "w": 200,
+      "x": 89,
+      "y": 322
+    },
+    {
+      "h": 46,
+      "id": "lack",
+      "name": "Did it work?",
+      "w": 112,
+      "x": 133,
+      "y": 424
+    },
+    {
+      "h": 46,
+      "id": "drop",
+      "name": "Drop what came",
+      "w": 126,
+      "x": 16,
+      "y": 526
+    },
+    {
+      "h": 46,
+      "id": "fail",
+      "name": "The run ends",
+      "w": 196,
+      "x": 166,
+      "y": 526
+    },
+    {
+      "h": 46,
+      "id": "ranges",
+      "name": "List the blobs in the ranges",
+      "w": 200,
+      "x": 89,
+      "y": 628
+    },
+    {
+      "h": 46,
+      "id": "parse",
+      "name": "Parse the new files",
+      "w": 161,
+      "x": 108.5,
+      "y": 730
+    },
+    {
+      "h": 46,
+      "id": "line",
+      "name": "One debug line with the time of each part",
+      "w": 200,
+      "x": 89,
+      "y": 832
+    }
+  ],
+  "text": "A sync of one repository\nCount the rows of the whole lake and choose the ranges\nSome of the repositories, and more than one range?\nList the blobs in one range\nDid it work?\nDrop what came\nThe run ends\nList the blobs in the ranges\nParse the new files\nOne debug line with the time of each part\nA sync of one repository → Count the rows of the whole lake and choose the ranges\nCount the rows of the whole lake and choose the ranges → Some of the repositories, and more than one range?\nSome of the repositories, and more than one range? → List the blobs in the ranges: no\nSome of the repositories, and more than one range? → List the blobs in one range: yes\nList the blobs in one range → Did it work?\nDid it work? → Drop what came: any error\nDrop what came → List the blobs in the ranges\nDid it work? → The run ends: a cancel\nDid it work? → Parse the new files: yes\nList the blobs in the ranges → Parse the new files\nParse the new files → One debug line with the time of each part",
+  "title": "Parse: candidates in one range first",
+  "width": 378
+}

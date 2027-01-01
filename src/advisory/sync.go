@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
+	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/internal/httpcache"
 	"github.com/inorbithr/ahto/src/lake"
 )
@@ -28,6 +30,75 @@ type Options struct {
 	Progress func(Progress)
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+
+	fetched map[string]fetched // what Download got, by feed name
+}
+
+// lockWait is how long a download waits for another one to end.
+const lockWait = 30 * time.Minute
+
+type fetched struct {
+	httpcache.Copy
+	took time.Duration
+}
+
+func (o Options) feeds() []Feed {
+	if o.Feeds == nil {
+		all, _ := Select(nil)
+		return all
+	}
+	return o.Feeds
+}
+
+func (o Options) tell(p Progress) {
+	if o.Progress != nil {
+		o.Progress(p)
+	}
+}
+
+func (o Options) now() time.Time {
+	if o.Now != nil {
+		return o.Now()
+	}
+	return time.Now()
+}
+
+// Download gets the feeds of o into dir (lake.Settings.FeedDir) and answers the options for
+// Sync, which then needs no network. It needs no lake, so it runs before the write lock is
+// taken: a crawl does not wait for a download. A feed that cannot be reached is no error;
+// Sync reads the copy kept of it. Offline it does nothing.
+func Download(ctx context.Context, dir string, o Options) (Options, error) {
+	if o.Offline {
+		return o, nil
+	}
+	client := o.Client
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Minute}
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return o, err
+	}
+	// One download at a time: a copy and its ETag are two files, and the second one to come gets
+	// "not modified" for what the first one got.
+	lock, err := os.OpenFile(filepath.Join(dir, "download.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return o, err
+	}
+	defer func() { _ = lock.Close() }() // closing releases the lock
+	if err := filelock.Lock(ctx, lock, lockWait); err != nil {
+		return o, fmt.Errorf("advisory: another download of the feeds is running: %w", err)
+	}
+	o.fetched = map[string]fetched{}
+	for _, f := range o.feeds() {
+		start := o.now()
+		o.tell(Progress{Feed: f.Name, Phase: "fetch"})
+		c, err := httpcache.Fetch(ctx, client, dir, source(f), start)
+		if err != nil {
+			return o, err
+		}
+		o.fetched[f.Name] = fetched{c, o.now().Sub(start)}
+	}
+	return o, nil
 }
 
 // Progress is one step of a sync.
@@ -94,35 +165,20 @@ func newBatch[T any](l *lake.Lake, r *lake.Run, table string) *batch[T] {
 // kept before (status failed, with the error); only a canceled context, a lake error or
 // every feed failing with no copy fails the sync, and then the lake is left as it was.
 func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
-	now := o.Now
-	if now == nil {
-		now = time.Now
-	}
-	client := o.Client
-	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Minute}
-	}
-	want := o.Feeds
-	if want == nil {
-		want, _ = Select(nil)
-	}
 	dir := l.FeedDir()
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return Report{}, err
+	var err error
+	if o.fetched == nil {
+		if o, err = Download(ctx, dir, o); err != nil {
+			return Report{}, err
+		}
 	}
 	// The named feeds, then the known feeds read before and not named now.
-	type job struct {
-		feed     Feed
-		download bool
-	}
-	var jobs []job
-	for _, f := range want {
-		jobs = append(jobs, job{f, !o.Offline})
-	}
+	want := o.feeds()
+	jobs := slices.Clone(want)
 	for _, f := range Feeds {
 		if !slices.ContainsFunc(want, func(w Feed) bool { return w.Name == f.Name }) {
 			if _, ok := httpcache.Local(dir, source(f)); ok {
-				jobs = append(jobs, job{f, false})
+				jobs = append(jobs, f)
 			}
 		}
 	}
@@ -148,30 +204,26 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 		}
 	}()
 
-	tell := func(p Progress) {
-		if o.Progress != nil {
-			o.Progress(p)
-		}
-	}
 	var rep Report
 	seen := map[string]bool{}
 	read := 0
-	for _, j := range jobs {
-		f, start := j.feed, now()
-		tell(Progress{Feed: f.Name, Phase: "fetch"})
-		var c httpcache.Copy
-		if j.download {
-			if c, err = httpcache.Fetch(ctx, client, dir, source(f), start); err != nil {
-				return rep, err
+	for _, f := range jobs {
+		start := o.now()
+		c, ok := o.fetched[f.Name]
+		if !ok {
+			if c.Copy, ok = httpcache.Local(dir, source(f)); !ok {
+				c.Status, c.Err = httpcache.Failed, errors.New("no copy kept; sync once online")
 			}
-		} else if c, _ = httpcache.Local(dir, source(f)); o.Offline && slices.ContainsFunc(want, func(w Feed) bool { return w.Name == f.Name }) && c.Path == "" {
-			c.Status, c.Err = httpcache.Failed, errors.New("no copy kept; sync once online")
+		} else if c.Path == "" { // another sync may have got it since
+			if kept, ok := httpcache.Local(dir, source(f)); ok {
+				c.Path, c.Meta = kept.Path, kept.Meta
+			}
 		}
 		var n int64
 		if c.Path != "" {
-			tell(Progress{Feed: f.Name, Phase: "read", Status: c.Status})
+			o.tell(Progress{Feed: f.Name, Phase: "read", Status: c.Status})
 			n, err = readFeed(ctx, f, c.Path, seen, &rep, adv, evs, vers, refs, kev, epss, func(k int64) {
-				tell(Progress{Feed: f.Name, Phase: "read", Records: k})
+				o.tell(Progress{Feed: f.Name, Phase: "read", Records: k})
 			})
 			if ctx.Err() != nil {
 				return rep, ctx.Err()
@@ -188,7 +240,7 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 		}
 		row := lake.AdvisorySourceRow{
 			Name: f.Name, URL: cmp.Or(c.Meta.URL, f.URL), ETag: c.Meta.ETag, Fetched: c.Meta.Fetched, Changed: c.Meta.Changed,
-			Bytes: c.Meta.Bytes, Records: n, Status: c.Status, Duration: now().Sub(start).Microseconds(),
+			Bytes: c.Meta.Bytes, Records: n, Status: c.Status, Duration: (c.took + o.now().Sub(start)).Microseconds(),
 		}
 		if c.Err != nil {
 			msg := c.Err.Error()
@@ -198,7 +250,7 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 		if err := src.add(row); err != nil {
 			return rep, err
 		}
-		tell(Progress{Feed: f.Name, Phase: "done", Records: n, Status: row.Status, Error: deref(row.Error)})
+		o.tell(Progress{Feed: f.Name, Phase: "done", Records: n, Status: row.Status, Error: deref(row.Error)})
 	}
 	if read == 0 {
 		return rep, fmt.Errorf("advisory: no feed could be read: %s", firstError(rep.Sources))
@@ -214,6 +266,28 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 	done = true
 	rep.Seq = l.Current().Seq
 	return rep, nil
+}
+
+// Reread replaces the advisory tables from the copies kept of the feeds, with no download:
+// what rows stored before a column was added need to get it. sources are the feeds of the
+// last sync. It answers false, and changes nothing, when the copy of a feed that gave rows
+// is gone, since a sync replaces the tables whole and would drop that feed.
+func Reread(ctx context.Context, l *lake.Lake, sources []lake.AdvisorySourceRow) (Report, bool, error) {
+	for _, s := range sources {
+		if s.Records == 0 {
+			continue
+		}
+		i := slices.IndexFunc(Feeds, func(f Feed) bool { return f.Name == s.Name })
+		if i < 0 {
+			return Report{}, false, nil
+		}
+		if _, ok := httpcache.Local(l.FeedDir(), source(Feeds[i])); !ok {
+			return Report{}, false, nil
+		}
+	}
+	// No feed named: every copy kept is read again, and a feed never synced is not asked for.
+	rep, err := Sync(ctx, l, Options{Feeds: []Feed{}, Offline: true})
+	return rep, err == nil, err
 }
 
 // errWrite marks an error from a lake table writer.

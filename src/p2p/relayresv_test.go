@@ -2,9 +2,11 @@ package p2p
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
@@ -27,7 +29,11 @@ func captureLog(t *testing.T) *syncBuf {
 // request was refused, once, not once per retry.
 func TestRelayReservationLoggedAndInGetSelf(t *testing.T) {
 	buf := captureLog(t)
-	m := newRelayMesh(t, nil)
+	// The node asks again after 10 s at the earliest, which is as long as Eventually waits for
+	// the refusal; here it asks sooner.
+	var src atomic.Pointer[Node]
+	m := newRelayMeshNAT(t, nil, 0, func(*Settings) {}, libp2p.ForceReachabilityPrivate(), relaySource(&src, 200*time.Millisecond))
+	src.Store(m.nat)
 	testwait.Eventually(t, "nat holds a reservation", m.reserved)
 	testwait.Eventually(t, "the held line is written", func() bool { return strings.Contains(buf.String(), "relay reservation held") })
 

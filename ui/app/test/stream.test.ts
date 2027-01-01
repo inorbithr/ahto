@@ -258,7 +258,7 @@ test("streamSSE delivers messages split across chunks and stops at end", async (
   await streamSSE(SPEC, (m) => got.push(m));
   assert.deepEqual(got, [{ n: 1 }, { n: 2 }]);
   assert.equal(seen.url, "/api/v1/source/snapshots/watch");
-  assert.equal((seen.init?.headers as Record<string, string>).accept, "text/event-stream");
+  assert.equal(new Headers(seen.init?.headers).get("accept"), "text/event-stream");
 });
 
 test("streamSSE: an error event rejects with its problem; a stream without end is a drop; HTTP errors keep the line", async () => {

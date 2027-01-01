@@ -6,18 +6,22 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/secscan/secscantest"
 )
 
@@ -401,5 +405,84 @@ func TestRustAuditCounted(t *testing.T) {
 	}
 	if want := map[string]int64{"rust-unsafe-block": 2, "rust-transmute": 1}; !maps.Equal(counted, want) {
 		t.Errorf("counted = %v, want %v", counted, want)
+	}
+}
+
+// TestCodeScanKeepsTheHeadsFiles checks that the scan of a new head starts from the files of the last one, that the
+// scan of an older commit does not take their place, and that the answers are those of a scan of every file.
+func TestCodeScanKeepsTheHeadsFiles(t *testing.T) {
+	fake := secscantest.Fake()
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.go", "package a\n\nconst token = \""+fake["github-pat"]+"\"\n", "a")
+	first := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD"))
+	gittest.Git(t, w, "tag", "v1") // the crawl takes every tag
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, true)
+	srv, err := New(s, "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	scan := func(commit string) (string, *query.CodeFiles) {
+		t.Helper()
+		if err := srv.refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		row := srv.peek().live[0]
+		got, err := srv.Security().codeScan(t.Context(), row.RepoID, git.OID(commit), false, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := srv.peek().repos[row.RepoID].ScanCode(t.Context(), git.OID(commit),
+			func(oid git.OID) ([]byte, error) { return srv.blob(t.Context(), row.RepoID, oid) }, nil)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, want %+v (%v)", commit[:8], got, want, err)
+		}
+		files, _ := keptCode.Get(row.RepoID)
+		return row.RepoID, files
+	}
+	repo, one := scan(first)
+	if one == nil {
+		t.Fatal("the files of the head were not kept")
+	}
+	t.Cleanup(func() { keptCode.Del(repo) })
+	head := strings.TrimSpace(gittest.Commit(t, w, "b.go", "package a\n\nvar dbPassword = \""+fake["generic-secret"]+"\"\n", "b"))
+	crawlInto(t, s, w, true)
+	_, two := scan(head)
+	if two == nil || two == one || two.Size() <= one.Size() {
+		t.Errorf("the files of the new head were not kept: %d bytes, before %d", two.Size(), one.Size())
+	}
+	srv.kept.del("security.code\x00" + repo + "\x00" + first)
+	if _, still := scan(first); still != two {
+		t.Error("the scan of an older commit took the place of the head's files")
+	}
+}
+
+// TestCodeScanTooHeavyForKept checks that a scan the cache of answers refuses is still made once.
+func TestCodeScanTooHeavyForKept(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.py", strings.Repeat("eval(a)\n", 50), "a")
+	gittest.Git(t, w, "tag", "v1")
+	f := coldServer(t, w) // no warm-up reads the cache beside the test
+	f.srv.kept = newLRU(keptEntries, 100_000)
+	row := f.srv.peek().live[0]
+	head, err := f.srv.peek().repos[row.RepoID].Head(t.Context(), "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func() *query.CodeScan {
+		cs, err := f.srv.Security().codeScan(t.Context(), row.RepoID, head, false, false, nil)
+		if err != nil || len(cs.Findings) != 50 {
+			t.Fatalf("%+v, %v", cs, err)
+		}
+		return cs
+	}
+	if one := scan(); one != scan() {
+		t.Error("the second question scanned again")
+	}
+	if full := sizeOf(&query.CodeScan{Findings: make([]query.Finding, query.MaxCodeFindings*5/4)}); full > bigScanBytes {
+		t.Errorf("the largest scan weighs %d bytes, more than its cache", full)
 	}
 }

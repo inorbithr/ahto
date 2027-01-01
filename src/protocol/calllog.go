@@ -320,12 +320,16 @@ func newLogID() string {
 var secretTools = sync.OnceValue(func() map[string]bool {
 	out := map[string]bool{}
 	for _, rpc := range CatalogRpcs() {
-		if Secret(rpc) || rpc.FullMethod() == addCommentMethod || rpc.FullMethod() == putBlobMethod || rpc.FullMethod() == forgetNotesMethod || slices.Contains(lessonMethods, rpc.FullMethod()) || slices.Contains(taskLogMethods, rpc.FullMethod()) {
+		if Secret(rpc) || strings.HasPrefix(rpc.FullMethod(), phoneLinkService) || rpc.FullMethod() == addCommentMethod || rpc.FullMethod() == putBlobMethod || rpc.FullMethod() == forgetNotesMethod || slices.Contains(lessonMethods, rpc.FullMethod()) || slices.Contains(taskLogMethods, rpc.FullMethod()) {
 			out[rpc.Tool] = true
 		}
 	}
 	return out
 })
+
+// phoneLinkService is the link between the terminal app and a person's phones. What its calls carry
+// is that person's own data, so this log keeps nothing of any of them, a new call included.
+const phoneLinkService = "/ahto.p2p.v1.PhoneLinkService/"
 
 // addCommentMethod is the artifact comment write: a comment's text is kept by the artifact,
 // never by the call log (RFC 0066, Security). It stays replayable, unlike a Secret rpc.
@@ -354,5 +358,5 @@ var taskLogMethods = []string{
 
 // keepsNothing reports whether a tool's arguments and result are kept in no form, and of an
 // error only its code: a tool whose rpc is Secret (the identity tools, an invite, a one-time
-// code, a role's record, the task log).
+// code, a role's record, the task log) or that is on the phone link.
 func keepsNothing(tool string) bool { return secretTools()[tool] }

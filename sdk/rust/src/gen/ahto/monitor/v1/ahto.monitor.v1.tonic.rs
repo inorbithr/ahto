@@ -164,6 +164,32 @@ pub mod monitor_service_client {
                 .insert(GrpcMethod::new("ahto.monitor.v1.MonitorService", "AddMonitor"));
             self.inner.unary(req, path, codec).await
         }
+        pub async fn update_monitor(
+            &mut self,
+            request: impl tonic::IntoRequest<super::UpdateMonitorRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::UpdateMonitorResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.monitor.v1.MonitorService/UpdateMonitor",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.monitor.v1.MonitorService", "UpdateMonitor"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn remove_monitor(
             &mut self,
             request: impl tonic::IntoRequest<super::RemoveMonitorRequest>,
@@ -212,6 +238,32 @@ pub mod monitor_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("ahto.monitor.v1.MonitorService", "RunOnce"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn get_last_failure(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetLastFailureRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetLastFailureResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.monitor.v1.MonitorService/GetLastFailure",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("ahto.monitor.v1.MonitorService", "GetLastFailure"),
+                );
             self.inner.unary(req, path, codec).await
         }
         pub async fn test_monitor(
@@ -374,6 +426,13 @@ pub mod monitor_service_server {
             tonic::Response<super::AddMonitorResponse>,
             tonic::Status,
         >;
+        async fn update_monitor(
+            &self,
+            request: tonic::Request<super::UpdateMonitorRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::UpdateMonitorResponse>,
+            tonic::Status,
+        >;
         async fn remove_monitor(
             &self,
             request: tonic::Request<super::RemoveMonitorRequest>,
@@ -385,6 +444,13 @@ pub mod monitor_service_server {
             &self,
             request: tonic::Request<super::RunOnceRequest>,
         ) -> std::result::Result<tonic::Response<super::RunOnceResponse>, tonic::Status>;
+        async fn get_last_failure(
+            &self,
+            request: tonic::Request<super::GetLastFailureRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetLastFailureResponse>,
+            tonic::Status,
+        >;
         async fn test_monitor(
             &self,
             request: tonic::Request<super::TestMonitorRequest>,
@@ -638,6 +704,51 @@ pub mod monitor_service_server {
                     };
                     Box::pin(fut)
                 }
+                "/ahto.monitor.v1.MonitorService/UpdateMonitor" => {
+                    #[allow(non_camel_case_types)]
+                    struct UpdateMonitorSvc<T: MonitorService>(pub Arc<T>);
+                    impl<
+                        T: MonitorService,
+                    > tonic::server::UnaryService<super::UpdateMonitorRequest>
+                    for UpdateMonitorSvc<T> {
+                        type Response = super::UpdateMonitorResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::UpdateMonitorRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as MonitorService>::update_monitor(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = UpdateMonitorSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
                 "/ahto.monitor.v1.MonitorService/RemoveMonitor" => {
                     #[allow(non_camel_case_types)]
                     struct RemoveMonitorSvc<T: MonitorService>(pub Arc<T>);
@@ -713,6 +824,52 @@ pub mod monitor_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = RunOnceSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.monitor.v1.MonitorService/GetLastFailure" => {
+                    #[allow(non_camel_case_types)]
+                    struct GetLastFailureSvc<T: MonitorService>(pub Arc<T>);
+                    impl<
+                        T: MonitorService,
+                    > tonic::server::UnaryService<super::GetLastFailureRequest>
+                    for GetLastFailureSvc<T> {
+                        type Response = super::GetLastFailureResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::GetLastFailureRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as MonitorService>::get_last_failure(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = GetLastFailureSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

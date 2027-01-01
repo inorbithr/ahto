@@ -1,0 +1,194 @@
+{
+  "artifact": "art-ba90200826651ced5016",
+  "edges": [
+    {
+      "from": "client",
+      "label": "on / off",
+      "style": "call",
+      "to": "settings"
+    },
+    {
+      "from": "client",
+      "label": "create, join, leave",
+      "style": "call",
+      "to": "p2psvc"
+    },
+    {
+      "from": "settings",
+      "label": "save",
+      "style": "data",
+      "to": "file"
+    },
+    {
+      "from": "p2psvc",
+      "label": "save, put back",
+      "state": "changed",
+      "style": "data",
+      "to": "file"
+    },
+    {
+      "from": "p2psvc",
+      "label": "make, take back",
+      "state": "changed",
+      "style": "data",
+      "to": "keys"
+    },
+    {
+      "from": "settings",
+      "label": "reload",
+      "state": "new",
+      "style": "call",
+      "to": "rt"
+    },
+    {
+      "from": "p2psvc",
+      "label": "reload",
+      "style": "call",
+      "to": "rt"
+    },
+    {
+      "from": "rt",
+      "label": "start, stop",
+      "state": "changed",
+      "style": "flow",
+      "to": "nodes"
+    },
+    {
+      "from": "rt",
+      "label": "follow",
+      "state": "new",
+      "style": "flow",
+      "to": "phone"
+    },
+    {
+      "from": "rt",
+      "label": "switch identity",
+      "state": "new",
+      "style": "flow",
+      "to": "tasks"
+    },
+    {
+      "from": "rt",
+      "label": "follow the key",
+      "state": "new",
+      "style": "flow",
+      "to": "stats"
+    }
+  ],
+  "height": 540,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "on, off, first network, leave",
+      "h": 64,
+      "id": "client",
+      "kind": "app",
+      "name": "Term, CLI, browser",
+      "w": 180,
+      "x": 20,
+      "y": 180
+    },
+    {
+      "detail": "p2p.enabled and phone switches at once",
+      "h": 70,
+      "id": "settings",
+      "kind": "gateway",
+      "name": "Settings service",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 60
+    },
+    {
+      "detail": "undoes a change that does not start",
+      "h": 70,
+      "id": "p2psvc",
+      "kind": "gateway",
+      "name": "P2P service",
+      "state": "changed",
+      "w": 220,
+      "x": 280,
+      "y": 290
+    },
+    {
+      "detail": "one lock, one way to put it back",
+      "h": 70,
+      "id": "file",
+      "kind": "file",
+      "name": "Saved settings file",
+      "state": "changed",
+      "w": 210,
+      "x": 590,
+      "y": 60
+    },
+    {
+      "detail": "only files the call made are removed",
+      "h": 70,
+      "id": "keys",
+      "kind": "key",
+      "name": "Key folder",
+      "state": "changed",
+      "w": 210,
+      "x": 590,
+      "y": 420
+    },
+    {
+      "detail": "always there, empty while off",
+      "h": 70,
+      "id": "rt",
+      "kind": "gateway",
+      "name": "p2pRuntime",
+      "state": "changed",
+      "w": 210,
+      "x": 590,
+      "y": 240
+    },
+    {
+      "detail": "the first one starts live",
+      "h": 64,
+      "id": "nodes",
+      "kind": "cloud",
+      "name": "Network nodes",
+      "state": "changed",
+      "w": 210,
+      "x": 900,
+      "y": 120
+    },
+    {
+      "detail": "on and off live, streams end at off",
+      "h": 64,
+      "id": "phone",
+      "kind": "phone",
+      "name": "Phone link",
+      "state": "changed",
+      "w": 210,
+      "x": 900,
+      "y": 240
+    },
+    {
+      "detail": "id, signature, number, heads in one step",
+      "h": 70,
+      "id": "tasks",
+      "kind": "db",
+      "name": "Task store",
+      "state": "changed",
+      "w": 210,
+      "x": 900,
+      "y": 350
+    },
+    {
+      "detail": "signed with the key that holds now",
+      "h": 64,
+      "id": "stats",
+      "kind": "file",
+      "name": "Node stats",
+      "state": "changed",
+      "w": 210,
+      "x": 900,
+      "y": 460
+    }
+  ],
+  "text": "Term, CLI, browser (on, off, first network, leave)\nSettings service (p2p.enabled and phone switches at once) (changed)\nP2P service (undoes a change that does not start) (changed)\nSaved settings file (one lock, one way to put it back) (changed)\nKey folder (only files the call made are removed) (changed)\np2pRuntime (always there, empty while off) (changed)\nNetwork nodes (the first one starts live) (changed)\nPhone link (on and off live, streams end at off) (changed)\nTask store (id, signature, number, heads in one step) (changed)\nNode stats (signed with the key that holds now) (changed)\nTerm, CLI, browser → Settings service: on / off\nTerm, CLI, browser → P2P service: create, join, leave\nSettings service → Saved settings file: save\nP2P service → Saved settings file: save, put back (changed)\nP2P service → Key folder: make, take back (changed)\nSettings service → p2pRuntime: reload (new)\nP2P service → p2pRuntime: reload\np2pRuntime → Network nodes: start, stop (changed)\np2pRuntime → Phone link: follow (new)\np2pRuntime → Task store: switch identity (new)\np2pRuntime → Node stats: follow the key (new)",
+  "title": "Networking on, off and left without a gateway restart",
+  "width": 1126
+}

@@ -50,6 +50,7 @@ const (
 	endIdle          endReason = "idle"          // the personal profile's limit
 	endLife          endReason = "life"          // the enterprise profile's limit
 	endUndelivered   endReason = "not_delivered" // its secret never reached the client
+	endOnePart       endReason = "one_part"      // a browser's from before its secret had two parts
 )
 
 // limitReason is why a session over its limits ended, by the rule of over.
@@ -68,6 +69,7 @@ type session struct {
 	cred    []byte // the tagged credential key
 	client  string
 	created int64
+	parts   int          // how many parts its secret has: 2 for a page, 1 for a program
 	used    atomic.Int64 // unix seconds, moved at most every touchEvery
 	proved  atomic.Int64 // unix seconds of the last sign-in or reauth; kept in memory only
 }
@@ -80,6 +82,9 @@ type sessionJSON struct {
 	Client     string `json:"client,omitempty"`
 	Created    int64  `json:"created"`
 	Used       int64  `json:"used"`
+	// Parts is 2 for a page's session, whose secret is in two parts, and 1 for a program's. A
+	// record without it is from before pages had two.
+	Parts int `json:"parts,omitempty"`
 }
 
 // store is a node's sessions: read without a lock or an allocation, written whole to
@@ -94,7 +99,7 @@ type store struct {
 func openStore(root *os.Root, now time.Time, idle, life time.Duration) (*store, error) {
 	st := &store{root: root}
 	all := map[[32]byte]*session{}
-	var gone []*session
+	var gone, onePart []*session
 	b, err := root.ReadFile(sessionFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -106,7 +111,7 @@ func openStore(root *os.Root, now time.Time, idle, life time.Duration) (*store, 
 			return nil, err
 		}
 		for _, r := range recs {
-			s := &session{person: r.Person, client: r.Client, created: r.Created}
+			s := &session{person: r.Person, client: r.Client, created: r.Created, parts: max(r.Parts, 1)}
 			s.used.Store(r.Used)
 			id, err1 := hex.DecodeString(r.ID)
 			cred, err2 := hex.DecodeString(r.Credential)
@@ -114,9 +119,12 @@ func openStore(root *os.Root, now time.Time, idle, life time.Duration) (*store, 
 				return nil, errors.New("identity: a malformed session in " + sessionFile)
 			}
 			s.id, s.cred = [32]byte(id), cred
-			if over(s, now, idle, life) {
+			switch {
+			case r.Parts == 0 && strings.HasPrefix(r.Client, "Mozilla/"): // a browser's, in one part: sign in again
+				onePart = append(onePart, s)
+			case over(s, now, idle, life):
 				gone = append(gone, s)
-			} else {
+			default:
 				all[s.id] = s
 			}
 		}
@@ -124,8 +132,9 @@ func openStore(root *os.Root, now time.Time, idle, life time.Duration) (*store, 
 	st.all.Store(&all)
 	// Out of the file too, or each start would log them again. A failed write does not stop
 	// the node: they are left out all the same, and the next start tries again.
-	if len(gone) > 0 && st.saveLocked(all) == nil {
+	if len(gone)+len(onePart) > 0 && st.saveLocked(all) == nil {
 		logEnds(gone, limitReason(life))
+		logEnds(onePart, endOnePart)
 	}
 	return st, nil
 }
@@ -267,7 +276,7 @@ func (st *store) saveLocked(all map[[32]byte]*session) error {
 	for _, s := range all {
 		recs = append(recs, sessionJSON{
 			ID: hex.EncodeToString(s.id[:]), Person: s.person, Credential: hex.EncodeToString(s.cred),
-			Client: s.client, Created: s.created, Used: s.used.Load(),
+			Client: s.client, Created: s.created, Used: s.used.Load(), Parts: s.parts,
 		})
 	}
 	slices.SortFunc(recs, func(a, b sessionJSON) int { return strings.Compare(a.ID, b.ID) })

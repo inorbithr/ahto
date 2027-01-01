@@ -174,6 +174,141 @@ Diagram: art-cdc370e54568a92da349
 - The fan-out is an atomic pointer to a copy-on-write list. With no watcher `emit` is one atomic load, so the scheduler and `record` add no lock, clock read or allocation (events are values copied into queues). A watcher registers before it reads the snapshot, so nothing is lost; a run in between may be in both.
 - Slow client, as the phone link: a queue of 256, a non-blocking offer, and a full queue closes the watcher's `cut` channel once. The stream then ends with `RESOURCE_EXHAUSTED` and the reason `watcher_too_slow` (`protocol.ReasonStatus`), and the client reconnects for a snapshot. The scheduler's worker never waits.
 - One-id watch is filtered at the offer, so another monitor's events do not fill its queue; it ends after its `removed` event.
-- A `changed` event means health moved; there is no edit rpc, so nothing else about a monitor changes.
+- A `changed` event means health moved, or that `UpdateMonitor` changed the monitor (since 29 December 2026).
 
 **Built.** Proto, `src/monitor/watch.go` (fan-out), `Runner.keep`, `Ring.Latest`, `Service.WatchMonitors`, one shared `sampleRun` for `ListRuns` and the snapshot, tests in `src/monitor/watch_test.go` (scheduled run, run once marked, add, change, remove, one-id filter, snapshot, slow-client cut that leaves the scheduler running, public-gateway target hiding, grants, zero allocations with no watcher), `docs/monitors.md`. Benches against the base branch (Apple M-series, `-count=3`): `ScanDue64` ~109 to 130 µs/op, 0 allocs, on both; `Record` ~970 ns/op, 0 allocs, on both; `Record` with 10 draining watchers ~3.2 µs/op, 0 B/op, 0 allocs/op. Not built: the Term page, alerts, peer checks.
+
+## 29 December 2026: the check just made is in the last bucket
+
+Diagram: none (one line of one function)
+
+**Found.** `GetSeries` cut its buckets so that the last one ended at the second it was read in, without that second. A
+page that reads the series when a run is reported did not show that run until the next read.
+
+**Built.** The last bucket has the current second in it, and the first one starts a second later. `TestSeriesHasTheCheckJustMade`.
+
+## 29 December 2026: a saved monitor of a later kind does not stop ahto
+
+Diagram: none (one rule in one package)
+
+**Found.** A gRPC health check is planned as the third kind. `Settings.Validate` refuses a kind it does not know, so the program of 0.2.17, started with one saved monitor of kind `grpc`, ended at its start. Somebody who adds such a monitor and then goes back one release would have no gateway.
+
+**Decided.** This ahto learns the name of the kind one release before the kind itself. A monitor of kind `grpc` in the settings is kept, listed as paused and never checked; the start logs its id. Its target is not read, every other field is checked as before. It can be removed, and a run-once is refused. `AddMonitor` and `TestMonitor` still refuse it. One rule follows for the later version: the kind adds no field to a saved monitor, because the settings refuse a field they do not know and a step back would then stop the start again. So the service name and TLS stand in the target. Only this name is let through: a misspelt kind in a config file stops the start as before, because a monitor that silently does not run is worse than an error.
+
+**Built.** `Item.load` beside `Item.normalize` (`src/monitor/item.go`), `TestAMonitorOfALaterKindIsKeptAndNotChecked`. The scan is unchanged: such a monitor is paused.
+
+## 29 December 2026: a monitor can be changed and paused
+
+Diagram: art-7cffc952eeb7d20cd405 (artifacts/diagrams/changing-and-pausing-a-monitor.json)
+
+**Asked.** The owner found the monitors half finished. The first gap: to change an interval or stop a monitor for a while, one had to remove it and add it again, and the history was lost.
+
+**Decided.**
+- One call, `UpdateMonitor(id, monitor, update_mask)`, `PATCH /v1/monitors/{id}`, like `UpdateTask`. Pausing is the field `paused`, not a call of its own. The kind stays: another kind is another check.
+- The whole result goes through the rules of `AddMonitor`, so no change reaches what an add may not. It is saved first and takes effect then. A public gateway refuses it, and a monitor that a config file defines is changed there. The demo's list of refused calls names it too.
+- `created_by` stays the person who added it. A field for who changed it last would be a new key in the saved settings, and an older ahto does not start with a key it does not know.
+- A running monitor is never written to: a new one takes its place in the list, so the scan stays free of locks and allocations. The old one is marked gone, and a check that runs during the change is not kept.
+- When the target, the timeout, the expected status, the slowest pass, the misses before down or `private` is different after the change, the health is unknown until the next check, also over a restart: the history file marks from where its checks count for the health. What the mask names but leaves as it was changes nothing, so a form may send every field. All else keeps the health and, but for the interval and the end of a pause, the next check's time.
+- **The history stays, but not across targets.** Checks of two addresses in one line of bars would say something false, so another target starts a new history and deletes the old one. For every other change it goes on. The file had one size for its interval, and one of another size started empty, also when a config file changed the interval. Now a file with too little room grows and keeps its samples (a new file and a rename, so a crash loses neither), and one with more room than needed stays as it is. The file also names its target, as a hash, so a target changed in a config file starts anew too. So a monitor that is checked less often than before can hold more than 14 days. After a step back to 0.2.19 or older a file whose size does not fit starts empty there, as before.
+
+**Built.** `Service.UpdateMonitor`, `Runner.Replace`, `Ring.Grow`; `ahto monitor change`, `pause` and `resume`; the tool `monitor_update_monitor`; `docs/monitors.md`. Tests: `TestUpdateMonitor`, `TestUpdateMonitorComparesAndIsRemembered`, `TestUpdateMonitorOfAConfigFile`, `TestUpdateMonitorIsWatched`, `TestACheckDuringAnUpdateIsNotKept`, `TestRunOnceOfAMonitorThatGoesMeanwhile`, `TestRingGrowsAndKeepsItsSamples`, and the restart in `TestMonitorsPersistThroughTheSettingsFile`. The built program in a throwaway home: add, run, pause, change, restart, go on, another target; a step back to 0.2.19 and forward again on the same history.
+
+**Hot path.** The scan and the record of a check, against main 9b064413, best of three: 64 idle monitors 30 and 32 ns, 64 due 88 and 106 µs, one record 0.90 and 0.93 µs. No allocation in any of them.
+
+**Next, in the owner's order.** The gRPC kind (next section); the last failed answer of a monitor, short and masked, and its times in parts; an expected line in the answer.
+
+## 29 December 2026: a gRPC health check
+
+Diagram: art-e5884f871949d92366df (artifacts/diagrams/a-grpc-health-check-as-a-monitor.json)
+
+**Asked.** The owner wants monitors to test more than HTTP and named gRPC. The scope is the smallest form: an address, a service name if wanted, TLS or not, and only the standard health call, `grpc.health.v1.Health/Check`. Up means the answer is `SERVING`. No other method, no metadata, no body, and no command as a check.
+
+**Found.**
+- `Kind` is `http` or `tcp` (`src/monitor/item.go`). `google.golang.org/grpc` with its health messages is already a direct module, and `src/light/health.go` already makes this call for the query service. No new dependency.
+- The settings refuse a field they do not know (`src/config/source.go`), and `Settings.Validate` refuses a kind it does not know. Tried with the program of 0.2.17: with one monitor of kind `grpc`, or with one unknown field in a monitor, `ahto serve` ends at its start. Somebody who adds a gRPC monitor and then goes back one release would have no gateway.
+
+**Decided.**
+1. **The address says everything, as for HTTP.** `grpc://host:port` is without TLS, `grpcs://host:port` with it, and `/name` behind it is the service asked for (`grpcs://api.example.com:443/shop.v1.Cart`). With no name the whole server is asked. So there is no new field in the settings, in `Monitor` or in the CLI; the only new value is `MONITOR_KIND_GRPC = 3`, kind `grpc`. `ahto monitor add` takes the kind from the scheme, as it does for `http://` and `https://`. A form with three inputs puts the address together itself.
+2. **What an address may hold.** A host and a port, both required (gRPC has no port of its own); a service name of 1 to 200 letters, digits, `.`, `_` and `-`, and no second `/`. No user, no query, no fragment, no percent-encoding: a secret there would be kept and shown. `expect_status` is refused for this kind, since it would be ignored without a word.
+3. **The same address rules.** The connection is made by the two dialers the other kinds use, so a special-purpose address is refused when it connects, after the name was resolved, and `private` with `monitors.allow_private` is the only way to one. The gRPC library gets no say in where it connects: the call's own dialer dials the host and the port of `Item.endpoint` and ignores the address the library hands it, so its name resolver, a `unix:` address and a proxy from the environment lead nowhere, also in later versions of it. `Item.endpoint` gives host and port, so the limit on out-of-schedule checks (one in 5 seconds for a destination, 10 in all) holds with no change.
+4. **One call on one fresh connection.** The dialer gives one connection for a check and refuses a second. The library would dial again by itself after a failure, and turning its retries off does not stop the first silent one (read in grpc 1.86.0), so a server could cause more connections than the limit counts. Never kept open, as for HTTP. The time limit covers resolving, connecting, TLS and the answer. An answer is at most 4 KB and its headers 16 KB. TLS is checked against the system's roots and the host's name; there is no switch to leave that out.
+5. **Why it failed.** The classes stay as they are, and no text of the server is kept or shown.
+
+   | What happened | Class |
+   | --- | --- |
+   | An answer other than `SERVING`; the service is not known there; no health service; the server wants a sign-in | `STATUS` |
+   | The address may not be reached | `BLOCKED_ADDRESS` |
+   | No such name, refused, a TLS fault, no answer in time | `DNS`, `REFUSED`, `TLS`, `TIMEOUT` |
+   | `SERVING`, but slower than `max_ms` | `SLOW` |
+   | Anything else, such as a server that does not speak gRPC | `OTHER` |
+
+   The library turns a failed connection into one status and drops the cause. So the dialer and the TLS step of the call note their own first error, and `classify` reads that one. `status_class` stays 0: it is a digit of an HTTP status.
+6. **A step back must not stop ahto, so this ships in two releases.** First, on its own, ahto learns the name of the kind: a saved monitor of kind `grpc` is kept, listed as paused, not checked, and can be removed (its own section, `Item.load`). A misspelt kind still stops the start. One release later comes the kind itself. Going back further than one release needs the gRPC monitors removed first, and the release notes and `docs/monitors.md` say so.
+
+**Left out.** Other methods, metadata, client certificates, a private certificate authority, the streaming `Watch` call, and naming the answer that came (that belongs to the wish for the whole status in a run).
+
+**Hot path.** The scan and the record do not change. The new cost is in the worker that makes the call: against a server on the same Mac 0.24 ms, 121 KB and 828 allocations a check, mostly the library setting up a client. An HTTP check takes 0.10 ms and a TCP check 0.05 ms, both as on main.
+
+**Read by the red team** on 29 December, before any code. Their two points are in 3 and 4: one connection for a check, and a dialer that knows its address itself. `STATUS` for "wants a sign-in" and "no health service" stays, it says less than the first digit of an HTTP status does. The service name may stand in the address; an error never repeats it, as with a URL.
+
+**Built** the same day, after 0.2.19 had shipped the first step. `probeGRPC` and `Item.grpcTarget` in `src/monitor`; the special case for a later kind is gone. TLS is the library's own, with the reason of a failure noted. Two rules more came with it: a name ends the address, so a lone `/` is refused, and a server that says itself that the time is up is `OTHER`, not `TIMEOUT`. Tests: `TestGRPCHealth` has a case for each row of the table and for answers and headers that are too large; `TestGRPCMakesOneConnection`, `TestGRPCUsesNoProxy`, `TestGRPCTargets`, `TestGRPCLeavesNothingOpen` (a thousand checks), `TestASavedGRPCMonitorRuns`.
+
+The review found three things, all repaired before the merge. The library stops connecting after 20 seconds of its own, so a monitor with a longer limit ended early as `OTHER`; the library gets the monitor's limit and five seconds more now, more so that the two do not race for the reason. A host with a control character is refused for gRPC, and for TCP when a monitor is added or changed (one saved before still loads). The limit of one check in five seconds counts the port as a number: `:0443` is `:443`.
+
+## 29 December 2026: what a monitor said last, and an expected line (design)
+
+Asked on 29 December: the last failed answer of each monitor, short and with secrets masked; the time of a check in parts; and a line the answer must hold.
+
+**What changes in kind.** Today a check says up or down, and nothing of the answer is kept or shown. As soon as text of an answer is shown, the one who may add a monitor can read pages through the gateway. The limits below come from that.
+
+### 1. The last failed answer
+
+- `GetLastFailure(id)` answers for one monitor: when, the class, the whole HTTP status or the name of the gRPC code, the time in parts, and the text. It is not in a list, a watch or a series, so those stay small and nobody gets the text by the way.
+- **The right.** It needs `network.admin`, as adding does, and a public gateway refuses it. It is declared as a call that is not read-only: with sign-in off a gateway lets every read through, and this one shall need the write token there, like `AddMonitor`. It is `secret`, so the call log and the kept answers hold nothing of it. It is not an MCP tool: the text is a stranger's.
+- **The address.** No text of a monitor with `private`. And no text when the address of that very connection belongs to this machine, or lies in the network of one of its interfaces, also when it is a public one: a firewall may keep others out of it, and the gateway would read what only it reaches. Text and check come from one connection, so a name that changes between two checks gains nothing.
+- **What is read.** At most 8 KB of the body, unpacked, and only `text/plain`, JSON and XML. Of HTML the title, its entities decoded. No header: cookies stand there. No message of a gRPC server.
+- **Masked first, cut after.** The rules we have, `git.Redact` for addresses and `secscan.Redact` for the rest, run over all of it, and then it is cut to 512 bytes: a secret cut in half would not be found. For the same reason the last 4 KB are never shown when the body was longer than what was read. Only valid UTF-8. The escapes of a JSON string are read, control characters, those of the C1 block and all invisible ones go out, and then it is masked. One of them can stand in the middle of a secret, or be what sets it off from the word before, so it is masked in the other order too: where the two do not agree there is no text. A private key whose end was not read goes out from its first line on. All this happens before it is kept. A secret the rules do not know stays readable; that is why the right is narrow.
+- It lives in memory, one for each monitor. A restart, any change or the removal of the monitor ends it, and a check that ends during a change keeps none. Nothing goes to the disk, a backup or a peer.
+- The command line and the page say that the text is a stranger's. The guide says one thing more: a public page that lets in only this gateway's address becomes readable for an admin.
+
+### 2. The time in parts
+
+Name, connection, TLS, wait for the first byte, and the rest, in milliseconds. In `GetLastFailure`, and in the answers of `RunOnce` and `TestMonitor` when the request asks for it (`parts`), so that an older program never meets a field it does not know. The history keeps one number as before: eight bytes a check do not hold five.
+
+### 3. The expected line
+
+- `expect_text`, 1 to 200 characters without control characters, for an HTTP target. The check passes when the first 64 KB of the body hold it exactly as written. No pattern language: a pattern is a way to make a check expensive, and nobody has asked for one.
+- **It is a question about a page, and enough questions read the page.** So it is refused with `private`, and a check that connects to an address of the kind above ends as `BLOCKED_ADDRESS`. Should the owner want it for a page of their own, then only from the settings file and never through a call.
+- It is shown where the target is shown and nowhere else, and no error repeats it.
+- Without it the body is dropped after 512 bytes, as today. With it the body is read in a buffer that the workers share, and reading ends with the first find. A body that is packed is unpacked by the library and the limit counts the unpacked bytes.
+- A miss is the new class `TEXT`. A history file from before it reads as it did, and an older ahto shows the class as `OTHER`.
+
+### 4. A saved monitor gets a format number
+
+An ahto refuses settings with a key it does not know, and that is right for a mistyped key in a file. It also means that a monitor saved with a new field stops an older ahto at its start. For the gRPC kind 0.2.19 learned that one name. Once is enough:
+
+- An item may hold `format`. It is written only when a monitor uses something newer than format 1, so all of today's monitors stay as they are.
+- An ahto that meets a higher number than its own keeps the monitor with all its keys, shows it as paused and touches nothing in it. It can be removed, and not changed. An unknown key without such a number is refused as before. Its id and its name are checked all the same, because the id names a file. The ahto that knows the format checks the whole address when it loads it.
+- **This comes one release before `expect_text`.** Going back further than that release means removing such monitors first, and the guide says so.
+
+**Order.** The next release: parts 1, 2 and 4. The one after it: part 3.
+
+**Hot path.** The scan and the record do not change. A check takes five time stamps more; the benchmarks of the HTTP and TCP checks must stay within 5 % of main. The masking runs only when a check has failed, at most once for each check.
+
+**Read by the red team** on 29 December, before any code: the write token, the address of the connection, the order of masking and cutting, and the refusal of `expect_text` for private pages are theirs.
+
+**Not in it.** An answer that passed is not kept. POST, headers and a body of the request, a command and an MCP tool as a monitor are later, and a command only after the red team has a rule for it.
+
+**Built** the same day: parts 1, 2 and 4. `src/monitor/answer.go` holds the times and the text, `egress.HostNetwork` the networks of this machine, `Local.NoTools` keeps the call from the MCP tools, `Item.load` reads the format. The watchers get the eight bytes of a check and nothing of the answer; a first version sent them the pointer too, and a record with ten watchers took 5.3 µs instead of 2.9.
+
+| On a Mac, against a server on it | Before | After |
+|---|---|---|
+| HTTP check | 0.10 ms, 121 allocations | 0.10 ms, 143 allocations |
+| TCP check | 0.05 ms, 42 | 0.05 ms, 64 |
+| gRPC check | 0.21 ms, 830 | 0.20 ms, 847 |
+| A record; with ten watchers | 0.91 µs; 2.9 µs | 0.92 µs; 2.9 µs |
+| The text of a failed check, 8 KB | | 0.4 ms, once for each failed check |
+
+Tried with the built program: a real page with a wrong status answered its title, nothing of it stood in the log or on the disk, a call without the write token was refused, a mistyped key stopped the start with its name, and a monitor of format 2 was kept, paused, with its keys.
+
+Diagram: art-682d4f87813daedb80a0 (artifacts/diagrams/what-a-monitor-said-last.json)

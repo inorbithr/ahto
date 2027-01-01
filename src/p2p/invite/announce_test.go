@@ -161,6 +161,18 @@ func (f *announceFixture) status(t testing.TB) *p2pv1.GetJoinStatusResponse {
 	return res
 }
 
+// settled asks until the request is no longer pending, a few times. The admin's decision closes
+// the connection the joiner may be asking over; that ask fails, the state stays pending, and
+// the next ask gets the answer, as a client's next poll does.
+func (f *announceFixture) settled(t testing.TB) *p2pv1.GetJoinStatusResponse {
+	t.Helper()
+	st := f.status(t)
+	for i := 0; i < 5 && st.GetState() == p2pv1.JoinState_JOIN_STATE_PENDING; i++ {
+		st = f.status(t)
+	}
+	return st
+}
+
 func wantReason(t *testing.T, what string, err error, code codes.Code, reason string) {
 	t.Helper()
 	if status.Code(err) != code || protocol.Reason(err) != reason {
@@ -195,13 +207,13 @@ func TestAnnounceJoinShowsToAdminAndStatusFollows(t *testing.T) {
 			}
 			if outcome == "declined" {
 				f.decide(t, p2p.Entry{Action: p2p.ActRevoke, Peer: f.joiner.ID().String()}, false) // the admin's log only
-				if st := f.status(t); st.GetState() != p2pv1.JoinState_JOIN_STATE_DECLINED {
+				if st := f.settled(t); st.GetState() != p2pv1.JoinState_JOIN_STATE_DECLINED {
 					t.Fatalf("declined: %v", st)
 				}
 				return
 			}
 			f.decide(t, p2p.Entry{Action: p2p.ActAdmit, Peer: f.joiner.ID().String(), Name: "Ada's desktop"}, true)
-			if st := f.status(t); st.GetState() != p2pv1.JoinState_JOIN_STATE_ADMITTED {
+			if st := f.settled(t); st.GetState() != p2pv1.JoinState_JOIN_STATE_ADMITTED {
 				t.Fatalf("admitted: %v", st)
 			}
 		})

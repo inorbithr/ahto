@@ -149,6 +149,23 @@ func numbersOf(pulls []*sourcev1.Pull) string {
 	return strings.Join(s, " ")
 }
 
+// How many checks still run is said, zero too, except where the checks may not be read.
+func TestPullMessageRunning(t *testing.T) {
+	p := openPull(7)
+	p.Checks = forge.Checks{State: forge.ChecksFailed, Total: 3, Running: 2}
+	if c := pullMessage(p).GetChecks(); c.Running == nil || c.GetRunning() != 2 {
+		t.Errorf("two running: %v", c)
+	}
+	p.Checks.Running = 0
+	if c := pullMessage(p).GetChecks(); c.Running == nil || c.GetRunning() != 0 {
+		t.Errorf("none running: %v", c)
+	}
+	p.Checks = forge.Checks{State: forge.ChecksUnknown}
+	if c := pullMessage(p).GetChecks(); c.Running != nil {
+		t.Errorf("checks not read: %v", c)
+	}
+}
+
 // synctest.Test fails when a goroutine of its bubble never ends, so each test below also
 // shows that the reader and the streams leave none behind.
 func TestWatchPulls(t *testing.T) {

@@ -4,10 +4,10 @@ package functiontest
 import (
 	"context"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/inorbithr/ahto/src/function/wasmbuild"
 )
 
 // The tests build their modules with the Go toolchain that runs them, once per test
@@ -27,18 +27,7 @@ func Module(tb testing.TB, pkg string) []byte {
 	if b, ok := built[pkg]; ok {
 		return b
 	}
-	dir, err := os.MkdirTemp("", "ahto-module")
-	if err != nil {
-		tb.Fatal(err)
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	out := filepath.Join(dir, "module.wasm")
-	cmd := exec.CommandContext(context.Background(), "go", "build", "-buildmode=c-shared", "-o", out, pkg) //nolint:gosec // a test builds its own packages
-	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
-	if msg, err := cmd.CombinedOutput(); err != nil {
-		tb.Fatalf("build %s: %v\n%s", pkg, err, msg)
-	}
-	b, err := os.ReadFile(out) //nolint:gosec // the module the test just built
+	b, err := wasmbuild.Module(context.Background(), "go", "", pkg, os.Environ())
 	if err != nil {
 		tb.Fatal(err)
 	}

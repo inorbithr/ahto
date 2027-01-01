@@ -1,0 +1,128 @@
+{
+  "artifact": "art-efcef8b1f8707eb9a813",
+  "edges": [
+    {
+      "from": "agent",
+      "label": "asks",
+      "style": "call",
+      "to": "tool"
+    },
+    {
+      "from": "tool",
+      "label": "which commit",
+      "state": "changed",
+      "style": "call",
+      "to": "named"
+    },
+    {
+      "from": "tool",
+      "label": "which fixes",
+      "state": "changed",
+      "style": "call",
+      "to": "fixes"
+    },
+    {
+      "from": "tool",
+      "label": "only those",
+      "state": "new",
+      "style": "call",
+      "to": "pick"
+    },
+    {
+      "from": "pick",
+      "label": "finds",
+      "state": "new",
+      "style": "data",
+      "to": "hist"
+    },
+    {
+      "from": "pick",
+      "label": "reads",
+      "state": "changed",
+      "style": "data",
+      "to": "old"
+    }
+  ],
+  "height": 330,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "asks about a name",
+      "h": 64,
+      "id": "agent",
+      "kind": "agent",
+      "name": "Agent",
+      "w": 170,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "one answer, all sections",
+      "h": 64,
+      "id": "tool",
+      "kind": "gateway",
+      "name": "explain_symbol",
+      "state": "changed",
+      "w": 200,
+      "x": 270,
+      "y": 120
+    },
+    {
+      "detail": "read once for a snapshot",
+      "h": 64,
+      "id": "named",
+      "kind": "key",
+      "name": "Names of commits",
+      "state": "new",
+      "w": 200,
+      "x": 270,
+      "y": 250
+    },
+    {
+      "detail": "now with the paths of each",
+      "h": 64,
+      "id": "fixes",
+      "kind": "db",
+      "name": "Kept fix commits",
+      "state": "changed",
+      "w": 220,
+      "x": 560,
+      "y": 20
+    },
+    {
+      "detail": "two versions for each fix",
+      "h": 64,
+      "id": "pick",
+      "kind": "app",
+      "name": "Fix and the one before",
+      "state": "new",
+      "w": 220,
+      "x": 560,
+      "y": 120
+    },
+    {
+      "detail": "sorted by path",
+      "h": 64,
+      "id": "hist",
+      "kind": "db",
+      "name": "Changes of the files",
+      "w": 200,
+      "x": 860,
+      "y": 60
+    },
+    {
+      "detail": "all before, two a fix now",
+      "h": 64,
+      "id": "old",
+      "kind": "db",
+      "name": "Old versions",
+      "state": "changed",
+      "w": 200,
+      "x": 860,
+      "y": 180
+    }
+  ],
+  "text": "Agent (asks about a name)\nexplain_symbol (one answer, all sections) (changed)\nNames of commits (read once for a snapshot) (new)\nKept fix commits (now with the paths of each) (changed)\nFix and the one before (two versions for each fix) (new)\nChanges of the files (sorted by path)\nOld versions (all before, two a fix now) (changed)\nAgent → explain_symbol: asks\nexplain_symbol → Names of commits: which commit (changed)\nexplain_symbol → Kept fix commits: which fixes (changed)\nexplain_symbol → Fix and the one before: only those (new)\nFix and the one before → Changes of the files: finds (new)\nFix and the one before → Old versions: reads (changed)",
+  "title": "Security rows from the fix commits only",
+  "width": 1076
+}

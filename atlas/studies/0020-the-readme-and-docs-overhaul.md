@@ -642,6 +642,21 @@ needed: the paragraph names only a public tool and says it is optional.
 
 Built: edits to `IO.md` and `AGENTS.md`. `grep -n '??' IO.md AGENTS.md` finds nothing.
 
+### Follow-up, 2026-12-28: IO.md and inorbit.toml go
+
+Asked: the owner, 2026-12-28: InOrbit is no longer used, so the two files are not needed any more.
+
+Found (git grep on main, 6710ebad): no code, check, workflow or release step reads either file. `AGENTS.md`,
+`atlas/README.md` and the two files in `atlas/roles/` still told a reader to run `iohr`. Each line of `IO.md` stands
+elsewhere: what ahto is in `README.md`, the build and test tasks in `docs/development.md`, `AHTO_BIN_DIR` in
+`docs/getting-started.md`, the rules in `AGENTS.md`. Only the paragraph about the tool itself has no other place.
+
+Decided: both files go, with that paragraph. A new document is a copy of an older one with the next free number. These
+stay: dated records, the `iohr.canvas` format (code and saved boards use it), the publisher name in the packages and
+the licence lines, and the `.inorbit` lines in the ignore files, so that a local folder is never committed.
+
+Built: the two files removed; `AGENTS.md`, `atlas/README.md` and the two role files without the tool.
+
 ## Tenth pass (2026-12-10): the README example re-measured on v0.2.2
 
 ### Asked
@@ -794,3 +809,57 @@ The older example still holds: `explain_symbol` for `cleanListing` answers the s
 - The new pictures on github.com itself, above all the narrow ones: their rule joins the width and the colour scheme.
 - A reader whose GitHub theme differs from the system's.
 - Nothing in CI runs `draw.mjs --check` yet; adding it changes `ci/`, which needs a code owner.
+
+## Twelfth pass (2026-12-28): the opening says what the agent gains
+
+Diagram: art-eddd73bce3eeebe0329a (artifacts/diagrams/ahto-readme-opening-words.json)
+
+### Asked
+
+The owner, 2026-12-28, about the opening ("Your coding agent stops running `git log` and `grep` over and over."): it
+"is great to a level but needs to be better". They then chose the new words as they stand in `README.md` now.
+
+### Found (main 6710ebad, 2026-12-28)
+
+- The old opening says what stops. The new one says what the agent has before it changes code: who uses it, who wrote it
+  and why, which tests to run.
+- "One call" was checked against real answers. `explain_symbol` for eight functions of this repository on the demo: where
+  test files call the function, the answer has `test` rows (three of three: 1, 5 and 17 rows); where none does, it has
+  none (five of five). One full answer (`SyncDir`) was read by part: callers, history with the commit's text, an owner.
+- `relevant_tests` stays the second call: it follows the callers to tests that reach the function over other functions,
+  and gives the command to run. The top picture shows it that way.
+- The old words stand in one more place, the first line of `docs/mcp.md`. "Stops digging" stands only in the
+  repository's description on GitHub.
+
+### Decided
+
+- The owner's words go in as they are. The developer's note, the banner and the pictures stay.
+- The description on GitHub follows after the merge, in the same words: "Your coding agent knows the code before it
+  changes it. Who uses it, who wrote it and why, which tests to run: one call over MCP or SQL. Local, open source, no
+  cloud."
+- `docs/mcp.md` keeps its line: it explains the server, and the new words were chosen for the README.
+
+### Built
+
+- `README.md`: the first two paragraphs under the heading. Nothing else moved.
+
+### Not shown
+
+- Whether readers understand the new opening faster than the old one; nobody was asked but the owner.
+
+## Thirteenth pass (2026-12-29): the README example named the wrong owner
+
+Diagram: art-7b4a594f9a6e5e07bf90 (artifacts/diagrams/what-counts-as-a-change-of-a-symbol.json)
+
+**Found.** The example said that `cleanListing` has 3 owners and 7 history rows, the newest from
+2025-09-15. `git log -L` finds no commit of 2025 that touches the function: those commits edited the
+file above it, so it moved to another line. RFC 0042 has the cause and the repair.
+
+**Changed.** The example is the answer of the repaired build on `golang/example` (76 commits,
+2026-12-29): 12 rows in 7 sections, 1 definition, 1 doc, 1 caller, 5 callees, 1 history, 1 owner,
+2 co_change. It says that a history starts where the file was added or moved to its path.
+
+**Not shown.** The function was written in 2015 in `gotypes/weave.go`. ahto does not follow the move of
+2023, so it names the person who moved the file. For the same reason the opening line says "who last
+changed it" in place of "who wrote it" (decided by the owner, 2026-12-29). Since 2026-12-30 the text of the picture
+and the skill for agents say it the same way.

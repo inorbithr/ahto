@@ -8,6 +8,8 @@ public: false
 summary: "With identity on, every MCP call without a live session answers 'sign in first', and ahto setup only ever gave agents the Ahto-Write token, which an identity-on gateway ignores. ahto mcp-headers now signs in with the node's key (the existing sign-in, kept in one session file and reused) and prints the headers as JSON; ahto setup writes it as Claude Code's headersHelper, replaces an ahto entry that points at the gateway and lacks working auth, and says plainly that the other agents are not covered yet. The agent gets the network owner's rights."
 ---
 
+Diagram: art-ef36ca76cb6a6d045a75 (artifacts/diagrams/ahto-setup-when-the-gateway-redirects.json), what setup says when the gateway redirects
+
 ## Context
 
 Asked on 2026-12-06: make `ahto setup` give coding agents an MCP connection that works when
@@ -101,7 +103,7 @@ Not done: Codex, Cursor, VS Code, Gemini CLI and Grok Build with identity on; up
 their existing entries; a member-only credential; a monitor (no route or API was added to
 the gateway).
 
-When `--identity auto` gets no answer from the gateway, an existing Claude Code entry is kept unchanged and one line says so; `--identity on|off` chooses explicitly, and a new entry falls back to the write token.
+When `--identity auto` gets no answer from the gateway, an existing Claude Code entry is kept unchanged and one line says so; `--identity on|off` chooses explicitly, and a new entry falls back to the write token. A gateway that redirects (http behind a front that serves https) counts as no answer, and the line says "the gateway redirected; use its https URL", or "use the address it answers on" when the address is https already: the probe follows no redirect, because a sign-in must not travel to another address (issue #1826).
 
 ## 2026-12-06: member credential and the other five agents (issues #1004, #1005)
 
@@ -415,6 +417,21 @@ relay, so the one proxy has to survive what a relay would: a gateway in Docker i
 - Hot path: the steady-state call adds one clock read, one mutex and no allocation (benchmark in
   the PR). Not done: `--headers-helper` for any MCP url (item 9 of the issue, later).
 
+## 2026-12-29: a connected proxy lives through sign-in being turned on
+
+Diagram: art-ec27bcab69979abbc07c (artifacts/diagrams/connected-proxy-when-sign-in-comes-on.json)
+
+**Found**, tried on a throwaway gateway with the program of 0.2.18: a proxy connected while sign-in is off, then a network with sign-in is
+founded and the gateway restarted. Every call of that proxy was refused from then on with "this machine has no network key to sign in with". A proxy
+started after the change worked. The proxy had read the settings once, at its start, when they named no network.
+
+**Built.** It reads them again for each sign-in, with `reloadSettings`, as the gateway does. Settings that do not load leave the last ones. A sign-in
+happens at the start and after a refusal, not at each call. `TestMCPProxyReadsTheSettingsAgain`; in the same live run the first call after the change is answered.
+
+**Not solved.** With sign-in off `ahto setup` writes a plain HTTP entry with the write token for a client that takes one. Such a connection
+stays refused until setup has run again and the client has connected again. The proxy works with sign-in off as well, so setup could
+write it from the start; that belongs to the step that turns sign-in on with the first key (RFC 0059).
+
 ## 2026-12-17: an MCP request with a dead session is a 401
 
 A client that fetches its headers from a command (Claude Code's `headersHelper`) runs the command
@@ -485,3 +502,56 @@ to sign in once and invite the agent's own key.
 - `ahto p2p network` prints `sign-in fingerprint:` (the identity log's genesis, which the challenge
   names) beside the membership log's `fingerprint:`. The two differ, and the 0.2.8 pin took the
   wrong one. A member node that did not found the network has no genesis file and says so.
+
+## 29 December 2026: the proxy keeps a sign-in until it has a new one
+
+Diagram: art-d5eb7d09e820f22e2401 (artifacts/diagrams/proxy-keeps-sign-in.json)
+
+**Found.** `ahto mcp-proxy` threw its sign-in away at the first refusal and at each try while the gateway was down,
+and only then asked for a new one. When that failed (a program too old for the gateway, a key that is not there),
+a session the gateway still knew was gone, and every later call of the agent failed with it. Seen on 29 December
+after the restart of a real gateway.
+
+**Decided.** The sign-in in use is replaced by a new one and never by nothing. After a refusal the proxy signs in
+anew once, as before; if that fails, the caller gets the reason, and the next call goes out with the sign-in it had.
+A gateway that comes back after a restart is asked with it too: sessions outlive a restart, and one that does not
+know it refuses, which leads to the new sign-in. The MCP session id is still dropped, as it belongs to one run.
+
+**Built.** `exchange` in `cli/mcpproxy.go`, the two waiting loops in `cli/mcpproxy_relay.go`, one sentence in
+`docs/mcp.md`. No more work per call: one more test of a flag. `TestMCPProxyKeepsAGoodSession` has a refusal by
+status, one inside the answer and a restart; all three fail without the change.
+
+## 29 December 2026: setup without skills, and a removal that takes back what setup wrote
+
+**2026-12-29, after 0.2.19: a dry run signs in nowhere.** `ahto setup --dry-run` runs no headers helper that an entry has, and it does not start Claude Code:
+`claude mcp get` connects to the server. It reads the entry from Claude Code's own files (the folder's, the project's `.mcp.json`, the person's) and says that the helper was not tried. A
+file it cannot read is an error. Of several `.mcp.json` the nearest that names ahto counts. One that the person has not approved yet counts here, and not for Claude Code. An entry for
+one folder is looked up under the root of its repository, where Claude Code keeps it, for a linked worktree the main repository's (`git.MainRoot`; the bare folder when that is bare), by its real path. Before, a run from a folder below the root or through a link did
+not see somebody else's headers helper there and replaced it. Tests: `TestSetupDryRunSignsInNowhere`, `TestSetupDryRunSaysAFileItCannotRead`,
+`TestSetupDryRunPassesAProjectFileWithoutAhto`, `TestSetupLocalEntryFromEveryWayIn`, `TestMainRoot`.
+
+Diagram: art-f78571f5faa4a089dd3f (artifacts/diagrams/ahto-setup-takes-back-what-it-wrote.json)
+
+**Asked.** An app that connects the agents through `ahto setup` and brings its own skills needs two things: a run that
+copies no skill, and a way back that takes out exactly what setup wrote and leaves the rest.
+
+**Found.** Setup copied the skill always, and nothing took an entry or a skill out again. Only the tap had a way back
+(`--tap=false`). An entry can be compared with what setup writes, but a person may have changed it since, and that has
+to stay. The releases v0.1.5 to v0.2.18 shipped four versions of the one skill file.
+
+**Decided.** `--skills=false` copies none. `--remove` takes back, with `--agent` and `--dry-run` as for setup. Setup now
+keeps the SHA-256 of each entry (as the agent's own config holds it, right after it was written) and of each skill file
+in `~/.config/ahto/setup.json`. A hash and not the text, as an entry carries the write token. `--remove` takes out what
+still has that hash; anything else is left and named. For what an older version wrote there is no record: an entry goes
+when it has exactly the form setup writes, with no key more, and a skill file when it is one of the four released ones.
+That list is closed. The removal asks no gateway, so it works while none runs.
+
+A key that setup admitted to a network is not removed: it is a membership, not a setting of the agent.
+
+**Built.** `cli/setup_remove.go`, and in `cli/setup.go` one reader for the `ahto` entry of every agent (`entry`), which the
+proxy check and the helper check now use too. Tests in `cli/setup_remove_test.go`: the home folder after setup and
+`--remove` equals the one before, with and without sign-in.
+
+**2026-12-29, after 0.2.19: the servers alone.** `--remove --skills=false` takes out the agents' `ahto` servers and leaves the skills and the tap's
+addresses. Asked for by the terminal app: its switch turns the agents on with `--skills=false`, and turning them off took a skill the person had copied by hand and the
+tap's address with it. The two flags were refused together. Test: `TestSetupRemoveServersOnly`.

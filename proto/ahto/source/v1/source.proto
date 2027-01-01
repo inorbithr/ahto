@@ -1687,8 +1687,10 @@ enum SearchKind {
 
 // SearchRequest is the input of Search.
 message SearchRequest {
-  // The words to find, separated by spaces, ignoring case. Every word must match. An empty
-  // text finds nothing.
+  // The words to find, separated by spaces, ignoring case. Every word must match. A |
+  // (also written \|) with a letter, digit or _ on both sides means or: foo|bar finds
+  // either. Any other | is ordinary text, as in ||, |x| and a | b. An empty text finds
+  // nothing.
   string text = 1 [(google.api.field_behavior) = REQUIRED];
   // The repository id or name. Empty searches every repository of the lake.
   string repo = 2;
@@ -1705,12 +1707,18 @@ message SearchRequest {
   // branch head. Needs one repository: repo, or a commit id only one repository holds. A
   // search at another commit than the head reads the lake and git grep, not the indexes.
   string commit = 6;
+  // A file or folder of the repository (no leading slash) to search in: files, symbols and
+  // code under it. Empty searches everything. Commits and people have no path: without
+  // kinds they are left out, asked for they are refused.
+  string path = 7;
 }
 
 // SearchResponse is the output of Search.
 message SearchResponse {
   // One group per kind asked for, in the order of SearchKind.
   repeated SearchGroup groups = 1;
+  // How the text was read, set only when a | was read as or: "foo or bar".
+  string read_as = 2;
 }
 
 // SearchGroup is the hits of one kind.
@@ -1723,11 +1731,11 @@ message SearchGroup {
   // There are more hits than total counts: the search stopped at its limit or, when
   // partial is set, ran out of time.
   bool more = 3;
-  // The search of code ran out of time in at least one repository, so total and the hits
-  // cover only what it read in time, and 0 hits does not mean the text is not there.
-  // Ask again with a longer timeout, or use RunQuery over blob_contents.
+  // The search of code ran out of time in at least one repository, or a repository could not
+  // be read, so total and the hits cover only what was read, and 0 hits does not mean the text
+  // is not there. Ask again, with a longer timeout, or use RunQuery over blob_contents.
   bool partial = 5;
-  // The repositories whose search ran out of time: each by its display name, or by its id
+  // The repositories whose search ran out of time or failed: each by its display name, or by its id
   // when another repository is shown by the same name.
   repeated string partial_repos = 6;
   // The first hits, best first. A name is ranked by how the text matches it: the whole
@@ -2105,6 +2113,11 @@ message PullChecks {
   int32 total = 2;
   // Names of the failed ones, at most 20.
   repeated string failed = 3;
+  // How many are not completed yet: queued, waiting or in progress. The state is GitHub's own
+  // sum, which is FAILED as soon as one failed or was cancelled, also while a newer run of the
+  // same check goes on: it is final only when this is 0. Not set when the token may not read
+  // the checks, and by a gateway older than this field.
+  optional int32 running = 4;
 }
 
 enum ChecksState {

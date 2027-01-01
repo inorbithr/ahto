@@ -183,3 +183,20 @@ neither.
 at 15.8 times (1,000 and 4,000 calls; at its own size it runs into minutes). With only the names taken out it passes, because
 the budget ends the work.
 The kept lists of a scope are not guarded by it: without them the time still fits the size, because a scope holds at most 256 globs.
+
+# Addendum 2026-12-28: a test counted the timers of the server beside it
+
+Diagram: none (one test file, no part changed)
+
+**Asked.** `ui/app/test/outage.test.ts` failed once in CI: 12 waits where the app allows 9.
+
+**Found.** The app cannot give more than nine: `src/outage.ts` goes back to the first step only after a good answer. The
+test replaced `setTimeout` for the whole process and counted every caller, and the file's own Vite server runs in the same
+process. On Linux its file watcher sets a timer for each folder it reads; on a Mac it uses another way and sets none. With
+the Linux way switched on by hand and folders written while the tests ran, the old test failed in 11 of 12 runs, with 10
+to 241 waits. Which folder was read in the CI run is not known.
+
+**Decided.** The replaced timers count only what `src/outage.ts` sets; every other caller keeps the real timer. The number
+stays exactly nine, and the failure text lists the waits.
+
+**Proven.** The same runs with folders written: 48 of 48 pass.

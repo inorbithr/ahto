@@ -44,6 +44,8 @@
           # every header_up of the client address sits in the one snippet, and the one proxy imports it
           - caddyfile | regex_findall('reverse_proxy ') | length == 1
           - caddyfile | regex_findall('import ahto_headers') | length == 1
+          # the page and the 404 page
+          - caddyfile | regex_findall('import page_headers') | length == 2
           - caddyfile.index('(ahto_headers)') < caddyfile.index('(demo)')
           - caddyfile | regex_findall('header_up (CF-Connecting-IP|X-Real-IP|X-Forwarded-For) \{client_ip\}') | length == 3
           - caddyfile.index('trusted_proxies') < caddyfile.index('(demo)')
@@ -200,6 +202,8 @@
               - asked.results[2].content is search('not found')
               - asked.results[3].content is search('not found')
               - asked.results[4].content is search('not found')
+              - asked.results | map(attribute='x_frame_options') | unique | list == ['SAMEORIGIN']
+              - asked.results | map(attribute='content_security_policy') | unique | list == ["frame-ancestors 'self'"]
             quiet: true
 
         # No ahto runs behind this caddy, so 502 says the request was let through to it.

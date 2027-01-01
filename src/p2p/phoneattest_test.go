@@ -668,7 +668,7 @@ func TestPhoneAttestSettings(t *testing.T) {
 	for _, p := range []Phone{{Attest: AttestRequire}, {Attest: AttestOff}, {AttestAppID: testAppID}} {
 		c := Settings{Phone: p}
 		c.SetDefaults()
-		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "phone.attest") {
+		if err := c.Validate(); err != nil { // kept, and without effect until the link is on
 			t.Errorf("%+v without phone.enabled: %v", p, err)
 		}
 	}

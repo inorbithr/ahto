@@ -24,7 +24,8 @@ import { cn } from "./cn.ts";
 import { languageReady, loadLanguage } from "./code-highlight.ts";
 import { renderMarkdown, type LinkTo } from "./markdown-render.ts";
 import { repoLinkOf, repoPathOf } from "./code-route.ts";
-import { commitOf, getFile, rawHref } from "./source.ts";
+import { rawSource } from "./raw-file.tsx";
+import { commitOf, getFile } from "./source.ts";
 
 export { renderMarkdown, type Rendered, type TocEntry } from "./markdown-render.ts";
 import "./markdown.css";
@@ -93,17 +94,25 @@ function useImages(box: { current: HTMLElement | null }, html: string, repo?: st
     const root = box.current;
     if (!root) return;
     let live = true;
+    const drops: (() => void)[] = [];
     for (const el of root.querySelectorAll<HTMLElement>("[data-repo-image]")) {
       if (!repo || !ref) break;
       const path = el.dataset.repoImage!;
       void commitOf(repo, ref)
         .then((c) => getFile(repo, c, path))
-        .then((f) => live && f.rawUrl && el.isConnected && draw(el, rawHref(f.rawUrl), false))
+        .then((f) => (f.rawUrl ? rawSource(f.rawUrl) : null))
+        .then((s) => {
+          if (!s) return;
+          if (!live || !el.isConnected) return s.drop();
+          drops.push(s.drop);
+          draw(el, s.src, false);
+        })
         .catch(() => undefined);
     }
     for (const el of root.querySelectorAll<HTMLElement>("[data-outside-image]")) if (shown.has(el.dataset.outsideImage!)) draw(el, el.dataset.outsideImage!, true);
     return () => {
       live = false;
+      drops.forEach((d) => d());
     };
   }, [box, html, repo, ref]);
 }

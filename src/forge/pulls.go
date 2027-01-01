@@ -52,9 +52,10 @@ type PullStatus struct {
 
 // Checks sums the check runs and commit statuses of a pull request's head.
 type Checks struct {
-	State  string
-	Total  int
-	Failed []string // names
+	State   string
+	Total   int
+	Running int      // not completed yet; State can be ChecksFailed while some still run
+	Failed  []string // names
 }
 
 // Verdict is the last review of one person.
@@ -92,8 +93,10 @@ type gqlPull struct {
 				StatusCheckRollup *struct {
 					State    string
 					Contexts *struct {
-						TotalCount int
-						Nodes      []*struct {
+						TotalCount                 int
+						CheckRunCountsByState      []stateCount
+						StatusContextCountsByState []stateCount
+						Nodes                      []*struct {
 							Name, Conclusion, Context, State string
 						}
 					}
@@ -112,8 +115,15 @@ type gqlPull struct {
 	}
 }
 
+// stateCount is how many check runs, or commit statuses, are in one state: GitHub counts all
+// of them, not only the first hundred.
+type stateCount struct {
+	State string
+	Count int
+}
+
 const pullFields = `fragment p on PullRequest { number url state mergeCommit { oid } mergedAt closedAt headRefName baseRefName headRefOid isDraft mergeable
- commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } }
+ commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount checkRunCountsByState { state count } statusContextCountsByState { state count } nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } }
  latestReviews(first: 20) { nodes { id author { login } state commit { oid } submittedAt } } }`
 
 // PullStates asks GitHub, in one GraphQL query, where pull requests of owner/repo stand: with
@@ -241,6 +251,12 @@ func pullStatus(p *gqlPull, refused bool) PullStatus {
 			}
 			if r.Contexts != nil {
 				s.Checks.Total = r.Contexts.TotalCount
+				for _, c := range slices.Concat(r.Contexts.CheckRunCountsByState, r.Contexts.StatusContextCountsByState) {
+					switch c.State { // GitHub's CheckRunState and StatusState that are no result yet
+					case "QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED":
+						s.Checks.Running += c.Count
+					}
+				}
 				for _, x := range r.Contexts.Nodes {
 					if x == nil || len(s.Checks.Failed) == failedChecks {
 						continue

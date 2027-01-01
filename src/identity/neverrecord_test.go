@@ -520,6 +520,7 @@ func TestEveryNamingFieldIsJudged(t *testing.T) {
 		"ahto.deps.v1.RepoPlan.skipped":             "pin files; the plan is judged by its repo",
 		"ahto.p2p.v1.PhoneItem.project":             "the owner's own screen, sent by the owner's Term to their paired phone",
 		"ahto.p2p.v1.PhoneAgent.project":            "the owner's own screen, sent by the owner's Term to their paired phone",
+		"ahto.p2p.v1.PhoneView.project":             "the owner's own screen, sent by the owner's Term to the phones it names",
 	}
 	naming := regexp.MustCompile(`(^|_)(from_id|to_id|parent|artifact_ids?|skipped|cycle_ids|repos?|repository|repositories|repository_ids?|repo_ids?|repo_names?|task_ids?|project|identity_keys?)$`)
 	var seen map[protoreflect.FullName]bool

@@ -39,6 +39,7 @@ ahto security sources              # the feeds of the last sync and how each wen
 
 A sync downloads the feeds and replaces the advisory tables in one lake run, so a query
 never sees half a sync. It keeps a copy of each download, and `--offline` reads only those.
+The lake is locked only while the copies are read into it, not during the download.
 
 ## Asking about a repository
 
@@ -55,9 +56,23 @@ The status of `posture` is the worst of five checks: findings, risky code, maint
 advisory data. Any check at risk or to watch makes it "Needs attention", and the line names the check
 that does (for example `Ownership: One person`). Ownership is a watch when one person made half of the
 commits of those who changed the repository in the last 12 months (bus factor 1). When every check that ran is
-good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". The web app's badge
+good it says "Looks safe"; with no check run, or with feeds never synced, "Not checked yet". While a
+lock file of the product cannot be read, the findings check is not good and says how many were not read. The web app's badge
 and the CLI both show the one answer the gateway computes (`status`, `status_check` and `checks` of
 `GET /v1/security/posture`); `-o json` prints the same fields.
+
+Manifests and lock files have limits. One that is over a limit is listed with the reason and is not
+counted; the others are read as before.
+
+| Limit | Value |
+|---|---|
+| Size of a lock file | 8 MB; 4 MB for `pnpm-lock.yaml` |
+| Size of a project file, a `go.mod`, a file of pins or a policy file | 1 MB; 8 MB for `package.json` and `composer.json` |
+| All of them in one commit | 64 MB and 1,000,000 packages |
+| Keys of one table in TOML or YAML | about 22,000, fewer when they are longer than 64 bytes |
+| Values and separators in one file | 750,000 in YAML, 1,500,000 in TOML |
+| Values read through references (`*name`) in a YAML file | 50,000 |
+| Commits read for callers at one time | a few; the others wait up to 30 seconds, then the answer says to try again |
 
 `posture`, `deps` and `findings` take `--repo` (optional when the lake holds one repository)
 and `--at` (`HEAD`, a ref, or a commit or tag id). `deps` reads the manifests and lockfiles
@@ -84,7 +99,7 @@ counted and not part of the status; `posture` and the list say how many (`aside`
 
 A dangerous call its author set aside (`suppressed_in_code`, a reasoned linter comment, or `reviewed`, an `ahto-scan: reviewed` note) is not counted or graded either, and `findings --aside` lists it with its reason (`aside_reason`). One of severity `high` or `critical` is also in the default list, marked with its `aside` kind and `aside_reason`, because an author can lower their own count with comments; a medium or low one is only in the aside list. The posture counts and the grade do not change (ADR 0072, #1405).
 
-`posture` answers the set-aside count once, for every reason: `aside` is the total and `aside_by_reason` (a list of value and count, the values `Finding.aside` has: `tests`, `examples`, `tooling`, `vendored`, `suppressed_in_code`, `reviewed`) splits it. Each count equals what `findings --aside` (`aside=true`) lists with that `aside` value on the same commit (#1425); the CLI's `posture` prints the same split. `aside_reason` (field 14 of the list request) narrows `aside=true` to one of those values: it applies only with `aside`, an unknown value gives an empty list, and a gateway older than it ignores it and lists every set-aside finding.
+`posture` answers the set-aside count once, for every reason: `aside` is the total and `aside_by_reason` (a list of value and count, the values `Finding.aside` has: `tests`, `examples`, `tooling`, `vendored`, `suppressed_in_code`, `reviewed`, `unmaintained`, `unsound`, `notice`, `accepted_by_project`) splits it. Each count equals what `findings --aside` (`aside=true`) lists with that `aside` value on the same commit (#1425); the CLI's `posture` prints the same split. `aside_reason` (field 14 of the list request) narrows `aside=true` to one of those values: it applies only with `aside`, an unknown value gives an empty list, and a gateway older than it ignores it and lists every set-aside finding.
 
 `findings`, `by_severity` and `fixable` of `posture` count the dangerous calls, which the grade does not. Three additive fields count what the grade counts (#1470): `graded_findings` (field 26), `graded_by_severity` (27, every severity key present, like `by_severity`) and `graded_fixable` (28). They are the `total`, `severities` and `fixable` that `findings` returns over the graded kinds (`vulnerable_dependency`, `vulnerable_commit`, `secret`, `sensitive_file`, that is every kind but `dangerous_call`) on the same commit, the numbers the Security page shows. A repository with no dangerous call has `graded_findings` equal to `findings`. A gateway older than these fields leaves them unset; a client then falls back to `findings` minus the `dangerous_call` entry of `by_kind`.
 
@@ -96,6 +111,83 @@ one finding, and it counts when any record's range holds the pinned version. The
 `records` list every record that names the package with its range and `matched`, so a reader sees
 which record matched and where the ranges disagree (for example `introduced 0, last_affected
 0.20.0` against `introduced 0`).
+
+## Development-only packages
+
+Where the project's own lock file marks a package as for development only, its findings have a
+count of their own, always shown: "49 findings counted: 3 critical, ...; 12 more in development
+tools (3 critical, 9 high)". The grade, the status and the worst finding go by the shipped ones.
+
+| File | Mark |
+|---|---|
+| `package-lock.json`, `npm-shrinkwrap.json` | `dev`; `devOptional` counts as shipped |
+| `pnpm-lock.yaml` versions 5 and 6 | `dev: true`; version 9 has none |
+| `composer.lock` | `packages-dev` |
+| `Pipfile.lock` | `develop` |
+| `poetry.lock` | no group but `dev`; category `dev` where there are no groups |
+
+`yarn.lock`, `uv.lock`, `Cargo.lock`, `go.mod`, `Gemfile.lock` and requirements files have no
+mark that ahto reads: all their packages count as shipped. A path or a file name is never a mark.
+
+The project file beside the lock file decides over a mark: a package that `package.json`,
+`pyproject.toml`, `Pipfile` or `composer.json` names as shipped, or pnpm's own list of
+dependencies, is shipped. So is a package whose mark cannot be read. What a shipped package needs
+in turn is taken from the lock file's marks, which the package manager writes.
+
+- A package (ecosystem, name, version) used both ways, in one lock file or several, is shipped.
+- A known-exploited finding (KEV) and a malicious package (`MAL-` id) count in full.
+- The findings stay in the default list, marked `development`. The total, the severities, `kev`,
+  `fixable` and the facets do not hold them; `development` and `development_by_severity` do.
+  A package's `development_findings` is its part of `findings`.
+
+## Rust: notices and the project's own ignore list
+
+Two kinds of dependency finding are set aside as well: listed with `findings --aside`, counted
+in `posture` and in the reason of the check, not graded.
+
+**Informational advisories.** RustSec marks some records `unmaintained`, `unsound` or `notice`.
+Such a finding has that word as its `aside` value. A record of another database for the same
+flaw (a GHSA alias) rated low or not rated follows the notice. The finding stays counted when
+such a record is rated moderate or higher, when only that record matches the version, or when
+the advisory is on the KEV list.
+
+**Accepted by the project** (`aside` is `accepted_by_project`). The list your own tools use,
+read at the commit asked about. The reason names the file, the line and the comment or `reason`
+written there.
+
+| Source | Applies to |
+|---|---|
+| `.cargo/audit.toml`, `[advisories] ignore` | the `Cargo.lock` beside the `.cargo` folder |
+| `deny.toml`, `[advisories] ignore` | the `Cargo.lock` in the same folder |
+| a script like agave's `ci/do-audit.sh`, line for line | the lock files each arm of its `case` names |
+
+Prefer `.cargo/audit.toml`: `cargo audit` reads it too. A script is not run or interpreted. One
+form is known, with lists of `--ignore` and a loop over the lock files, and only names of
+variables, ids, arms and comments may differ from it. Any other script or CI file that passes
+`--ignore` to `cargo audit` applies nothing, and `posture` warns with the file and its ids. Such
+files are looked for under `ci`, `scripts`, `.github`, `.ci`, `.circleci` and `.buildkite`, as
+`*.sh` at the root, and in the root `Makefile`, `justfile` and `.gitlab-ci.yml`.
+
+- A package in several lock files is set aside only when all of them are covered.
+- A known fix does not bring the finding back (an `accepted` record of
+  `.ahto/security.vex.yaml` does lapse). An advisory on the KEV list is never set aside.
+- A `deny.toml` entry with `allow`, or with a date `expiry` that is past or not a date, is not
+  applied.
+- The status reason and the posture check say how many of each severity were accepted, also
+  when nothing else is left to count: "6 accepted by the project's own list (4 medium, 2 not
+  rated), listed, not counted".
+- An accepted finding rated `high` or `critical` is also in the default list, on the API, in the
+  stream, the CLI and the web app, marked `accepted_by_project` with the reason, because a
+  project can lower its own count by adding a line to its list. It is in no count: not the
+  total, the severities, `kev`, `fixable` or the other counts beside the list, and not the status
+  (the same rule as for dangerous calls, ADR 0072). A medium, low or unrated one is only in
+  `findings --aside`.
+- A broken file or one over 1 MiB or 10,000 entries is a warning; the analysis goes on.
+- `~/.cargo/audit.toml` is not part of the repository and is not read.
+
+After an upgrade, `ahto serve` reads the kept feed copies once more to fill in which records are
+informational. Elsewhere the next `ahto security sync`, scheduled or not, does it, also when no
+feed has changed.
 
 ## Recording why a finding does not apply
 

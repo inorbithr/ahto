@@ -1,0 +1,127 @@
+{
+  "artifact": "art-6fb74a9e2ef7bd03d3cf",
+  "edges": [
+    {
+      "from": "t",
+      "label": "all ended",
+      "state": "changed",
+      "style": "event",
+      "to": "s"
+    },
+    {
+      "from": "s",
+      "label": "asks",
+      "style": "call",
+      "to": "p"
+    },
+    {
+      "from": "s",
+      "label": "done, merged",
+      "style": "flow",
+      "to": "a"
+    },
+    {
+      "from": "s",
+      "label": "done, none there",
+      "state": "new",
+      "style": "flow",
+      "to": "n"
+    },
+    {
+      "from": "s",
+      "label": "not merged",
+      "state": "changed",
+      "style": "flow",
+      "to": "b"
+    },
+    {
+      "from": "s",
+      "label": "all dropped",
+      "state": "changed",
+      "style": "flow",
+      "to": "c"
+    }
+  ],
+  "height": 436,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "title, body, evidence and reason stay here",
+      "h": 80,
+      "id": "t",
+      "kind": "db",
+      "name": "Tasks of one issue",
+      "w": 220,
+      "x": 20,
+      "y": 180
+    },
+    {
+      "detail": "waits while one of them is open",
+      "h": 80,
+      "id": "s",
+      "kind": "gateway",
+      "name": "Issue sync",
+      "state": "changed",
+      "w": 210,
+      "x": 340,
+      "y": 180
+    },
+    {
+      "detail": "merged? note there already?",
+      "h": 70,
+      "id": "p",
+      "kind": "web",
+      "name": "Issue and pull request",
+      "state": "changed",
+      "w": 210,
+      "x": 340,
+      "y": 350
+    },
+    {
+      "detail": "Done with #N.",
+      "h": 70,
+      "id": "a",
+      "kind": "web",
+      "name": "Closed as completed",
+      "w": 240,
+      "x": 670,
+      "y": 20
+    },
+    {
+      "detail": "The work on this is finished.",
+      "h": 70,
+      "id": "n",
+      "kind": "web",
+      "name": "Open, with one note",
+      "state": "new",
+      "w": 240,
+      "x": 670,
+      "y": 130
+    },
+    {
+      "detail": "the pull request speaks",
+      "h": 70,
+      "id": "b",
+      "kind": "web",
+      "name": "Left alone",
+      "state": "changed",
+      "w": 240,
+      "x": 670,
+      "y": 240
+    },
+    {
+      "detail": "one fixed sentence",
+      "h": 70,
+      "id": "c",
+      "kind": "web",
+      "name": "Closed as not planned",
+      "state": "changed",
+      "w": 240,
+      "x": 670,
+      "y": 350
+    }
+  ],
+  "text": "Tasks of one issue (title, body, evidence and reason stay here)\nIssue sync (waits while one of them is open) (changed)\nIssue and pull request (merged? note there already?) (changed)\nClosed as completed (Done with #N.)\nOpen, with one note (The work on this is finished.) (new)\nLeft alone (the pull request speaks) (changed)\nClosed as not planned (one fixed sentence) (changed)\nTasks of one issue → Issue sync: all ended (changed)\nIssue sync → Issue and pull request: asks\nIssue sync → Closed as completed: done, merged\nIssue sync → Open, with one note: done, none there (new)\nIssue sync → Left alone: not merged (changed)\nIssue sync → Closed as not planned: all dropped (changed)",
+  "title": "The last task ends, its linked issue follows",
+  "width": 926
+}

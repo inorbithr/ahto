@@ -8,7 +8,7 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are fifteen backends, all inside the process, and 184 rpcs (`/readyz`
+With no configuration there are fifteen backends, all inside the process, and 186 rpcs (`/readyz`
 lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
 and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
 [sign-in](identity.md) on adds a sixteenth backend, the identity service (`cli/settings.go`). The
@@ -330,7 +330,7 @@ message; a `permission_denied` with no reason, such as a read refused to a membe
 
 `GetInfo` also says which build answers: `channel`, `installed_by`, `build_origin`, `signer`, `api_level` and `capabilities` (the same values as `ahto version -o json`, with the range rule a client applies: [commands](commands.md#ahto-version)).
 
-`api_level` is one integer, 1 today, raised by one only when behavior a client can see changes (a field removed or re-meant, a call changed); a new call, field or capability never raises it. `capabilities` is sorted and says what this gateway has on: the names the binary registers (`version-fields`, `upgrade`) and what its settings switch on, read when the gateway starts: `identity` (sign-in is served), `identity.sign_in.google` and `identity.sign_in.github` (that provider can sign people in now: its secret is mounted and the network's rules enable it; read on every call), `p2p.phone` (`p2p.phone.enabled` with `p2p.enabled`), `p2p.phone.agents` and `p2p.phone.terminals` (their own switches). A client uses a feature only when its name is in the list and ignores names it does not know. The rule is ADR 0082.
+`api_level` is one integer, 1 today, raised by one only when behavior a client can see changes (a field removed or re-meant, a call changed); a new call, field or capability never raises it. `capabilities` is sorted and says what this gateway has on: the names the binary registers (`version-fields`, `upgrade`) and what its settings switch on, as it is at the call: `identity` (sign-in is served), `identity.sign_in.google` and `identity.sign_in.github` (that provider can sign people in now: its secret is mounted and the network's rules enable it; read on every call), `p2p.phone` (`p2p.phone.enabled` with `p2p.enabled`), `p2p.phone.agents` and `p2p.phone.terminals` (their own switches), `p2p.phone.may_type` (with the terminals: a shared tab may say whether the phone can type into it). A client uses a feature only when its name is in the list and ignores names it does not know. The rule is ADR 0082.
 
 `GetInfo.keeps_request_record` is true when the gateway keeps its idempotency record on disk (see "Idempotency keys"), so a client may send a keyed write again after a lost connection.
 
@@ -342,7 +342,10 @@ the same condition the write check uses (`Gateway.WritesNeedToken`).
 `GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
 (`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
 It reads `syntax_nodes` when the parse stage stored the blob's nodes (`stored` is true),
-else parses the file now; the two answers are the same node for node. A file with syntax
+else parses the file now; the two answers are the same node for node. A file over
+`lake.parse.max_bytes`, or with more than 300,000 nodes, is refused with `FailedPrecondition`. The gateway reads or parses one tree
+at a time and keeps trees that are not large; a call that gets no turn in 30 seconds is
+answered `ResourceExhausted`. A file with syntax
 errors still has a tree, with `status` `syntax_error` and the first error.
 
 The bytes of a file are not in `GetFile`; its `raw_url` points at the raw surface:
@@ -571,7 +574,8 @@ siblings by a drop on another card or by Alt+Up and Alt+Down; each calls `MoveTa
 **History.** Every write is an op in an append-only log: its `op_id` is the SHA-256 of its
 fields, and with p2p on and its key there, `sig` is the node's ed25519 signature. `Import`
 refuses an export with a changed op, adds only the ops the store lacks, and works the tree out
-again, so importing twice adds nothing.
+again, so importing twice adds nothing. An import does not prove who wrote an entry: import only
+files you trust.
 
 ```sh
 curl -X POST 127.0.0.1:8080/v1/tasks -d '{"title":"ahto","state":"STATE_READY"}'
@@ -622,11 +626,13 @@ protocol:
       timeout: 30s
 
   rpcs:                         # every surface; a denied rpc does not exist anywhere
+    # File text comes from source GetFile (with /raw and explain_symbol's section=code, which
+    # are refused with it), GetSyntax and Search.
     allow: ["base.*", "orders.*"]
     deny: ["orders.OrderService.Purge"]
 
   streams:                      # how much of a stream MCP, JSON-RPC and GraphQL collect
-    max_items: 100
+    max_items: 100              # and at most 32 MB, for all calls of a batch together; GraphQL 8 MB, 50 calls
     timeout: 10s
 
   surfaces:                     # turn one off, or move it

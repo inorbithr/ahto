@@ -8,3 +8,6 @@ var treeSitterLanguages []string
 func treeSitterParser(string) string { return "" }
 
 func treeSitter(string, []byte, Options) *Result { return nil }
+
+// GivesBack is false: there is no C memory to give back.
+func GivesBack() bool { return false }

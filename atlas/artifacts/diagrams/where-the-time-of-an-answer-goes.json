@@ -1,0 +1,114 @@
+{
+  "artifact": "art-531c045432032100e8e1",
+  "focus": [],
+  "groups": [
+    {
+      "first": 1,
+      "label": "Between two questions",
+      "last": 2
+    },
+    {
+      "first": 3,
+      "label": "One question",
+      "last": 10
+    }
+  ],
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "queue",
+      "id": "crawl",
+      "label": "Crawl"
+    },
+    {
+      "icon": "agent",
+      "id": "agent",
+      "label": "Agent"
+    },
+    {
+      "icon": "gateway",
+      "id": "gw",
+      "label": "Gateway"
+    },
+    {
+      "icon": "db",
+      "id": "kept",
+      "label": "Kept answers"
+    },
+    {
+      "icon": "db",
+      "id": "idx",
+      "label": "Name index (memory)"
+    },
+    {
+      "icon": "db",
+      "id": "duck",
+      "label": "DuckDB"
+    },
+    {
+      "icon": "file",
+      "id": "files",
+      "label": "Lake files"
+    }
+  ],
+  "steps": [
+    {
+      "from": "crawl",
+      "text": "a new snapshot",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "changed",
+      "text": "the index is carried over; before, built again in 9 s",
+      "to": "idx"
+    },
+    {
+      "from": "agent",
+      "text": "asks over HTTP, 2 to 4 ms",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "text": "asked before at this snapshot? then 0 ms",
+      "to": "kept"
+    },
+    {
+      "from": "gw",
+      "text": "which files hold the name? under 1 ms",
+      "to": "idx"
+    },
+    {
+      "from": "gw",
+      "mark": "changed",
+      "text": "definition, callers, tests: rules of a language only for its own definitions",
+      "to": "duck"
+    },
+    {
+      "from": "duck",
+      "mark": "changed",
+      "text": "small files are merged from 16 on; large ones stay",
+      "to": "files"
+    },
+    {
+      "from": "gw",
+      "mark": "changed",
+      "text": "security: fix commits from a kept list",
+      "to": "duck"
+    },
+    {
+      "from": "gw",
+      "mark": "changed",
+      "text": "history, owners, co-changes: only when asked",
+      "to": "duck"
+    },
+    {
+      "from": "gw",
+      "reply": true,
+      "text": "default answer: 69 and 77 ms, before 150 and 151",
+      "to": "agent"
+    }
+  ],
+  "text": "1. Crawl → Gateway: a new snapshot\n2. Gateway → Name index (memory): the index is carried over; before, built again in 9 s (changed)\n3. Agent → Gateway: asks over HTTP, 2 to 4 ms\n4. Gateway → Kept answers: asked before at this snapshot? then 0 ms\n5. Gateway → Name index (memory): which files hold the name? under 1 ms\n6. Gateway → DuckDB: definition, callers, tests: rules of a language only for its own definitions (changed)\n7. DuckDB → Lake files: small files are merged from 16 on; large ones stay (changed)\n8. Gateway → DuckDB: security: fix commits from a kept list (changed)\n9. Gateway → DuckDB: history, owners, co-changes: only when asked (changed)\n10. Gateway → Agent (reply): default answer: 69 and 77 ms, before 150 and 151\n1–2: Between two questions\n3–10: One question",
+  "title": "One explain_symbol question: what cost time, and what changed"
+}

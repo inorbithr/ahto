@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,7 +23,9 @@ import (
 type IssueForge interface {
 	GetIssue(ctx context.Context, repo string, n int64) (*forge.Issue, error)
 	CommentIssue(ctx context.Context, repo string, n int64, text string) error
-	CloseIssueNotPlanned(ctx context.Context, repo string, n int64) error
+	Commented(ctx context.Context, repo string, n int64, text string) (bool, error)
+	CloseIssue(ctx context.Context, repo string, n int64, completed bool) error
+	PullStates(ctx context.Context, owner, repo string, list bool, numbers []int, now time.Time) (forge.PullList, error)
 	CreateIssue(ctx context.Context, repo string, in forge.NewIssue) (int64, string, error)
 	FindIssue(ctx context.Context, repo, marker, term string, since time.Time) (int64, string, error)
 }
@@ -165,19 +168,29 @@ func (y *IssueSync) one(ctx context.Context, r *row) (wrote int, err error) {
 		if err != nil {
 			return wrote, err
 		}
-		w, err := y.mirror(ctx, t, last, repo, n, is)
-		if w {
+		if is.State == "open" && slices.Contains(closedStates, t.State) {
+			open, done, err := y.st.othersOnIssue(ctx, t.ID, r.Issue)
+			if err != nil {
+				return wrote, err
+			}
+			if open {
+				break // the issue is about their work too: this op waits until the last of them ends
+			}
+			if len(done) > 0 && t.State == "dropped" || !namesPull(repo, t.PR) && slices.ContainsFunc(done, func(pr string) bool { return namesPull(repo, pr) }) {
+				cur.MirroredOp = last.ID // the one that is done, or that names a pull request there, speaks for the issue
+				break
+			}
+		}
+		state, err := y.mirror(ctx, t, last, repo, n, is)
+		if state != "" {
 			wrote++
 		}
 		if err != nil {
 			return wrote, err
 		}
-		if t.State == "dropped" && is.State == "open" {
-			cur.State = "closed_not_planned"
+		if state != "" {
+			cur.State = state
 		}
-		cur.MirroredOp = last.ID
-	}
-	if last != nil && cur.MirroredOp == "" {
 		cur.MirroredOp = last.ID
 	}
 	return wrote, nil
@@ -280,33 +293,84 @@ func refusedAs(err error) error {
 	return err
 }
 
+// noteFinished is all an issue reads about a task done without a pull request.
+const noteFinished = "The work on this is finished."
+
 // mirror is the task-to-issue half (RFC 0046 D3, rows 6 to 8): a task a person dropped
-// closes its open issue as not planned, with the reason as a comment; a task a person set
-// done with evidence adds one comment and leaves the issue open. It says whether it wrote.
-func (y *IssueSync) mirror(ctx context.Context, t *row, last *op, repo string, n int64, is *forge.Issue) (bool, error) {
+// closes its open issue as not planned, a task a person set done with a merged pull request
+// of the issue's repository closes it as completed, and one done without a pull request
+// there leaves it open with one note. An issue may be public and a task's words are not
+// written for it, so no reason, evidence, title or body goes out: only a fixed sentence and
+// the pull request's number. It answers the issue's state after what it wrote, "" for nothing.
+func (y *IssueSync) mirror(ctx context.Context, t *row, last *op, repo string, n int64, is *forge.Issue) (string, error) {
 	if is.State != "open" {
-		return false, nil
+		return "", nil
 	}
-	marker := fmt.Sprintf("<!-- ahto-task:%s op:%s -->", t.ID, last.ID) // a different marker from the issue's own: it names the op
-	var b body
-	_ = jsonUnmarshal(last.Body, &b)
+	var text, state string
 	switch t.State {
 	case "dropped":
-		if err := y.forge.CommentIssue(ctx, repo, n, "Dropped in the task tree: "+b.Reason+"\n\n"+marker); err != nil {
-			return false, err
-		}
-		return true, y.forge.CloseIssueNotPlanned(ctx, repo, n)
+		text, state = "Dropped in the task tree: this is not planned any more.", "closed_not_planned"
 	case "done":
-		ev := append(append([]string(nil), t.Evidence...), b.AddEvidence...)
-		if t.PR != "" {
-			ev = append(ev, t.PR)
+		pull, err := y.mergedPull(ctx, repo, t.PR, is)
+		if err != nil {
+			return "", err
 		}
-		if len(ev) == 0 {
-			return false, nil
+		if pull == 0 {
+			return y.sayFinished(ctx, t, last, repo, n, is)
 		}
-		return true, y.forge.CommentIssue(ctx, repo, n, "Done in the task tree. Evidence:\n\n- "+strings.Join(ev, "\n- ")+"\n\n"+marker)
+		text, state = fmt.Sprintf("Done with #%d.", pull), "closed_completed"
+	default:
+		return "", nil
 	}
-	return false, nil
+	// Closed first: a try after an error finds it closed and writes nothing. The other way
+	// round, a close that keeps failing would leave a comment at every pass.
+	if err := y.forge.CloseIssue(ctx, repo, n, t.State == "done"); err != nil {
+		return "", err
+	}
+	return state, y.forge.CommentIssue(ctx, repo, n, text+opMarker(t, last))
+}
+
+// sayFinished says once on an issue that the work is finished and leaves it open: closing it
+// is a person's word. It says nothing while a pull request of the issue's repository is not
+// merged. The issue itself tells whether the note is there, so another gateway, another task
+// of the issue and a try after an error write no second one.
+func (y *IssueSync) sayFinished(ctx context.Context, t *row, last *op, repo string, n int64, is *forge.Issue) (string, error) {
+	if namesPull(repo, t.PR) || openPull(is) != "" {
+		return "", nil
+	}
+	if there, err := y.forge.Commented(ctx, repo, n, noteFinished+"\n\n"+opMarkerStart); err != nil || there {
+		return "", err
+	}
+	return "open", y.forge.CommentIssue(ctx, repo, n, noteFinished+opMarker(t, last))
+}
+
+// opMarkerStart begins the marker of a comment of the sync.
+const opMarkerStart = "<!-- ahto-task:"
+
+// opMarker ends a comment of the sync, hidden: the task and the op it came from. issueMarker,
+// the issue's own, names no op.
+func opMarker(t *row, o *op) string {
+	return fmt.Sprintf("\n\n%s%s op:%s -->", opMarkerStart, t.ID, o.ID)
+}
+
+// mergedPull is the number of the pull request url when it is one of repo and merged, else 0.
+// It asks the forge only when the issue's own timeline does not say.
+func (y *IssueSync) mergedPull(ctx context.Context, repo, url string, is *forge.Issue) (int, error) {
+	n, ok := forge.PullNumber(repo, url)
+	if !ok {
+		return 0, nil
+	}
+	for _, p := range is.Pulls {
+		if p.Number == int64(n) && p.State == forge.PullMerged {
+			return n, nil
+		}
+	}
+	owner, name, _ := forge.GitHubRepo(repo)
+	l, err := y.forge.PullStates(ctx, owner, name, false, []int{n}, time.Now())
+	if err != nil || l.Pulls[n].State != forge.PullMerged {
+		return 0, err
+	}
+	return n, nil
 }
 
 // sanitize is the words that may be stored and shown for an error: only what forge's
@@ -330,6 +394,35 @@ func (st *Store) lastStateOp(ctx context.Context, id string) (*op, error) {
 		return nil, err
 	}
 	return o, nil
+}
+
+// othersOnIssue looks at the other tasks linked to the same issue: whether one is still open,
+// and the pull request ("" for none) of each that is done.
+func (st *Store) othersOnIssue(ctx context.Context, id, issue string) (open bool, done []string, err error) {
+	rows, err := st.db.QueryContext(ctx, `SELECT state, pr FROM tasks WHERE issue = ? AND id <> ? AND NOT deleted`, issue, id)
+	if err != nil {
+		return false, nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var state, pr string
+		if err := rows.Scan(&state, &pr); err != nil {
+			return false, nil, err
+		}
+		if !slices.Contains(closedStates, state) {
+			return true, nil, nil
+		}
+		if state == "done" {
+			done = append(done, pr)
+		}
+	}
+	return false, done, rows.Err()
+}
+
+// namesPull is whether url is a pull request of repo.
+func namesPull(repo, url string) bool {
+	_, ok := forge.PullNumber(repo, url)
+	return ok
 }
 
 // RepoResolver names the identity key (host/owner/repo) of the repository a task's

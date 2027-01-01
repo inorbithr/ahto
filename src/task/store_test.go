@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -16,12 +18,83 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/ulid"
 )
 
+// schemaFile is a store file with the schema and nothing in it: no peer id yet, which Open writes.
+var schemaFile = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "ahto-task-schema")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "tasks.duckdb")
+	db, _, err := duckdb.OpenStore(context.Background(), duckdb.StoreFile{Name: "task", Migrations: "tasks", Key: "tasks.path", Path: path})
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Close(); err != nil { // writes everything into the one file
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
+
+// newPath is the path of a new store whose file has the schema already. Making it runs every
+// migration, each one waits for the disk, and most tests need one store or more.
+func newPath(t testing.TB) string {
+	t.Helper()
+	b, err := schemaFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "tasks.duckdb")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A store from a copy is the one Open makes from nothing, and two copies are two nodes.
+func TestNewPathIsANewStore(t *testing.T) {
+	t.Parallel()
+	open := func(path string) (peer string, schema []string) {
+		st, err := Open(t.Context(), Settings{Path: path}, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = st.Close() }()
+		rows, err := st.db.QueryContext(t.Context(), `SELECT sql FROM duckdb_tables() UNION ALL SELECT sql FROM duckdb_indexes() ORDER BY 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			schema = append(schema, s)
+		}
+		if err := rows.Err(); err != nil || len(schema) == 0 {
+			t.Fatalf("%d tables: %v", len(schema), err)
+		}
+		return st.PeerID(), schema
+	}
+	made, want := open(filepath.Join(t.TempDir(), "made.duckdb"))
+	one, got := open(newPath(t))
+	two, _ := open(newPath(t))
+	if !slices.Equal(got, want) {
+		t.Errorf("a copy's schema is not the one Open makes:\n%q\n%q", got, want)
+	}
+	if one == two || one == made {
+		t.Errorf("the stores have the peer ids %q, %q and %q", made, one, two)
+	}
+}
+
 func openStore(t testing.TB) *Store {
 	t.Helper()
-	st, err := Open(t.Context(), Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, Options{})
+	st, err := Open(t.Context(), Settings{Path: newPath(t)}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +160,7 @@ func lastBody(t *testing.T, st *Store, id string) body {
 
 // TestGuards walks every state rule: refused with its name, then forced, the force kept in the op.
 func TestGuards(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	project := add(t, st, "", "project")
@@ -184,6 +258,7 @@ func TestGuards(t *testing.T) {
 
 // TestCycles refuses a move into the task's own subtree and a dependency loop.
 func TestCycles(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	a := add(t, st, "", "a")
@@ -229,6 +304,7 @@ func TestCycles(t *testing.T) {
 
 // TestConcurrentCAS lets many writers race on one version: one wins, the rest see the task as it is.
 func TestConcurrentCAS(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	task := add(t, st, "", "contested")
@@ -393,6 +469,7 @@ func TestLargeTree(t *testing.T) {
 
 // TestExportImport moves a whole tree to an empty store and back.
 func TestExportImport(t *testing.T) {
+	t.Parallel()
 	src := openStore(t)
 	ctx := t.Context()
 	p := add(t, src, "", "project", func(r *taskv1.AddTaskRequest) { r.Labels = []string{"x"} })
@@ -541,6 +618,7 @@ func ids(ts []*taskv1.Task) []string {
 
 // TestServer answers UNAVAILABLE without a store and PERMISSION_DENIED in public mode.
 func TestServer(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	down := NewServer(nil, errors.New("held by another process"))
 	if _, err := down.ListTasks(ctx, &taskv1.ListTasksRequest{}); status.Code(err) != codes.Unavailable {
@@ -561,6 +639,7 @@ func TestServer(t *testing.T) {
 
 // A plan miss carries its hours, and an answer over no open task says so in its hint.
 func TestMissHoursAndAllDoneHint(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	ctx := t.Context()
 	root := add(t, st, "", "project").GetId()

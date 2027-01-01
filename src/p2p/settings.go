@@ -99,7 +99,14 @@ type Phone struct {
 	// line of text) reach the terminal app, which verifies and decides (RFC 0052, "The phone may start
 	// work on the Mac"). It is the gateway's second lock: the app has its own switch. Default off.
 	Requests bool `yaml:"requests"`
+	// Views lets the terminal app offer discussions and tasks to the paired phones it names
+	// (PublishViews, PushViewPart; RFC 0074). Default on, unlike the other switches: by itself it
+	// sends nothing, and the app's list of phones is the switch a person uses. False forbids it.
+	Views *bool `yaml:"views"`
 }
+
+// ViewsOn is whether views may be served: yes, when the setting says nothing.
+func (p Phone) ViewsOn() bool { return p.Views == nil || *p.Views }
 
 // AttestMode is the effective App Attest mode: the setting, warn when empty.
 func (p Phone) AttestMode() string {
@@ -110,9 +117,9 @@ func (p Phone) AttestMode() string {
 }
 
 // Capabilities names the phone link switches that are on, for GetInfo: "p2p.phone" when
-// the link is served, with "p2p.phone.agents" and "p2p.phone.terminals" for its two
-// sub-switches. Nothing while p2p itself is off (validation already refuses a sub-switch
-// without its parent, so the parents are checked here only to stay honest on unvalidated settings).
+// the link is served, with "p2p.phone.agents", "p2p.phone.terminals" and "p2p.phone.views" for
+// its sub-switches, and "p2p.phone.may_type" with the terminals. Nothing while p2p itself or the link is off: a sub-switch may stay on then
+// and does nothing.
 func (s Settings) Capabilities() []string {
 	if !s.Enabled || !s.Phone.Enabled {
 		return nil
@@ -122,7 +129,11 @@ func (s Settings) Capabilities() []string {
 		out = append(out, "p2p.phone.agents")
 	}
 	if s.Phone.Terminals {
-		out = append(out, "p2p.phone.terminals")
+		// may_type: PublishShares takes PhoneTerminal.may_type, which an older gateway refuses.
+		out = append(out, "p2p.phone.terminals", "p2p.phone.may_type")
+	}
+	if s.Phone.ViewsOn() {
+		out = append(out, "p2p.phone.views")
 	}
 	return out
 }
@@ -379,6 +390,7 @@ func (s *Settings) SetDefaults() {
 		}
 	}
 	on(&s.DHT)
+	on(&s.Phone.Views)
 	on(&s.NAT.PortMap)
 	on(&s.NAT.AutoNAT)
 	on(&s.NAT.HolePunching)
@@ -652,36 +664,17 @@ func (s Settings) Validate() error {
 	} else if s.NAT.RelayService == RelayOff {
 		bad("nat.relay_limits", "member_session sizes the relay hop; set nat.relay_service")
 	}
-	if s.Phone.Enabled && !s.Enabled {
-		bad("phone.enabled", "needs p2p.enabled: true")
-	}
-	if s.Phone.Agents && !s.Phone.Enabled {
-		bad("phone.agents", "needs p2p.phone.enabled: true")
-	}
+	// The other phone settings may stay on while the link, or networking, is off: they do nothing
+	// then, and hold again when it goes on.
 	switch s.Phone.Attest {
 	case "", AttestOff, AttestWarn, AttestRequire:
 	default:
 		bad("phone.attest", "is off, warn or require")
 	}
-	if s.Phone.Attest != "" && !s.Phone.Enabled {
-		bad("phone.attest", "needs p2p.phone.enabled: true")
-	}
-	if s.Phone.AttestAppID != "" && !s.Phone.Enabled {
-		bad("phone.attest_app_id", "needs p2p.phone.enabled: true")
-	}
 	if s.Phone.Enabled {
 		if err := attestRootsError(s.Phone.AttestAppID, s.Phone.AttestMode(), appleAppAttestRootPEM); err != nil {
 			bad("phone.attest_app_id", "%s", err)
 		}
-	}
-	if s.Phone.Push.Enabled && !s.Phone.Enabled {
-		bad("phone.push.enabled", "needs p2p.phone.enabled: true")
-	}
-	if s.Phone.Terminals && !s.Phone.Enabled {
-		bad("phone.terminals", "needs p2p.phone.enabled: true")
-	}
-	if s.Phone.Requests && !s.Phone.Enabled {
-		bad("phone.requests", "needs p2p.phone.enabled: true")
 	}
 	if s.Enabled && s.Dir == "" {
 		bad("dir", "not set and no home directory to default to")

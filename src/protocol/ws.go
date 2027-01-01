@@ -66,7 +66,7 @@ func (g *Gateway) wsHandler() http.Handler {
 		// The guard already checked Host and Origin, or allow_remote turned that off.
 		// permessage-deflate when the client offers it: Arrow frames of the time-lapse are
 		// large. No context takeover keeps the memory per connection small.
-		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true, CompressionMode: websocket.CompressionNoContextTakeover})
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"ahto"}, InsecureSkipVerify: true, CompressionMode: websocket.CompressionNoContextTakeover})
 		if err != nil {
 			return // Accept answered
 		}

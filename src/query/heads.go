@@ -42,15 +42,21 @@ var headWalkColumns = []column{{"tree_oid", "VARCHAR"}, {"path", "VARCHAR"}, {"m
 
 // treeCall is a call of head_files or head_tree with a literal repository (commitsCall says
 // why the bracket follows the quote); the first group says which of the two.
-var treeCall = regexp.MustCompile(`(?i)\bhead_(files|tree)"?` + gap + `\(` + gap + `'([^']*)'` + gap + `\)`)
+var treeCall = regexp.MustCompile(`(?i)\bhead_(files|tree)"?` + gap + `\(` + gap + literal + gap + `\)`)
 
 // gap is what SQL lets stand between two words of a call: blanks and comments.
 const gap = `(?:\s|/\*(?s:.*?)\*/|--[^\n]*\n)*`
 
+// literal is a string of SQL; the group is its text, with a quote in it still doubled (plain).
+const literal = `'((?:[^']|'')*)'`
+
+// plain is the text of a literal.
+func plain(s string) string { return strings.ReplaceAll(s, "''", "'") }
+
 // otherCalls is whether q holds the macro name more often than the literal calls found in
 // it: a call with something else for an argument, or one written in a way the pattern does
 // not know. It then needs every repository, as a call that is missed answers no rows and no
-// error. A name in a string or a comment counts too, which only costs time.
+// error. A name in a comment counts too, which only costs time; q has none in a string (unquoted).
 func otherCalls(q, name string, literal int) bool {
 	return strings.Count(strings.ToLower(q), name) > literal
 }
@@ -114,9 +120,9 @@ func (e *Engine) texts(ctx context.Context, q string) ([]string, error) {
 func (e *Engine) headWalk(ctx context.Context, q string) error {
 	var args, files []string
 	for _, s := range treeCall.FindAllStringSubmatch(q, -1) {
-		args = append(args, s[2])
+		args = append(args, plain(s[2]))
 		if strings.EqualFold(s[1], "files") {
-			files = append(files, s[2])
+			files = append(files, plain(s[2]))
 		}
 	}
 	if err := e.repoArgs(ctx, args...); err != nil {
@@ -184,7 +190,7 @@ func (e *Engine) headWalk(ctx context.Context, q string) error {
 // commitsCall is a call of commits_of with a literal repository, and a literal mode when
 // it has one. The closing quote must be followed by the end of the argument list, so
 // 'a' || x and 'a' || 'b' are not the literal 'a'.
-var commitsCall = regexp.MustCompile(`(?i)\bcommits_of"?` + gap + `\(` + gap + `'([^']*)'` + gap + `(,` + gap + `'([^']*)'` + gap + `)?\)`)
+var commitsCall = regexp.MustCompile(`(?i)\bcommits_of"?` + gap + `\(` + gap + literal + gap + `(,` + gap + literal + gap + `)?\)`)
 
 // revArg is a commits_of(repo, rev) call whose rev is not 'head': a commit id, a branch,
 // a tag or HEAD, as Repo.At takes one.
@@ -204,11 +210,11 @@ func repoArgs(q string) (heads, names []string, revs []revArg, every bool) {
 	for _, s := range m {
 		switch {
 		case s[2] == "":
-			names = append(names, s[1])
+			names = append(names, plain(s[1]))
 		case s[3] == "head":
-			heads = append(heads, s[1])
+			heads = append(heads, plain(s[1]))
 		default:
-			revs = append(revs, revArg{repo: s[1], rev: s[3]})
+			revs = append(revs, revArg{repo: plain(s[1]), rev: plain(s[3])})
 		}
 	}
 	if otherCalls(q, "commits_of", len(m)) && strings.Contains(strings.ToLower(q), "'head'") {

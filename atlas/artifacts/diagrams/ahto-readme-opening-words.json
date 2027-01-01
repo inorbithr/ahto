@@ -1,0 +1,121 @@
+{
+  "artifact": "art-eddd73bce3eeebe0329a",
+  "edges": [
+    {
+      "from": "open",
+      "label": "one call",
+      "style": "call",
+      "to": "call"
+    },
+    {
+      "from": "call",
+      "label": "answers",
+      "style": "data",
+      "to": "who"
+    },
+    {
+      "from": "call",
+      "label": "answers",
+      "style": "data",
+      "to": "why"
+    },
+    {
+      "from": "call",
+      "label": "answers",
+      "style": "data",
+      "to": "test"
+    },
+    {
+      "from": "call",
+      "label": "a second call goes further",
+      "style": "flow",
+      "to": "rel"
+    },
+    {
+      "from": "open",
+      "label": "same words",
+      "state": "asked",
+      "style": "flow",
+      "to": "desc"
+    }
+  ],
+  "height": 366,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "One call tells it who uses a function, who wrote it and why, which tests to run",
+      "h": 90,
+      "id": "open",
+      "kind": "file",
+      "name": "README opening",
+      "state": "changed",
+      "w": 260,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "the one call",
+      "h": 90,
+      "id": "call",
+      "kind": "gateway",
+      "name": "explain_symbol",
+      "w": 180,
+      "x": 360,
+      "y": 120
+    },
+    {
+      "detail": "who uses it",
+      "h": 56,
+      "id": "who",
+      "kind": "db",
+      "name": "caller rows",
+      "w": 200,
+      "x": 620,
+      "y": 20
+    },
+    {
+      "detail": "who wrote it, the commit's reason",
+      "h": 56,
+      "id": "why",
+      "kind": "db",
+      "name": "history and owner rows",
+      "w": 200,
+      "x": 620,
+      "y": 100
+    },
+    {
+      "detail": "tests that use it directly",
+      "h": 56,
+      "id": "test",
+      "kind": "test",
+      "name": "test rows",
+      "w": 200,
+      "x": 620,
+      "y": 180
+    },
+    {
+      "detail": "tests that reach it over other functions, and the command",
+      "h": 70,
+      "id": "rel",
+      "kind": "test",
+      "name": "relevant_tests",
+      "w": 260,
+      "x": 360,
+      "y": 280
+    },
+    {
+      "detail": "changes after the merge",
+      "h": 70,
+      "id": "desc",
+      "kind": "web",
+      "name": "GitHub description",
+      "state": "asked",
+      "w": 260,
+      "x": 20,
+      "y": 280
+    }
+  ],
+  "text": "README opening (One call tells it who uses a function, who wrote it and why, which tests to run) (changed)\nexplain_symbol (the one call)\ncaller rows (who uses it)\nhistory and owner rows (who wrote it, the commit's reason)\ntest rows (tests that use it directly)\nrelevant_tests (tests that reach it over other functions, and the command)\nGitHub description (changes after the merge) (asked)\nREADME opening → explain_symbol: one call\nexplain_symbol → caller rows: answers\nexplain_symbol → history and owner rows: answers\nexplain_symbol → test rows: answers\nexplain_symbol → relevant_tests: a second call goes further\nREADME opening → GitHub description: same words (asked)",
+  "title": "The README's opening and what answers it",
+  "width": 836
+}

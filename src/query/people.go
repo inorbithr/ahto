@@ -63,6 +63,9 @@ func (r *Repo) mailmap(ctx context.Context) (*git.Mailmap, error) {
 	return mm, nil
 }
 
+// maxMailmap is the largest .mailmap that is read. The one of the Linux kernel has 0.1 MB.
+const maxMailmap = 4 << 20
+
 func (r *Repo) readMailmap(ctx context.Context) (*git.Mailmap, error) {
 	head, err := r.Head(ctx, "commit")
 	if err != nil {
@@ -79,9 +82,12 @@ func (r *Repo) readMailmap(ctx context.Context) (*git.Mailmap, error) {
 	if _, err := r.e.git.Run(ctx, dir, nil, "cat-file", "-e", string(head)+":.mailmap"); err != nil {
 		return nil, nil //nolint:nilerr // no .mailmap at HEAD
 	}
-	b, err := r.e.git.Run(ctx, dir, nil, "cat-file", "blob", string(head)+":.mailmap")
+	b, over, err := r.e.git.RunCapped(ctx, dir, maxMailmap, "cat-file", "blob", string(head)+":.mailmap")
 	if err != nil {
 		return nil, err
+	}
+	if over {
+		return nil, nil // maps nothing, as one git cannot read
 	}
 	return git.ParseMailmap(b), nil
 }

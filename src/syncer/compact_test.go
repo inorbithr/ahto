@@ -2,8 +2,10 @@ package syncer
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,6 +63,85 @@ func TestSyncCompactsSmallFiles(t *testing.T) {
 	}
 }
 
+// addSmallFiles adds copies of the first file of each table by hand, more than query.CompactMinFiles
+// of them, so no sync compacts them away first.
+func addSmallFiles(t *testing.T, l *lake.Lake, tables ...string) {
+	t.Helper()
+	r, err := l.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(l.Dir(), filepath.FromSlash(r.Dir()))
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		data, err := os.ReadFile(filepath.Join(l.Dir(), filepath.FromSlash(l.Current().Files(table)[0])))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range query.CompactMinFiles + 2 {
+			name := filepath.ToSlash(filepath.Join(r.Dir(), "copy-"+table+"-"+strconv.Itoa(i)+".parquet"))
+			if err := os.WriteFile(filepath.Join(l.Dir(), filepath.FromSlash(name)), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.AddFile(table, name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := r.Publish(t.Context(), lake.ManifestChange{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each table's line of a compaction has the table's own time, so the lines add up to no more than the
+// line of the whole: they all had the time of the whole (2026-12-30).
+func TestCompactSmallLogsEachTablesTime(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "main.go", "package main\n\nfunc main() {}\n", "first")
+	y := newSyncer(t, settings(t))
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone {
+		t.Fatalf("add finished as %+v", j)
+	}
+	l, release, err := y.OpenWrite(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	addSmallFiles(t, l, lake.TableCrawlRuns, lake.TableSnapshots, lake.TableRefs)
+	var buf bytes.Buffer
+	CompactSmall(t.Context(), l, zerolog.New(&buf))
+	var tables, sum, whole float64
+	for line := range strings.Lines(buf.String()) {
+		var x struct {
+			Message, Table string
+			Tables, Took   float64
+		}
+		if err := json.Unmarshal([]byte(line), &x); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case x.Table != "" && x.Took > 0:
+			tables, sum = tables+1, sum+x.Took
+		case x.Tables > 0:
+			whole = x.Took
+			if x.Tables != 3 {
+				t.Errorf("the line of the whole names %v tables, want 3", x.Tables)
+			}
+		}
+	}
+	if tables != 3 || whole == 0 || sum > whole {
+		t.Errorf("%v tables took %v ms together, the whole %v ms:\n%s", tables, sum, whole, buf.String())
+	}
+}
+
 // A compaction that fails (here: a small file that is not parquet) is logged once, not
 // tried again at the next crawl, never panics out of CompactSmall, and ends nothing: the
 // caller goes on (#1330).
@@ -85,34 +166,8 @@ func TestCompactSmallFailureLogsOnceAndBacksOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	// More small crawl_runs files than CompactMinFiles, one of them broken. The copies are
-	// added to a run by hand, so no sync compacts them away first.
-	m := l.Current()
-	good := m.Files(lake.TableCrawlRuns)[0]
-	r, err := l.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(l.Dir(), filepath.FromSlash(r.Dir()))
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(l.Dir(), filepath.FromSlash(good)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range query.CompactMinFiles + 2 {
-		name := filepath.ToSlash(filepath.Join(r.Dir(), "copy-"+string(rune('a'+i%26))+string(rune('a'+i/26))+".parquet"))
-		if err := os.WriteFile(filepath.Join(l.Dir(), filepath.FromSlash(name)), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := r.AddFile(lake.TableCrawlRuns, name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := r.Publish(t.Context(), lake.ManifestChange{}); err != nil {
-		t.Fatal(err)
-	}
+	// One of the small files is broken.
+	addSmallFiles(t, l, lake.TableCrawlRuns)
 	broken := l.Current().Files(lake.TableCrawlRuns)[3]
 	if err := os.WriteFile(filepath.Join(l.Dir(), filepath.FromSlash(broken)), []byte("not parquet"), 0o600); err != nil {
 		t.Fatal(err)

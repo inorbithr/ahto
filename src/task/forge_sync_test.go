@@ -2,6 +2,8 @@ package task
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +23,9 @@ type fakeForge struct {
 	requests int
 	comments []string
 	closed   int
+	pulls    map[int]string // the state of each pull request PullStates knows
+	// failClose and failComment are how many of the next such calls fail.
+	failClose, failComment int
 	// filed are the issues CreateIssue made; FindIssue looks through them.
 	filed []forge.NewIssue
 }
@@ -37,8 +42,29 @@ func (f *fakeForge) GetIssue(_ context.Context, _ string, n int64) (*forge.Issue
 
 func (f *fakeForge) CommentIssue(_ context.Context, _ string, _ int64, text string) error {
 	f.requests++
+	if f.failComment > 0 {
+		f.failComment--
+		return errors.New("the comment failed")
+	}
 	f.comments = append(f.comments, text)
 	return nil
+}
+
+func (f *fakeForge) Commented(_ context.Context, _ string, _ int64, text string) (bool, error) {
+	f.requests++
+	return slices.ContainsFunc(f.comments, func(c string) bool { return strings.Contains(c, text) }), nil
+}
+
+// stoppedForge is a forge whose comment arrives while the gateway is being stopped.
+type stoppedForge struct {
+	*fakeForge
+	stop context.CancelFunc
+}
+
+func (f *stoppedForge) CommentIssue(ctx context.Context, repo string, n int64, text string) error {
+	_ = f.fakeForge.CommentIssue(ctx, repo, n, text)
+	f.stop()
+	return ctx.Err()
 }
 
 func (f *fakeForge) CreateIssue(_ context.Context, _ string, in forge.NewIssue) (int64, string, error) {
@@ -58,11 +84,29 @@ func (f *fakeForge) FindIssue(_ context.Context, _, marker, _ string, _ time.Tim
 	return 0, "", nil
 }
 
-func (f *fakeForge) CloseIssueNotPlanned(context.Context, string, int64) error {
+func (f *fakeForge) CloseIssue(_ context.Context, _ string, _ int64, completed bool) error {
 	f.requests++
+	if f.failClose > 0 {
+		f.failClose--
+		return errors.New("the close failed")
+	}
 	f.closed++
 	f.issue.State = "closed_not_planned"
+	if completed {
+		f.issue.State = "closed_completed"
+	}
 	return nil
+}
+
+func (f *fakeForge) PullStates(_ context.Context, _, _ string, _ bool, numbers []int, _ time.Time) (forge.PullList, error) {
+	f.requests++
+	l := forge.PullList{Pulls: map[int]forge.PullStatus{}}
+	for _, n := range numbers {
+		if s := f.pulls[n]; s != "" {
+			l.Pulls[n] = forge.PullStatus{Number: n, State: s}
+		}
+	}
+	return l, nil
 }
 
 func linked(t testing.TB, st *Store, state taskv1.State) *taskv1.Task {
@@ -104,6 +148,7 @@ func get(t testing.TB, st *Store, id string) *taskv1.Task {
 }
 
 func TestIssueLinkIsTaskData(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := linked(t, st, taskv1.State_STATE_BACKLOG)
 	is := get(t, st, k.GetId()).GetIssue()
@@ -141,6 +186,7 @@ func TestIssueLinkIsTaskData(t *testing.T) {
 }
 
 func TestIssueLinkSurvivesRebuild(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := linked(t, st, taskv1.State_STATE_BACKLOG)
 	if err := st.rebuild(t.Context()); err != nil {
@@ -154,6 +200,7 @@ func TestIssueLinkSurvivesRebuild(t *testing.T) {
 // TestIssueToTask is the issue-to-task matrix of RFC 0046 D3: each row, run through a
 // real store and two passes (the first read is the baseline).
 func TestIssueToTask(t *testing.T) {
+	t.Parallel()
 	open := forge.Issue{State: "open"}
 	withPR := func(state string) forge.Issue {
 		return forge.Issue{State: "open", Pulls: []forge.Pull{{Number: 8, URL: "https://github.com/acme/app/pull/8", State: state}}}
@@ -211,6 +258,7 @@ func TestIssueToTask(t *testing.T) {
 
 // done needs evidence, so the rows that start from done set it first.
 func TestIssueToTaskFromDone(t *testing.T) {
+	t.Parallel()
 	open := forge.Issue{State: "open"}
 	pr := forge.Issue{State: "open", Pulls: []forge.Pull{{Number: 8, URL: "https://github.com/acme/app/pull/8", State: "open"}}}
 	for name, c := range map[string]struct {
@@ -240,6 +288,7 @@ func TestIssueToTaskFromDone(t *testing.T) {
 }
 
 func TestSyncWritesAsForgeSyncAndNeverForces(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := linked(t, st, taskv1.State_STATE_READY)
 	f := &fakeForge{issue: forge.Issue{State: "open"}}
@@ -274,6 +323,7 @@ func TestSyncWritesAsForgeSyncAndNeverForces(t *testing.T) {
 }
 
 func TestSyncLeavesTaskWhenARuleRefuses(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := linked(t, st, taskv1.State_STATE_BACKLOG)
 	add(t, st, k.GetId(), "open child")
@@ -298,6 +348,7 @@ func TestSyncLeavesTaskWhenARuleRefuses(t *testing.T) {
 // TestMirror is rows 6 to 8: a dropped task closes the issue as not planned with its
 // reason; done with evidence comments and leaves it open; the echo is not mirrored.
 func TestMirror(t *testing.T) {
+	t.Parallel()
 	t.Run("6 dropped closes as not planned", func(t *testing.T) {
 		st := openStore(t)
 		k := linked(t, st, taskv1.State_STATE_BACKLOG)
@@ -308,7 +359,7 @@ func TestMirror(t *testing.T) {
 			t.Fatal(err)
 		}
 		pass(t, y, "")
-		if f.closed != 1 || len(f.comments) != 1 || !strings.Contains(f.comments[0], "no longer needed") {
+		if f.closed != 1 || len(f.comments) != 1 || !strings.HasPrefix(f.comments[0], "Dropped in the task tree: this is not planned any more.\n") {
 			t.Fatalf("closes %d comments %v", f.closed, f.comments)
 		}
 		pass(t, y, "") // a retry or a second node: the issue is closed now and the op is mirrored
@@ -319,19 +370,213 @@ func TestMirror(t *testing.T) {
 			t.Errorf("state = %v: the echo of the close moved the task", got)
 		}
 	})
-	t.Run("7 done comments and does not close", func(t *testing.T) {
-		st := openStore(t)
-		k := linked(t, st, taskv1.State_STATE_BACKLOG)
-		f := &fakeForge{issue: forge.Issue{State: "open"}}
-		y := syncer(st, f)
-		pass(t, y, "")
-		if _, err := setState(st, t.Context(), k.GetId(), taskv1.State_STATE_DONE, func(r *taskv1.SetStateRequest) { r.Evidence = []string{"ran the tests"} }); err != nil {
+	const pull = "https://github.com/acme/app/pull/12"
+	for name, c := range map[string]struct {
+		pr     string
+		listed string // the state the issue's own timeline gives for the pull request
+		pulls  map[int]string
+		closes bool
+	}{
+		"7 done with a merged pull request closes as completed": {pr: pull, pulls: map[int]string{12: "merged"}, closes: true},
+		"7 the issue names the merged pull request":             {pr: pull, listed: "merged", closes: true},
+		"7b done with an open pull request says nothing":        {pr: pull, listed: "open", pulls: map[int]string{12: "open"}},
+		"7b a closed one":                {pr: pull, pulls: map[int]string{12: "closed"}},
+		"7b one the forge does not know": {pr: pull},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := openStore(t)
+			k := linked(t, st, taskv1.State_STATE_BACKLOG)
+			f := &fakeForge{issue: forge.Issue{State: "open"}, pulls: c.pulls}
+			y := syncer(st, f)
+			pass(t, y, "")
+			if c.listed == "merged" { // the merge is there by the time the person sets the state
+				f.issue.Pulls = []forge.Pull{{Number: 12, URL: pull, State: c.listed}}
+			}
+			if _, err := setState(st, t.Context(), k.GetId(), taskv1.State_STATE_DONE, func(r *taskv1.SetStateRequest) {
+				r.Evidence, r.Pr = []string{"planted-evidence"}, c.pr
+			}); err != nil {
+				t.Fatal(err)
+			}
+			pass(t, y, "")
+			pass(t, y, "")
+			if !c.closes {
+				if f.closed+len(f.comments) != 0 {
+					t.Fatalf("closes %d comments %v", f.closed, f.comments)
+				}
+				return
+			}
+			want := "Done with #12.\n\n<!-- ahto-task:" + k.GetId() + " op:"
+			if f.closed != 1 || f.issue.State != "closed_completed" || len(f.comments) != 1 || !strings.HasPrefix(f.comments[0], want) {
+				t.Fatalf("closes %d as %s, comments %v", f.closed, f.issue.State, f.comments)
+			}
+			if got := get(t, st, k.GetId()).GetState(); got != taskv1.State_STATE_DONE {
+				t.Errorf("state = %v: the echo of the close moved the task", got)
+			}
+		})
+	}
+	for name, c := range map[string]struct{ failClose, failComment, comments int }{
+		"a close that fails twice leaves one comment":            {failClose: 2, comments: 1},
+		"a comment that fails leaves the issue closed and quiet": {failComment: 1},
+	} {
+		for _, state := range []taskv1.State{taskv1.State_STATE_DONE, taskv1.State_STATE_DROPPED} {
+			t.Run(name+", "+state.String(), func(t *testing.T) {
+				st := openStore(t)
+				k := linked(t, st, taskv1.State_STATE_BACKLOG)
+				f := &fakeForge{issue: forge.Issue{State: "open"}, pulls: map[int]string{12: "merged"}}
+				y := syncer(st, f)
+				pass(t, y, "")
+				if _, err := setState(st, t.Context(), k.GetId(), state, func(r *taskv1.SetStateRequest) { r.Reason, r.Pr = "r", pull }); err != nil {
+					t.Fatal(err)
+				}
+				f.failClose, f.failComment = c.failClose, c.failComment
+				for range 5 {
+					_, _ = y.Pass(t.Context(), "")
+				}
+				if f.closed != 1 || len(f.comments) != c.comments {
+					t.Errorf("closes %d comments %q, want 1 and %d", f.closed, f.comments, c.comments)
+				}
+				if got := get(t, st, k.GetId()).GetState(); got != state {
+					t.Errorf("state = %v, want %v", got, state)
+				}
+			})
+		}
+	}
+	for name, c := range map[string]struct {
+		pr       string
+		open     bool // the issue has an open pull request
+		fail     int
+		comments int
+	}{
+		"7b done with evidence alone is noted, the issue stays open": {comments: 1},
+		"7b a pull request of another repository is noted, unnamed":  {pr: "https://github.com/acme/other/pull/12", comments: 1},
+		"7b an open pull request on the issue: nothing is said":      {open: true},
+		"7b a note that fails is sent once by a later pass":          {fail: 1, comments: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := openStore(t)
+			k := linked(t, st, taskv1.State_STATE_BACKLOG)
+			f := &fakeForge{issue: forge.Issue{State: "open"}, failComment: c.fail}
+			y := syncer(st, f)
+			pass(t, y, "")
+			done := func(evidence string) {
+				if _, err := setState(st, t.Context(), k.GetId(), taskv1.State_STATE_DONE, func(r *taskv1.SetStateRequest) {
+					r.Evidence, r.Pr = []string{evidence}, c.pr
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done("planted-evidence")
+			if c.open { // it came after the person set the state
+				f.issue.Pulls = []forge.Pull{{Number: 13, URL: "https://github.com/acme/app/pull/13", State: "open"}}
+			}
+			for range 3 {
+				_, _ = y.Pass(t.Context(), "")
+			}
+			done("planted-more") // done said again
+			for range 2 {
+				_, _ = y.Pass(t.Context(), "")
+			}
+			if f.closed != 0 || f.issue.State != "open" || len(f.comments) != c.comments {
+				t.Fatalf("closes %d, issue %s, comments %q, want an open issue and %d", f.closed, f.issue.State, f.comments, c.comments)
+			}
+			if c.comments == 1 && !strings.HasPrefix(f.comments[0], "The work on this is finished.\n\n<!-- ahto-task:"+k.GetId()+" op:") {
+				t.Errorf("comment %q", f.comments[0])
+			}
+		})
+	}
+	const openURL = "https://github.com/acme/app/pull/14" // the forge knows it as open, the issue does not list it
+	end := func(t *testing.T, st *Store, id string, to taskv1.State, pr string) {
+		t.Helper()
+		if _, err := setState(st, t.Context(), id, to, func(r *taskv1.SetStateRequest) { r.Reason, r.Evidence, r.Pr = "r", []string{"e"}, pr }); err != nil {
 			t.Fatal(err)
 		}
-		pass(t, y, "")
-		pass(t, y, "")
-		if f.closed != 0 || len(f.comments) != 1 || !strings.Contains(f.comments[0], "ran the tests") || !strings.Contains(f.comments[0], "ahto-task:"+k.GetId()) {
-			t.Fatalf("closes %d comments %v", f.closed, f.comments)
+	}
+	for name, c := range map[string]struct {
+		first, second     taskv1.State
+		firstPR, secondPR string
+		issue             string
+		comments          []string // how each begins
+	}{
+		"both dropped":                    {first: taskv1.State_STATE_DROPPED, second: taskv1.State_STATE_DROPPED, issue: "closed_not_planned", comments: []string{"Dropped"}},
+		"both done, one note":             {first: taskv1.State_STATE_DONE, second: taskv1.State_STATE_DONE, issue: "open", comments: []string{noteFinished}},
+		"dropped, then done":              {first: taskv1.State_STATE_DROPPED, second: taskv1.State_STATE_DONE, issue: "open", comments: []string{noteFinished}},
+		"done, then dropped":              {first: taskv1.State_STATE_DONE, second: taskv1.State_STATE_DROPPED, issue: "open", comments: []string{noteFinished}},
+		"dropped, then merged":            {first: taskv1.State_STATE_DROPPED, second: taskv1.State_STATE_DONE, secondPR: pull, issue: "closed_completed", comments: []string{"Done with #12."}},
+		"plain done, then merged":         {first: taskv1.State_STATE_DONE, second: taskv1.State_STATE_DONE, secondPR: pull, issue: "closed_completed", comments: []string{"Done with #12."}},
+		"merged, then plain done":         {first: taskv1.State_STATE_DONE, firstPR: pull, second: taskv1.State_STATE_DONE, issue: "closed_completed", comments: []string{"Done with #12."}},
+		"plain done, then an open pull":   {first: taskv1.State_STATE_DONE, second: taskv1.State_STATE_DONE, secondPR: openURL, issue: "open"},
+		"an open pull, then plain done":   {first: taskv1.State_STATE_DONE, firstPR: openURL, second: taskv1.State_STATE_DONE, issue: "open"},
+		"an open pull, then dropped":      {first: taskv1.State_STATE_DONE, firstPR: openURL, second: taskv1.State_STATE_DROPPED, issue: "open"},
+		"merged, then dropped: the merge": {first: taskv1.State_STATE_DONE, firstPR: pull, second: taskv1.State_STATE_DROPPED, issue: "closed_completed", comments: []string{"Done with #12."}},
+	} {
+		t.Run("two tasks on one issue, "+name, func(t *testing.T) {
+			st := openStore(t)
+			a, b := linked(t, st, taskv1.State_STATE_BACKLOG), linked(t, st, taskv1.State_STATE_DOING)
+			f := &fakeForge{issue: forge.Issue{State: "open"}, pulls: map[int]string{12: "merged", 14: "open"}}
+			y := syncer(st, f)
+			pass(t, y, "")
+			end(t, st, a.GetId(), c.first, c.firstPR)
+			pass(t, y, "")
+			pass(t, y, "")
+			if got := get(t, st, b.GetId()).GetState(); got != taskv1.State_STATE_DOING || f.issue.State != "open" || len(f.comments) != 0 {
+				t.Fatalf("the other task is %v, the issue %s, comments %q: want doing, open and none", got, f.issue.State, f.comments)
+			}
+			end(t, st, b.GetId(), c.second, c.secondPR)
+			pass(t, y, "")
+			pass(t, y, "")
+			if f.issue.State != c.issue || !slices.EqualFunc(f.comments, c.comments, strings.HasPrefix) {
+				t.Errorf("issue %s, comments %q, want %s and %q", f.issue.State, f.comments, c.issue, c.comments)
+			}
+			if x, z := get(t, st, a.GetId()).GetState(), get(t, st, b.GetId()).GetState(); x != c.first || z != c.second {
+				t.Errorf("states %v and %v, want %v and %v", x, z, c.first, c.second)
+			}
+		})
+	}
+	t.Run("a stop while the note is sent, and a second gateway: one note", func(t *testing.T) {
+		st, other := openStore(t), openStore(t)
+		k := linked(t, st, taskv1.State_STATE_BACKLOG)
+		carry := func() {
+			out, err := st.Export(t.Context(), &taskv1.ExportRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := other.Import(t.Context(), &taskv1.ImportRequest{Export: out.GetExport()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		carry()
+		f := &fakeForge{issue: forge.Issue{State: "open"}}
+		pass(t, syncer(st, f), "")
+		pass(t, syncer(other, f), "")
+		end(t, st, k.GetId(), taskv1.State_STATE_DONE, "")
+		carry()
+		ctx, stop := context.WithCancel(t.Context())
+		_, _ = syncer(st, &stoppedForge{f, stop}).Pass(ctx, "")
+		pass(t, syncer(st, f), "")
+		pass(t, syncer(other, f), "")
+		if len(f.comments) != 1 {
+			t.Errorf("%d comments, want 1: %q", len(f.comments), f.comments)
+		}
+	})
+	t.Run("no word of the task goes out", func(t *testing.T) {
+		for _, state := range []taskv1.State{taskv1.State_STATE_DONE, taskv1.State_STATE_DROPPED} {
+			st := openStore(t)
+			k := add(t, st, "", "planted-title", func(r *taskv1.AddTaskRequest) {
+				r.Body, r.Labels, r.Acceptance = "planted-body", []string{"planted-label"}, []string{"planted-acceptance"}
+				r.Issue = &taskv1.IssueRef{Kind: "github_issue", Repo: testRepo, Number: 7}
+			})
+			f := &fakeForge{issue: forge.Issue{State: "open"}, pulls: map[int]string{12: "merged"}}
+			y := syncer(st, f)
+			pass(t, y, "")
+			if _, err := setState(st, t.Context(), k.GetId(), state, func(r *taskv1.SetStateRequest) {
+				r.Evidence, r.Reason, r.Pr = []string{"planted-evidence"}, "planted-reason", pull
+			}); err != nil {
+				t.Fatal(err)
+			}
+			pass(t, y, "")
+			if len(f.comments) != 1 || strings.Contains(strings.Join(f.comments, " "), "planted") {
+				t.Errorf("%v: comments %q", state, f.comments)
+			}
 		}
 	})
 	t.Run("8 other changes are not mirrored", func(t *testing.T) {
@@ -365,6 +610,7 @@ func TestMirror(t *testing.T) {
 // TestSyncOffMakesNoRequest: with no repos nothing runs, and a repository outside the
 // globs is refused before any request is built.
 func TestSyncOffMakesNoRequest(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	linked(t, st, taskv1.State_STATE_BACKLOG)
 	f := &fakeForge{issue: forge.Issue{State: "open"}}
@@ -378,6 +624,7 @@ func TestSyncOffMakesNoRequest(t *testing.T) {
 }
 
 func TestSyncErrorIsRecordedAndRateLimitStopsThePass(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	a := linked(t, st, taskv1.State_STATE_BACKLOG)
 	linked(t, st, taskv1.State_STATE_BACKLOG)
@@ -405,6 +652,7 @@ func repoTask(t testing.TB, st *Store, repo string) *taskv1.Task {
 // and a retry, a restart (a new sync over the same store) and a second ask file nothing
 // more.
 func TestCreateOnRequest(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := repoTask(t, st, testRepo)
 	f := &fakeForge{}
@@ -442,6 +690,7 @@ func TestCreateOnRequest(t *testing.T) {
 
 // TestCreateIsRefusedBeforeAnyRequest: off, no repository, not GitHub, not allowed.
 func TestCreateIsRefusedBeforeAnyRequest(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	f := &fakeForge{}
 	k := repoTask(t, st, testRepo)
@@ -470,6 +719,7 @@ func TestCreateIsRefusedBeforeAnyRequest(t *testing.T) {
 // TestCreateWaitsForAnEarlierTry: a note written a moment ago and no issue found yet means
 // the earlier try may still be filing; nothing is filed.
 func TestCreateWaitsForAnEarlierTry(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := repoTask(t, st, testRepo)
 	if _, err := st.db.ExecContext(t.Context(), `INSERT INTO task_issue_intent VALUES (?, ?, ?)`, k.GetId(), testRepo, time.Now()); err != nil {
@@ -484,6 +734,7 @@ func TestCreateWaitsForAnEarlierTry(t *testing.T) {
 // TestAddTaskFilesOnlyWhenAsked: the server files an issue for issue_create and for nothing
 // else; a refusal still makes the task and says why in issue_error.
 func TestAddTaskFilesOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	f := &fakeForge{}
 	srv := NewServer(st, nil).WithIssues(syncer(st, f))
@@ -514,6 +765,7 @@ func TestAddTaskFilesOnlyWhenAsked(t *testing.T) {
 // of another is skipped before any request, so the node's credentials never read, comment on
 // or close that issue; the same task linked inside its repository syncs.
 func TestSyncNeverTouchesAnIssueOfAnotherRepository(t *testing.T) {
+	t.Parallel()
 	st := openStore(t)
 	k := add(t, st, "", "ship it", func(r *taskv1.AddTaskRequest) {
 		r.RepositoryId = "github.com/acme/api" // the issue is in github.com/acme/app

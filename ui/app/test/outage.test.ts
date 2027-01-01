@@ -37,10 +37,14 @@ function stub(script: (number | "net")[]) {
   return calls;
 }
 
+/** Whether src/outage.ts is setting this timer. The dev server of this file runs in the same process, and its file
+ *  watcher sets timers too; they are not the outage's waits and keep their own time. */
+const fromOutage = () => (new Error().stack ?? "").includes("/src/outage.ts");
+
 /** Timers that fire at once, so a test does not wait out the backoff; the waits asked for are kept. */
 function fast() {
   const waits: number[] = [];
-  globalThis.setTimeout = ((fn: () => void, ms?: number) => (waits.push(ms ?? 0), realTimeout(fn, 0))) as typeof setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => (fromOutage() ? (waits.push(ms ?? 0), realTimeout(fn, 0)) : realTimeout(fn, ms))) as typeof setTimeout;
   return waits;
 }
 
@@ -136,8 +140,8 @@ test("holdForRetry waits on its tick with no signal, and stops on abort", async 
 function manual() {
   const timers: { fn: () => void; ms: number }[] = [];
   // The read timers (REQUEST_TIMEOUT_MS) are not the outage's ticks: they never fire here.
-  globalThis.setTimeout = ((fn: () => void, ms?: number) => (ms === REQUEST_TIMEOUT_MS ? 0 : (timers.push({ fn, ms: ms ?? 0 }), timers.length))) as unknown as typeof setTimeout;
-  globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => (!fromOutage() ? realTimeout(fn, ms) : ms === REQUEST_TIMEOUT_MS ? 0 : (timers.push({ fn, ms: ms ?? 0 }), timers.length))) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((t) => void (typeof t === "object" && realClear(t))) as typeof clearTimeout;
   return {
     timers,
     fire: () => timers.shift()?.fn(),
@@ -164,7 +168,7 @@ test("reads of one page share one retry budget: N reads in an outage cost MAX_RE
   const reads = Array.from({ length: 5 }, (_, i) => call(`/v1/r${i}`));
   const results = await Promise.allSettled(reads);
   for (const r of results) assert.ok(r.status === "rejected" && r.reason instanceof ApiError && r.reason.status === 503);
-  assert.equal(waits.filter((w) => w !== REQUEST_TIMEOUT_MS).length, MAX_RETRIES, "one schedule for all five reads");
+  assert.equal(waits.filter((w) => w !== REQUEST_TIMEOUT_MS).length, MAX_RETRIES, `one schedule for all five reads; the waits: ${waits}`);
   assert.equal(urls.length, 5 * (MAX_RETRIES + 1), "every read tried at each shared tick");
 });
 
@@ -176,7 +180,7 @@ test("once the budget is spent a new read fails at once, and the banner line is 
   const waits = fast();
   await assert.rejects(call("/v1/b"), (e: unknown) => e instanceof ApiError && e.status === 503);
   assert.equal(urls.length, before + 1, "one try, no schedule of its own");
-  assert.equal(waits.filter((w) => w !== REQUEST_TIMEOUT_MS).length, 0);
+  assert.equal(waits.filter((w) => w !== REQUEST_TIMEOUT_MS).length, 0, `no wait; the waits: ${waits}`);
 });
 
 test("a read that starts during an outage waits for the shared tick, and the first answer wakes every waiter", async () => {

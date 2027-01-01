@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -105,6 +106,8 @@ func modTarget(i, tree, col string) string {
 // rsb is the blob ids of the trees' .rs files; rimp and rsym are the rows of imports and symbols
 // of those blobs only, cut before any join: the cost follows the Rust in the tree, not the
 // lake (the demo head load derive cost 111 s, 32 to 42 s on trees with little Rust, 2026-12-10).
+// A name over mostName bytes is left out of both, since the rows are held in memory: such an item is exported as the parser says.
+// A mod is never left out, so its file stays hidden.
 // rimp and rsym stay MATERIALIZED: rsym is read three times (mitok, rty, cand), and inlined it was
 // 14% slower on the Mac (median 82 ms against 72 ms, 1,500-file tree, 2026-12-10).
 var rustHiddenSQL = `WITH RECURSIVE roots(tree_oid) AS (SELECT unnest([%s])),
@@ -113,8 +116,10 @@ rsb AS MATERIALIZED (
   WHERE ` + filerole.EndsWith("t.path", filerole.RustExts) + `
 ), rimp AS MATERIALIZED (
   SELECT blob_oid, name, kind, path, start_byte FROM imports WHERE blob_oid IN (SELECT oid FROM rsb)
+    AND (kind IN ('mod', 'pub_mod') OR greatest(strlen(name), strlen(path)) <= ` + strconv.Itoa(mostName) + `)
 ), rsym AS MATERIALIZED (
   SELECT blob_oid, name, container, kind, exported, start_byte, end_byte FROM symbols WHERE blob_oid IN (SELECT oid FROM rsb)
+    AND greatest(strlen(name), strlen(container)) <= ` + strconv.Itoa(mostName) + `
 ),
 ri AS MATERIALIZED (
   SELECT t.tree_oid, t.path AS fpath, t.oid, i.name, i.kind, i.path, i.start_byte
@@ -346,7 +351,7 @@ func (r *Repo) rustAll(ctx context.Context, tree string, tm *rustTimes) ([][2]st
 }
 
 // rustFileVersion is the format of the kept Rust rows; raise it when the layout or the derive SQL changes (the rows then differ with no snapshot moved).
-const rustFileVersion = 1
+const rustFileVersion = 2
 
 // rustKind is the kept file of the Rust rows of a repository's head tree (keptfile.go): the
 // tree id, then the (path, item) rows rustHiddenFor derived. The rows depend only on the

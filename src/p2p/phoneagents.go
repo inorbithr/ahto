@@ -72,6 +72,9 @@ func (h *PhoneHub) PublishAgents(agents []*p2pv1.PhoneAgent) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.agentsOff {
+		return status.Error(codes.FailedPrecondition, "agents are off on this gateway (p2p.phone.agents)")
+	}
 	if h.watch == nil {
 		return status.Error(codes.FailedPrecondition, "no app is watching the phone link")
 	}
@@ -103,6 +106,9 @@ func (h *PhoneHub) PublishStatus(st *p2pv1.PhoneStatus) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.agentsOff {
+		return status.Error(codes.FailedPrecondition, "the status is off on this gateway (p2p.phone.agents)")
+	}
 	if h.watch == nil {
 		return status.Error(codes.FailedPrecondition, "no app is watching the phone link")
 	}
@@ -136,6 +142,22 @@ func (h *PhoneHub) set(p *published, frame []byte, held bool) {
 	}
 }
 
+// setAgents switches p2p.phone.agents: the agents table and the status value. Going off takes
+// both back, so a phone holds none.
+func (h *PhoneHub) setAgents(on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.agentsOff == !on {
+		return
+	}
+	h.agentsOff = !on
+	if !on {
+		h.set(&h.agents, emptyAgentsFrame, false)
+		h.status = nil
+		h.rebuildStatus()
+	}
+}
+
 // clearPublished ends what the publisher published: each phone is sent an empty table and an
 // empty status, and the hub holds none, so a phone that connects later gets none. Under h.mu.
 func (h *PhoneHub) clearPublished() {
@@ -144,6 +166,7 @@ func (h *PhoneHub) clearPublished() {
 	h.rebuildStatus() // the relay addresses stay: they are the gateway's, not the publisher's
 	h.set(&h.offers, emptyOffersFrame, false)
 	h.clearShares()
+	h.clearViews(p2pv1.TerminalEnd_TERMINAL_END_STOPPED, false)
 }
 
 // Agents is how many agents the table holds. It decodes the held frame: for tests and probes.

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -713,6 +714,57 @@ func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log)
 	return f.Save(path)
 }
 
+// freshFounding brings the founding this node wrote for n up to date before sign-in runs with it for
+// the first time, so the two logs agree. A member log that is not there, or is another CA's, says
+// nothing about anybody.
+func freshFounding(s p2p.Settings, n p2p.Network) error {
+	if _, err := os.Stat(filepath.Join(s.AuthorityDir(n), "raft")); err == nil { // its group ran
+		return nil
+	}
+	path := s.GenesisPath(n)
+	f, err := p2p.LoadLogV2(path, n.ID, nil)
+	if err != nil || f.Len() == 0 {
+		return err
+	}
+	nk, _, err := p2p.LoadKey(s.KeyPath(n), false)
+	if err != nil {
+		return err
+	}
+	node, err := p2p.Ed25519(nk)
+	if err != nil {
+		return err
+	}
+	cred, err := p2p.KeyV2(node)
+	if err != nil {
+		return err
+	}
+	if _, ours := f.Snapshot().Credential(cred); !ours { // only the genesis, kept from another node's founding
+		return nil
+	}
+	return p2p.WithLogLock(s.LogPath(n), func() error {
+		v1, err := openLog(s.LogPath(n), n)
+		if err != nil {
+			return err
+		}
+		ca, err := p2p.ParseCA(v1.CA())
+		if err == nil {
+			_, err = p2p.LoadLogV2(path, n.ID, p2p.TagEd25519(ca))
+		}
+		if err != nil {
+			slog.Warn("identity: the member log is not there or not this founding's, so sign-in begins with the devices of the founding", "network", n.ID, "path", s.LogPath(n), "err", err)
+			return nil
+		}
+		was := f.Len()
+		if err := authority.Carry(f, node, v1.Members(), "owner", cred, time.Now()); err != nil || f.Len() == was {
+			return err
+		}
+		if e, err := p2p.ParseV2(f.Since(f.Len() - 1)[0]); err == nil && p2p.TimeAhead(e.Time) {
+			slog.Error("identity: the founding is dated ahead of this machine's clock, so sign-in waits until the clock has passed it; check the clock", "network", n.ID, "founding", time.Unix(int64(e.Time), 0)) //nolint:gosec // a unix time
+		}
+		return f.Save(path)
+	})
+}
+
 // p2pSign signs e for the peer in the first argument into the local log.
 // signHook runs in p2pSign after the CA key and log are loaded and before the entry is signed;
 // a failure stops the sign, and the text it returns is printed after the entry.
@@ -850,20 +902,18 @@ func admitSelf(s p2p.Settings, n p2p.Network, keyPath, name string) (res signed,
 // signInFingerprint is the fingerprint a sign-in challenge of network n names (the identity
 // log's genesis, the one `ahto setup --gateway-network` pins), "" when this node holds none:
 // the founder wrote the genesis file, a member keeps it when its identity log first commits
-// (keepGenesis), so a member whose group has not synced yet holds none.
-func signInFingerprint(s p2p.Settings, n p2p.Network) string {
-	var ca []byte
-	if n.CA != "" {
-		var err error
-		if ca, err = p2p.ParseCA(n.CA); err != nil {
-			return ""
-		}
+// (keepGenesis), so a member whose group has not synced yet holds none. A file that is damaged or
+// of another CA than the settings name is an error.
+func signInFingerprint(s p2p.Settings, n p2p.Network) (string, error) {
+	ca, err := identityCA(n)
+	if err != nil {
+		return "", err
 	}
 	l, err := p2p.LoadLogV2(s.GenesisPath(n), n.ID, ca)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return l.Fingerprint()
+	return l.Fingerprint(), nil
 }
 
 // p2pShowNetwork prints the local log.
@@ -884,7 +934,9 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 	}
 	_, head := l.Head()
 	_, _ = fmt.Fprintf(w, "network: %s\nca: %s\nfingerprint: %s\nentries: %d, head %s\nlog: %s\n", n.ID, l.CA(), l.Fingerprint(), l.Len(), head, logPath)
-	switch fp := signInFingerprint(s, n); {
+	switch fp, err := signInFingerprint(s, n); {
+	case err != nil:
+		_, _ = fmt.Fprintf(w, "sign-in fingerprint: not readable: %v\n", err)
 	case fp != "":
 		_, _ = fmt.Fprintf(w, "sign-in fingerprint: %s\n", fp)
 	case n.Authority.Member:

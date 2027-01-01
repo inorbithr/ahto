@@ -17,11 +17,14 @@ import (
 func TestHangupWithP2POff(t *testing.T) {
 	if mode := os.Getenv("AHTO_TEST_HANGUP"); mode != "" {
 		hasTerminal = func() bool { return mode == "terminal" }
-		_, _, stop, err := serveP2P(context.Background())
+		_, svc, stop, err := serveP2P(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer stop()
+		if svc.On() || len(svc.Nodes()) != 0 {
+			t.Fatal("networking is on")
+		}
 		if err := sendReload(); err != nil {
 			t.Fatal(err)
 		}

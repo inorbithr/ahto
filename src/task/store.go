@@ -46,13 +46,13 @@ type Options struct {
 // serialised, reads run beside them.
 type Store struct {
 	db      *duckdb.DB
-	sign    func([]byte) ([]byte, error)
 	verify  func(peerID string, msg, sig []byte) error
 	clock   clock
 	changed broadcast.Signal
 
-	mu   sync.Mutex // serialises writes; guards seq, heads and formed
+	mu   sync.Mutex // serialises writes; guards the identity (peer, sign, seq, heads) and formed
 	peer string
+	sign func([]byte) ([]byte, error)
 	seq  int64
 	// taken are the numbers above seq that ops naming this node have already (numbers).
 	taken map[int64]bool
@@ -98,11 +98,11 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	st := &Store{blobs: blobs, db: db, sign: o.Sign, verify: o.Verify, clock: clock{nowFunc: o.Now}, network: o.Network, limits: o.Artifacts.withDefaults(), watchReplay: watchReplayMax, watchLag: watchLagMax}
+	st := &Store{blobs: blobs, db: db, verify: o.Verify, clock: clock{nowFunc: o.Now}, network: o.Network, limits: o.Artifacts.withDefaults(), watchReplay: watchReplayMax, watchLag: watchLagMax}
 	if st.network == "" {
 		st.network = "local"
 	}
-	if err := st.init(ctx, o.PeerID); err != nil {
+	if err := st.init(ctx, o); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("task store %s: %w", s.Path, err)
 	}
@@ -112,7 +112,18 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	return st, nil
 }
 
-func (st *Store) init(ctx context.Context, peer string) error {
+// SetIdentity changes who the store writes its ops as, while it runs: the id, its signature,
+// the next number and the heads of both chains, in one step between two writes. It gives what a
+// restart with the same Options gives: an empty peer is the store's own id again. On an error
+// nothing changed.
+func (st *Store) SetIdentity(ctx context.Context, peer string, sign func([]byte) ([]byte, error)) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.identify(ctx, peer, sign)
+}
+
+// identify is SetIdentity under st.mu, or before the store is shared.
+func (st *Store) identify(ctx context.Context, peer string, sign func([]byte) ([]byte, error)) error {
 	if peer == "" {
 		var err error
 		if peer, err = st.info(ctx, keyPeer); err != nil {
@@ -127,8 +138,25 @@ func (st *Store) init(ctx context.Context, peer string) error {
 			}
 		}
 	}
-	st.peer = peer
-	if err := st.numbers(ctx); err != nil {
+	seq, taken, err := st.numbers(ctx, peer)
+	if err != nil {
+		return err
+	}
+	// The last scoped op by its clock reading, which only grows: a number can fill a hole (numbers).
+	var heads [2]string
+	for i, net := range []string{st.network, ""} {
+		var head sql.NullString
+		if err := st.db.QueryRowContext(ctx, `SELECT op_id FROM task_ops WHERE peer_id = ? AND scope <> '' AND network = ? ORDER BY hlc DESC LIMIT 1`, peer, net).Scan(&head); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		heads[i] = head.String
+	}
+	st.peer, st.sign, st.seq, st.taken, st.heads = peer, sign, seq, taken, heads
+	return nil
+}
+
+func (st *Store) init(ctx context.Context, o Options) error {
+	if err := st.identify(ctx, o.PeerID, o.Sign); err != nil {
 		return err
 	}
 	var last sql.NullString
@@ -136,14 +164,6 @@ func (st *Store) init(ctx context.Context, peer string) error {
 		return err
 	}
 	st.clock.observe(last.String)
-	// The last scoped op by its clock reading, which only grows: a number can fill a hole (numbers).
-	for i, net := range []string{st.network, ""} {
-		var head sql.NullString
-		if err := st.db.QueryRowContext(ctx, `SELECT op_id FROM task_ops WHERE peer_id = ? AND scope <> '' AND network = ? ORDER BY hlc DESC LIMIT 1`, peer, net).Scan(&head); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		st.heads[i] = head.String
-	}
 	// An import that stopped between its op log and its rows finishes here.
 	pending, err := st.info(ctx, keyRebuild)
 	if err != nil {
@@ -162,7 +182,11 @@ func (st *Store) init(ctx context.Context, peer string) error {
 func (st *Store) Close() error { return st.db.Close() }
 
 // PeerID is the id the store writes its ops as.
-func (st *Store) PeerID() string { return st.peer }
+func (st *Store) PeerID() string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.peer
+}
 
 func (st *Store) info(ctx context.Context, key string) (string, error) {
 	var v string
@@ -325,45 +349,48 @@ func (st *Store) newOp(task, kind string, b *body) (*op, error) {
 	return st.seal(&op{Task: task, Kind: kind, Body: string(raw)})
 }
 
-// numbers finds where this node's own ops go on: above the highest one that its key signed, at
+// numbers finds where the ops of peer, this node, go on: above the highest one that its key signed, at
 // the next number no op of its name has. An import does not prove who wrote an op, so one that
 // only names this node takes up its number and moves nothing. An older op without a signature
 // is stepped over the same way. The caller holds st.mu, or is Open.
-func (st *Store) numbers(ctx context.Context) error {
+func (st *Store) numbers(ctx context.Context, peer string) (seq int64, taken map[int64]bool, err error) {
+	if peer == st.peer {
+		seq = st.seq
+	}
 	// Normally the first is this node's own. When none of them is, the numbers from 1 on are read:
 	// each is still given once, and many planted ops cost no more than that read.
-	ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops WHERE peer_id = ? ORDER BY seq DESC, op_id LIMIT 32`, st.peer)
+	ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops WHERE peer_id = ? ORDER BY seq DESC, op_id LIMIT 32`, peer)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	for _, o := range ops {
 		// The signature is over the id: a marker's other fields are not proved by it.
 		if st.checkSig(o) == nil && o.hash() == o.ID {
-			st.seq = max(st.seq, o.Seq)
+			seq = max(seq, o.Seq)
 			break
 		}
 	}
-	rows, err := st.db.QueryContext(ctx, `SELECT seq FROM task_ops WHERE peer_id = ? AND seq > ?`, st.peer, st.seq)
+	rows, err := st.db.QueryContext(ctx, `SELECT seq FROM task_ops WHERE peer_id = ? AND seq > ?`, peer, seq)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	st.taken = map[int64]bool{}
+	taken = map[int64]bool{}
 	for rows.Next() {
 		var n int64
 		if err := rows.Scan(&n); err != nil {
-			return err
+			return 0, nil, err
 		}
-		st.taken[n] = true
+		taken[n] = true
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return 0, nil, err
 	}
-	for st.taken[st.seq+1] {
-		st.seq++
-		delete(st.taken, st.seq)
+	for taken[seq+1] {
+		seq++
+		delete(taken, seq)
 	}
-	return nil
+	return seq, taken, nil
 }
 
 // chainOf is the index in heads of the chain an op belongs to: the node-local chain has no

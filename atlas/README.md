@@ -10,13 +10,10 @@ file, so it is versioned, reviewed and merged like code.
 | `adr/` | Decisions that were made, and why. |
 | `studies/` | Measurements, with the question asked before the result. |
 | `specs/` | TLA+ specifications of the protocols, checked with `mise run spec:check` (RFC 0036, `docs/specs.md`). |
-| `roles/` | The built-in InOrbit roles for this project: `security` and the engineer of its language. Each line names its source. |
+| `roles/` | The roles for this project: `security` and the engineer of its language. Each line names its source. |
 
-A new document starts as a stub that says so in its first line. Replace its text before you
-rely on it.
-
-Add a document with `iohr atlas new prd "Title"` (or `rfc`, `adr`, `study`). It takes the
-next free number.
+Add a document by copying an existing one of its kind: give it the next free number, in the file
+name and in `number:`, and write its `title`, `status`, `date` and a one-sentence `summary`.
 
 ## Numbers
 
@@ -34,17 +31,8 @@ dated section on or after 2026-12-21 and no diagram. A dated section is a headin
 matter `date:`/`updated:` field that carries an ISO date. Add a line `Diagram: art-<id>` (art-
 plus 20 hex digits) or `Diagram: ![name](atlas/img/name.svg)`. Older records are skipped.
 
-## Sync
+## Old keys
 
-Nothing here leaves your machine unless you run `iohr sync`. It sends the documents in
-`prd/`, `rfc/`, `adr/` and `studies/` to the project's Decisions space (the one named in
-`.inorbit/space`, a local folder that git ignores). A document that was changed in Decisions
-since the last sync is reported and never overwritten. `iohr sync --dry-run` shows what it
-would do and sends nothing.
-
-`iohr sync` also imports the files in `roles/` into your InOrbit account (signed in
-only; `--dry-run` shows what would be sent). The packs are copies of the catalogue: an edit
-here is not read back, so change a role in InOrbit.
-
-The keys `kind`, `number`, `remote_id`, `remote_version`, `remote_number` and `remote_sha`
-at the top of a document are bookkeeping for sync. They are not sent.
+Nothing here leaves your machine. The keys `remote_id`, `remote_version`, `remote_number` and
+`remote_sha` at the top of older documents are left from a tool that is no longer used; new
+documents do not need them.

@@ -879,7 +879,11 @@ message PublishSharesRequest {
   string network = 1;
   repeated PhoneTerminal terminals = 2;  // at most 32
 }
-message PhoneTerminal { string terminal_id = 1; string title = 2; string agent_id = 3; int64 expires_ms = 4; }
+// may_type (2026-12-28): whether the person may type into the tab from the phone, so the phone shows an
+// input line or not. Passed on, never enforced here: the app decides on every request. Not said is not no.
+// PublishShares refuses a field it does not know, so an app sends it only to a gateway whose capabilities
+// name p2p.phone.may_type.
+message PhoneTerminal { string terminal_id = 1; string title = 2; string agent_id = 3; int64 expires_ms = 4; optional bool may_type = 5; }
 
 // Hop 1: one batch of a shared terminal's output (Term batches every 100 ms), for one request.
 // A unary call, so it has a REST path like every other method; the answer carries the flow control.

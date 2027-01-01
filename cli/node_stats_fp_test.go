@@ -62,7 +62,7 @@ func TestNodeStatsNameTheNetworkByTheListNetworksFingerprint(t *testing.T) {
 			if m == nil {
 				t.Fatal("no identity on an authority.member network")
 			}
-			coll := nodeStats(c, cfg, m, svc)
+			coll := nodeStats(c, cfg, m, svc, time.Now())
 			if coll == nil {
 				t.Fatal("no stats collector")
 			}

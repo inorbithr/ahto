@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/query"
@@ -195,6 +196,14 @@ func TestPlanIncompatible(t *testing.T) {
 	want := []string{"example.com/m v0.30.0->v0.31.0", "example.com/old v2.0.0+incompatible->v3.0.0+incompatible"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("updates\n got %q\nwant %q", got, want)
+	}
+}
+
+// A list of wrong updates is one short error.
+func TestPolicyWrongUpdates(t *testing.T) {
+	_, err := ParsePolicy("p.yml", []byte("updates: ["+strings.Repeat("1, ", 100)+"]\n"))
+	if err == nil || len(err.Error()) > 420 || !strings.Contains(err.Error(), "into depwatch.update") {
+		t.Errorf("%v", err)
 	}
 }
 
@@ -474,5 +483,34 @@ func TestTargetOf(t *testing.T) {
 	}
 	if !slices.Equal(got, want) || len(skipped) != 1 || tg.Policy.Source != ".ahto/deps.yaml" {
 		t.Fatalf("wants\n got %q\nwant %q\nskipped %q, policy %q", got, want, skipped, tg.Policy.Source)
+	}
+}
+
+// A policy file with more keys than its reader can compare is refused, and so is one with the same key again.
+func TestParsePolicyManyKeys(t *testing.T) {
+	var many strings.Builder
+	many.WriteString("cooldown:\n  default-days: 3\n")
+	for i := range 60000 {
+		fmt.Fprintf(&many, "k%d: 1\n", i)
+	}
+	for want, src := range map[string]string{"too many keys": many.String(), "line 1 has already": strings.Repeat("k: 1\n", 1000),
+		"cannot": "updates:\n  - ignore: [" + strings.Repeat("1, ", 5000) + "]\n"} {
+		if _, err := ParsePolicy(".ahto/deps.yaml", []byte(src)); err == nil || !strings.Contains(err.Error(), want) || len(err.Error()) > 450 {
+			t.Errorf("want %q: %.300v", want, err)
+		}
+	}
+}
+
+// The files of pins and of policy of one commit are held together, so they have one limit together.
+func TestFilesTogether(t *testing.T) {
+	mb, calls := make([]byte, 1<<20), 0
+	read := query.ReadBlob(func(git.OID, int64) ([]byte, error) { calls++; return mb, nil }).Together()
+	for i := range 70 {
+		if b, err := read("", 1<<20); (err == nil) != (i < 64) || (b == nil) != (i >= 64) {
+			t.Fatalf("file %d of 1 MB: %d bytes, %v", i+1, len(b), err)
+		}
+	}
+	if calls != 64 {
+		t.Errorf("%d files read, want 64: none after the limit", calls)
 	}
 }

@@ -1744,3 +1744,102 @@ reached only through a relay (`TestSeenThroughRelay`, fails when only direct con
 `TestLeaveNetworkDeletesSavedState`: both files go with the network.
 
 **Not proven live.** A real network with devices that come and go.
+
+## Networking on, off and left without a restart (2026-12-28)
+
+Diagram: art-ba90200826651ced5016 (artifacts/diagrams/networking-on-off-and-left-without-a-gateway-restart.json)
+
+**Asked.** A first network must be easy to set up, with a switch for on and off. Today three steps need a restart of the
+gateway: the first network, the switch, and leaving the last network.
+
+**Found** (runs on fresh gateways and reading, 2026-12-27 and 28).
+- `CreateNetwork` on a gateway that never had networking saves the network and answers `restart_required: true`. A second
+  network on the same gateway starts at once. Cause: `serveP2P` makes no server that can reload while `p2p.enabled` is off.
+- `p2p.enabled: false` was saved and named under `restart`, and the node went on. SIGHUP did nothing and logged nothing,
+  because `apply` returned at once with networking off. `ListNetworks` did not show the change that waits.
+- `LeaveNetwork` of the last network saved the settings, then answered `reload_failed` ("still running; no file was
+  deleted"). After a restart the same call worked. Same cause.
+- The calls of the P2P service worked on the settings of the gateway's start. A network left and made again under the same
+  name was refused as existing already.
+- `UpdateSettings` and the P2P service both write the saved file, each under a lock of its own: a setting saved in the
+  moment a network was made lost the network.
+- The phone link and the task store's identity are made once, at the start.
+
+**Decided.** One runtime, always there, empty while networking is off. Four parts, each with tests that fail before:
+
+| Part | What | State |
+|---|---|---|
+| a | off stops every node; the last network is left in one call; `p2p.enabled` applies when saved | built |
+| b | the first network starts live | built |
+| c | the phone link starts and stops live; off is allowed with the phone link on, whose own setting stays | built |
+| d | the task store takes id, signature, network, sequence and chain heads in one step | built |
+
+**Part a, as built.**
+- `apply` reads "off" as "no network": the way a removed network goes already, `Swap`, `Drain` (5 s), `Close`, all nodes
+  in parallel. No second way to stop a node.
+- A gateway whose sign-in lives on a network (`authority.member`) keeps running it: `apply` answers an error, and the
+  save answers `restart: ["p2p.enabled"]`. Its identity is built once at the start (RFC 0059).
+- `settings.Options.Apply` is told which keys changed and may name some that wait for a restart after all. When it fails,
+  the saved file is put back, so the next start does what the running gateway does. Before, a failed apply left the
+  change saved.
+- `settings.Options.FileLock` is the lock of the P2P service's edits, held from the read to the write and not while the
+  change is applied: a reload takes its own lock first and this one second, so the other order would stop both.
+- `settings.Options.InEffect` asks the P2P server whether networking is on, because `CreateNetwork` and `LeaveNetwork`
+  change it too. `ListSettings` shows no change that waits when none does.
+- `Network.running` is new, and optional: a gateway older than the field says nothing, which is not "no".
+  `restart_required` keeps its meaning (saved and not running, also while networking is off), because clients read a
+  false one as "it runs". The web app says "Not running".
+- `LeaveNetwork` refuses the network that carries the gateway's sign-in before it saves anything (`sign_in_network`): it
+  saved first, so the file and what runs would differ until a restart.
+- The calls of the P2P service read the saved settings at each call.
+
+**Part b, as built.** `serveP2P` always makes the runtime; with networking off it is empty: no port, no dial, no file.
+- Networking is one switch. A network made or joined while it is off turns every saved network on; `also_started` in the
+  answer names the others, and `ListNetworks` shows them before (`running` false).
+- SIGHUP while networking is off: with a terminal the gateway ends by the signal, as before (it takes its handler away and
+  sends the signal again, so a program started with SIGHUP ignored still ignores it); without one it reads the settings.
+- The admin port and the main port now serve one P2P server. With networking off each had its own, with its own lock.
+
+**Part c, as built.** One phone link is always served; `Setup` puts `p2p.phone` into effect at each reload.
+- Off (the link, or networking) takes the phone protocol from each node and ends the network's hub: every phone's stream,
+  a stream still in its hello, and the app's `WatchLink`, which answers `node_restarted` so the app asks again. A call
+  then answers `phone_link_disabled`, or `networking_off` when the link is on and networking is not. On makes a new hub: a phone is let in only after
+  the app has named the paired phones again.
+- `p2p.phone.enabled`, `agents`, `terminals` and `requests` apply at once. Terminals off ends every open terminal
+  (`DISABLED`, at the phone and the app); agents off takes the table and the status back. The check is under the hub's
+  lock, so a publish cannot pass the switch.
+- Push and App Attest are read when the link starts, so a change of them waits for the link's next start or a restart.
+- `phone.enabled` no longer needs `p2p.enabled`, nor the other phone settings `phone.enabled`: they stay as set and do
+  nothing while the link is off.
+
+**A network that cannot start is not made.** Create, join, finish and leave are undone when the networks do not start with
+the change: the saved file is put back (`settings.Edit`, the rule the settings service uses) and the files the call made
+are removed (`p2p.DirMark`), never one that was there before nor one outside `p2p.dir`; when the folder was not read whole,
+is another one now, or a path goes through a link, the files stay and the log says so. The answer is `network_not_started` with the cause, and `failed_network` in its metadata names the network that failed,
+which may be another one. Turning networking on is all or none and answers the same way.
+Before, the call answered success with `restart_required`, and the next start of the gateway failed on the saved network.
+When another writer changed the saved file in between, nothing is undone, the log says so and the old answer stays.
+A network that waits did not fail and stays saved, alone, while the others start and stop: one without its pre-shared key
+yet, and one founded with sign-in (`authority.member`), whose identity is built at the next start (`restart_required`).
+
+**Part d, as built.** The task store's `SetIdentity` takes the node id, its signature, the next number and the heads of both
+chains in one step under the lock that orders the writes, read from the log as at a start. A write is before or after it.
+- `Server.OnApplied` calls it after each reload, before the call that caused the reload answers; the node stats follow the
+  same way, so `GetNodeStats` works after a live first start.
+- Off and leave go back to the store's own local id. The numbers of an artifact's versions count per author, so they start
+  at 1 for the new one, as after a restart today. With two networks and no sign-in the store uses the local id, as today.
+- The run table keeps the id it had at the start: it labels the runs of this process.
+- The shares and `never_share` are swapped as one value (`Shares.Replace`), before a node dials.
+
+**Proof** (`cli/p2p_onoff_test.go`). `TestLeaveTheLastNetworkInOneCall` (also: made again under the same name,
+and it makes an invite), `TestNetworkingOffAndOnWithoutARestart` (three rounds, the port is closed, the same peer comes
+back), `TestNetworkingOnThatFailsSavesNothing`, `TestSettingsAndNetworksSavedAtOnce` (loses networks without the shared
+lock), `TestNetworkingWithSignInWaitsForARestart`, `TestTheFirstNetworkStartsWithoutARestart`,
+`TestMakingANetworkWhileOffNamesWhatElseStarts`, `TestHangupWithP2POff`,
+`TestANetworkThatCannotStartIsNotMade`, `TestNetworkingOffAndLeaveWithThePhoneLinkOn`,
+`TestPhoneLinkOffAndOnWhileTheNetworkRuns`, `TestPhoneSwitchesGoOffLive`,
+`TestAnUndoneChangeKeepsOlderFiles`, `TestDirMark`, `TestTheNodesKeyFollowsNetworking`,
+`TestIdentityChangesWhileTheStoreIsWritten`. The first two fail with the old early return.
+No hot path: saves by an admin. A call that reads a node still does one atomic load.
+
+**Not proven live.** A gateway with a paired phone or another member connected while networking goes off and on.

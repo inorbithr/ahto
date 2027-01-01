@@ -59,3 +59,17 @@ func Printable(s string) string {
 // bidi reports the bidirectional embeddings, overrides and isolates (U+202A to U+202E,
 // U+2066 to U+2069).
 func bidi(r rune) bool { return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) }
+
+// Hidden reports a character a reader does not see, or that changes what they see: a control
+// character other than newline, tab and carriage return, a format character (zero width,
+// direction marks, tags), a line or paragraph separator, a filler that shows as nothing and
+// the variation selectors, but for U+FE0F, which picks the colour form of an emoji.
+func Hidden(r rune) bool {
+	switch {
+	case r == '\n' || r == '\t' || r == '\r' || (r >= ' ' && r < 0x7f):
+		return false
+	case unicode.IsControl(r), unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp), bidi(r):
+		return true
+	}
+	return r == 0x115F || r == 0x1160 || r == 0x3164 || r == 0xFFA0 || r == 0x2800 || (r >= 0xFE00 && r <= 0xFE0E) || (r >= 0xE0100 && r <= 0xE01EF)
+}

@@ -1428,7 +1428,7 @@ type isVerifySignInRequest_Proof interface {
 }
 
 type VerifySignInRequest_Key struct {
-	// With a session cookie present this must be a credential of that session's own
+	// With a session present this must be a credential of that session's own
 	// person (reauthentication); any other is refused. A session idle past the
 	// enterprise limit takes only the very key it was signed in with.
 	Key *KeySignature `protobuf:"bytes,2,opt,name=key,proto3,oneof"`
@@ -1781,7 +1781,13 @@ type Session struct {
 	// Whether this is the caller's own session.
 	Current bool `protobuf:"varint,9,opt,name=current,proto3" json:"current,omitempty"`
 	// The browser or client, as its User-Agent names it.
-	Client        string `protobuf:"bytes,10,opt,name=client,proto3" json:"client,omitempty"`
+	Client string `protobuf:"bytes,10,opt,name=client,proto3" json:"client,omitempty"`
+	// Only in the answer that opens a session for a web page, and never again: the second part
+	// of its secret. The first part is in the cookie; a call needs both, so the page keeps this
+	// one in its own storage and sends it in the header ahto-page. Not there for a program, whose
+	// secret is one: programs up to 0.2.17 refuse an answer with a field they do not know, so a
+	// new field of an answer is optional and only set where it says something.
+	PageSecret    *string `protobuf:"bytes,11,opt,name=page_secret,json=pageSecret,proto3,oneof" json:"page_secret,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1882,6 +1888,13 @@ func (x *Session) GetCurrent() bool {
 func (x *Session) GetClient() string {
 	if x != nil {
 		return x.Client
+	}
+	return ""
+}
+
+func (x *Session) GetPageSecret() string {
+	if x != nil && x.PageSecret != nil {
+		return *x.PageSecret
 	}
 	return ""
 }
@@ -9570,7 +9583,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x19CreateOneTimeCodeResponse\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x129\n" +
 	"\n" +
-	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xa8\x03\n" +
+	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xde\x03\n" +
 	"\aSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tperson_id\x18\x02 \x01(\tR\bpersonId\x12#\n" +
@@ -9585,7 +9598,10 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\fneeds_reauth\x18\b \x01(\bR\vneedsReauth\x12\x18\n" +
 	"\acurrent\x18\t \x01(\bR\acurrent\x12\x16\n" +
 	"\x06client\x18\n" +
-	" \x01(\tR\x06client\"\x13\n" +
+	" \x01(\tR\x06client\x12$\n" +
+	"\vpage_secret\x18\v \x01(\tH\x00R\n" +
+	"pageSecret\x88\x01\x01B\x0e\n" +
+	"\f_page_secret\"\x13\n" +
 	"\x11GetSessionRequest\"{\n" +
 	"\x12GetSessionResponse\x123\n" +
 	"\asession\x18\x01 \x01(\v2\x19.ahto.identity.v1.SessionR\asession\x120\n" +
@@ -10768,6 +10784,7 @@ func file_ahto_identity_v1_identity_proto_init() {
 		(*VerifySignInRequest_Passkey)(nil),
 		(*VerifySignInRequest_OneTimeCode)(nil),
 	}
+	file_ahto_identity_v1_identity_proto_msgTypes[8].OneofWrappers = []any{}
 	file_ahto_identity_v1_identity_proto_msgTypes[29].OneofWrappers = []any{
 		(*NewCredential_DeviceKey)(nil),
 		(*NewCredential_Passkey)(nil),

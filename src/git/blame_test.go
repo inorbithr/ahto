@@ -1,10 +1,12 @@
 package git
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -124,5 +126,61 @@ func TestEnsureCommitGraph(t *testing.T) {
 	}
 	if _, err := os.Stat(graph); err != nil {
 		t.Fatalf("blame wrote no commit-graph: %v", err)
+	}
+}
+
+// TestBlameTooLarge: what a blame holds has a bound, by its hunks with their paths and by what the commits say. A line inside
+// a hunk holds nothing.
+func TestBlameTooLarge(t *testing.T) {
+	ids := []string{strings.Repeat("a", 40), strings.Repeat("b", 40)}
+	feed := func(p *blameParser, recs ...string) (err error) {
+		for _, r := range recs {
+			if err = p.feed([]byte(r)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	p := &blameParser{index: map[OID]int{}}
+	if err := feed(p, ids[0]+" 1 1 400000", "\tx"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 2; i <= 400_000; i++ {
+		n := strconv.Itoa(i)
+		if err := feed(p, ids[0]+" "+n+" "+n, "\tx"); err != nil {
+			t.Fatalf("line %d of one hunk: %v", i, err)
+		}
+	}
+	p, hunks := &blameParser{index: map[OID]int{}}, 0
+	var err error
+	for err == nil && hunks < 400_000 {
+		hunks++
+		n := strconv.Itoa(hunks)
+		err = feed(p, ids[hunks%2]+" "+n+" "+n+" 1", "\tx")
+	}
+	if !errors.Is(err, ErrBlameTooLarge) || hunks < 100_000 || hunks > 140_000 {
+		t.Errorf("%d hunks: %v", hunks, err)
+	}
+	for _, c := range []struct {
+		path, hunks int
+		want        error
+	}{{40, 41_000, nil}, {1000, 41_000, ErrBlameTooLarge}} { // a large real file has 41,000 hunks
+		p = &blameParser{index: map[OID]int{}}
+		err = feed(p, ids[0]+" 1 1 1", "filename "+strings.Repeat("p", c.path), "\tx", ids[1]+" 2 2 1", "filename "+strings.Repeat("p", c.path), "\tx")
+		for i := 3; err == nil && i <= c.hunks; i++ {
+			n := strconv.Itoa(i)
+			err = feed(p, ids[i%2]+" "+n+" "+n+" 1", "\tx")
+		}
+		if !errors.Is(err, c.want) {
+			t.Errorf("%d hunks with a path of %d bytes: %v, want %v", c.hunks, c.path, err, c.want)
+		}
+	}
+	p = &blameParser{index: map[OID]int{}}
+	err = feed(p, ids[0]+" 1 1 1")
+	for i := 0; err == nil && i < 32; i++ {
+		err = feed(p, "summary "+strings.Repeat("s", 1<<20))
+	}
+	if !errors.Is(err, ErrBlameTooLarge) {
+		t.Errorf("long summaries: %v", err)
 	}
 }

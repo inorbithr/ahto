@@ -10,7 +10,13 @@ import {
   unreadNote,
   advisoryDots,
   asideLabel,
+  countedDependencies,
+  worstDependencies,
+  countedRows,
+  developmentNote,
+  developmentOnly,
   asideNote,
+  vexNotes,
   asideFilterApplied,
   asideReasonWords,
   asideNoteText,
@@ -429,6 +435,13 @@ test("sevLabel: the word gives way on a phone only to a score", () => {
   assert.deepEqual(sevLabel("low", undefined), { text: "Low", phoneHidden: false });
 });
 
+test("the package boxes leave out a dependency whose findings are all set aside", () => {
+  const deps = [{ name: "a", aside: "" }, { name: "b", aside: "unsound" }, { name: "c", aside: "accepted_by_project" }];
+  assert.deepEqual(countedDependencies(deps).map((d) => d.name), ["a"]);
+  assert.deepEqual(countedDependencies(deps.slice(1)), [], "all set aside");
+  assert.equal(countedDependencies(deps.slice(0, 1)).length, 1, "none set aside");
+});
+
 test("flawedDependencies counts the dependencies the page counts, not those with only set-aside findings (#1288)", () => {
   // golang/go: 42 packages, 5 match vulnerable_only, all 5 have only set-aside findings; the grade says no known
   // vulnerable version, so the tile must say 0 (it said 5).
@@ -439,4 +452,47 @@ test("flawedDependencies counts the dependencies the page counts, not those with
   assert.equal(flawedDependencies({ total: "7", aside: "9" }), 0, "never negative");
   assert.equal(flawedDependencies(undefined), null, "null while it is read");
   assert.equal(flawedDependencies({ total: 0n, aside: 0n }), 0);
+});
+
+test("vexNotes: the refused VEX file first, then every warning; nothing without any", () => {
+  assert.deepEqual(vexNotes(undefined), []);
+  assert.deepEqual(vexNotes({ source: "", error: "", warnings: [] }), []);
+  assert.deepEqual(vexNotes({ source: ".ahto/security.vex.yaml", error: "line 3: no status", warnings: ["deny.toml: not read: line 2"] }), [
+    ".ahto/security.vex.yaml refused: line 3: no status",
+    "Warning: deny.toml: not read: line 2",
+  ]);
+});
+
+test("an accepted finding shown in the default list is left out of what the page counts", () => {
+  const rows = [{ aside: "" }, { aside: "accepted_by_project" }, { aside: "reviewed" }];
+  assert.deepEqual(countedRows(rows), [{ aside: "" }, { aside: "reviewed" }]);
+  assert.equal(countedRows(rows, true).length, 3);
+});
+
+// RFC 0009: findings in packages the project marks as development only are counted apart, and named beside.
+test("development-only findings are named beside the counts, never inside them", () => {
+  assert.equal(developmentNote(12, { critical: 3, high: 9 }), "12 more in development tools (3 critical, 9 high)");
+  assert.equal(developmentNote(0, {}), "");
+  const dev = { name: "d", aside: "", findings: 2n, developmentFindings: 2n };
+  const both = { name: "m", aside: "", findings: 2n, developmentFindings: 1n };
+  const aside = { name: "a", aside: "unsound", findings: 1n, developmentFindings: 1n };
+  assert.deepEqual([dev, both, aside].map(developmentOnly), [true, false, false]);
+  assert.deepEqual(countedDependencies([dev, both, aside]).map((d) => d.name), ["m"]);
+  assert.equal(flawedDependencies({ total: 3n, aside: 1n, development: 1n }), 1);
+  const s = sumGraded([
+    { total: 1n, kev: 0n, fixable: 1n, severities: [{ value: "high", count: 1n }], development: 2n, developmentBySeverity: [{ value: "critical", count: 2n }] },
+    { total: 0n, kev: 0n, fixable: 0n, severities: [] },
+  ]);
+  assert.deepEqual([s.findings, s.counts.high, s.counts.critical, s.development, s.devCounts.critical], [1, 1, 0, 2, 2]);
+});
+
+test("the bars go by the findings that count, not by those in development tools", () => {
+  const dep = (name: string, findings: number, developmentFindings = 0) => ({ name, aside: "", maxSeverity: 3, findings, developmentFindings });
+  const deps = [dep("tools", 10, 9), ...["a", "b", "c", "d", "e", "f", "g"].map((n) => dep(n, 7)), dep("five", 5)];
+  assert.deepEqual(worstDependencies(deps, 8).map((d) => d.name), ["a", "b", "c", "d", "e", "f", "g", "five"]);
+});
+
+test("the default list's counted rows leave out development-only ones", () => {
+  const rows = [{ aside: "", development: false }, { aside: "", development: true }];
+  assert.deepEqual(countedRows(rows), rows.slice(0, 1));
 });

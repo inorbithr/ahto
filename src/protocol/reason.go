@@ -20,6 +20,9 @@ const (
 	// ReasonPhoneLinkDisabled: a PhoneLinkService call on a gateway with p2p.phone.enabled off
 	// (not_found; RFC 0052).
 	ReasonPhoneLinkDisabled = "phone_link_disabled"
+	// ReasonNetworkingOff: the same call where the phone link is on and p2p.enabled is off
+	// (not_found): the link runs again when networking does.
+	ReasonNetworkingOff = "networking_off"
 	// ReasonIdentityOff: a call to an identity rpc on a gateway that has no identity service, and
 	// no network founded on this node waits for a restart. ReasonRestartRequired: the same call
 	// when a network was founded or joined since the gateway started, so the identity service
@@ -49,6 +52,23 @@ func ReasonStatus(code codes.Code, reason, msg string, md map[string]string) err
 		st = d
 	}
 	return st.Err()
+}
+
+// Prefix is err, a status, with prefix before its message: its code, reason and metadata stay.
+func Prefix(prefix string, err error) error {
+	p := status.Convert(err).Proto()
+	p.Message = prefix + p.GetMessage()
+	return status.FromProto(p).Err()
+}
+
+// Meta is the value of key in the ErrorInfo metadata of err, "" when there is none.
+func Meta(err error, key string) string {
+	for _, d := range status.Convert(err).Details() {
+		if ei, ok := d.(*errdetails.ErrorInfo); ok {
+			return ei.GetMetadata()[key]
+		}
+	}
+	return ""
 }
 
 // Reason is the ErrorInfo reason of err, or "" when err is not a status that carries one:

@@ -154,12 +154,12 @@ func TestSetupRegistersEachAgentAndInstallsTheSkill(t *testing.T) {
 
 func TestSetupDryRunChangesNothing(t *testing.T) {
 	s, out, calls := fakeSetup(t, "claude", "codex")
-	s.dry = true
+	s.dry, s.cwd = true, t.TempDir()
 	s.token = func() string { t.Fatal("a dry run read the write token"); return "" }
 	if err := s.setup(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) != 1 { // only claude mcp get
+	if len(*calls) != 0 { // not even claude mcp get, which connects to the server
 		t.Errorf("dry run ran %q", *calls)
 	}
 	if entries, _ := os.ReadDir(s.home); len(entries) != 0 {
@@ -167,6 +167,187 @@ func TestSetupDryRunChangesNothing(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "claude: would add") || !strings.Contains(out.String(), "would write ~/.agents/skills/ahto-mcp") {
 		t.Errorf("dry run said:\n%s", out)
+	}
+}
+
+// A dry run starts no Claude Code (`claude mcp get` connects to the server) and tries no headers helper, whatever
+// the entry is and in whatever file it is: it reads the files and says what it did not try. Control: a run does both.
+func TestSetupDryRunSignsInNowhere(t *testing.T) {
+	const at, ours = "http://127.0.0.1:8080/mcp", "docker exec ahto ahto mcp-headers --listen 127.0.0.1:8080"
+	for _, tc := range []struct{ name, scope, url, helper, say string }{
+		{"current", "user", at, ours, "already has a headers helper; not tried in a dry run"},
+		{"of another role", "user", at, ours + " --grants read", "its role differs"},
+		{"at another listen address", "user", at, "docker exec ahto ahto mcp-headers --listen 127.0.0.1:9", "would replace the MCP server ahto in the user scope"},
+		{"somebody else's", "local", at, "/bin/other headers", "not one ahto wrote; not tried in a dry run)"},
+		{"at another gateway", "local", "http://10.0.0.5:8088/mcp", ours, "it points at http://10.0.0.5:8088/mcp"},
+		{"in the project's file", "project", at, ours, "it is in the project scope"},
+		{"with a default", "project", "${AHTO_TEST_NO_SUCH_URL:-" + at + "}", ours, "it is in the project scope"},
+		{"none", "", "", "", "would add the MCP server ahto"},
+	} {
+		for _, dry := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, dry %v", tc.name, dry), func(t *testing.T) {
+				s, out, _ := fakeSetup(t, "claude")
+				root := t.TempDir()
+				s.cwd = filepath.Join(root, "sub")
+				s.identity, s.helper, s.listen, s.dry = true, ours, "127.0.0.1:8080", dry
+				servers := map[string]any{"mcpServers": map[string]any{"ahto": map[string]any{"type": "http", "url": tc.url, "headersHelper": tc.helper}}}
+				path, conf := filepath.Join(s.home, ".claude.json"), servers
+				switch tc.scope {
+				case "project":
+					path = filepath.Join(root, ".mcp.json") // above the folder
+				case "local":
+					conf = map[string]any{"projects": map[string]any{s.cwd: servers}}
+				}
+				if tc.scope != "" {
+					b, err := json.Marshal(conf)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, b, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				asked, tried := 0, 0
+				s.capture = func(string, ...string) (string, error) {
+					asked++
+					if tc.scope == "" {
+						return "", errors.New("no such server")
+					}
+					return claudeGet(strings.ToUpper(tc.scope[:1])+tc.scope[1:], tc.url), nil
+				}
+				s.handshake = func(string, []string) error { tried++; return nil }
+				if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+					t.Fatal(err)
+				}
+				if dry && (asked != 0 || tried != 0) {
+					t.Errorf("a dry run asked Claude Code %d times and tried the helper %d times:\n%s", asked, tried, out)
+				}
+				if !dry && asked == 0 {
+					t.Error("a run did not ask Claude Code")
+				}
+				if dry && !strings.Contains(out.String(), tc.say) {
+					t.Errorf("want %q:\n%s", tc.say, out)
+				}
+			})
+		}
+	}
+}
+
+// Claude Code keeps an entry of the local scope under the real path of the repository's root, also from a folder below
+// it and through a link. A run there keeps somebody else's helper, and what setup records has the same key.
+func TestSetupLocalEntryFromEveryWayIn(t *testing.T) {
+	for _, tc := range []struct{ name, in, root string }{
+		{"the root", "repo", "repo"}, {"below it", "repo/below", "repo"}, {"a link to the root", "link", "repo"}, {"below a link", "link/below", "repo"},
+		{"a link to a folder without a repository", "plainlink", "plain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, out, calls := fakeSetup(t, "claude")
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range []string{"repo/.git", "repo/below", "plain"} {
+				if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for link, to := range map[string]string{"link": "repo", "plainlink": "plain"} {
+				if err := os.Symlink(filepath.Join(base, to), filepath.Join(base, link)); err != nil {
+					t.Skip("no links here: ", err)
+				}
+			}
+			t.Chdir(filepath.Join(base, tc.in)) // sets PWD too, as a shell does
+			root := filepath.Join(base, tc.root)
+			s.cwd, s.identity, s.helper, s.listen = "", true, "ahto mcp-headers --listen 127.0.0.1:8080", "127.0.0.1:8080"
+			b, err := json.Marshal(map[string]any{"projects": map[string]any{root: map[string]any{"mcpServers": map[string]any{
+				"ahto": map[string]any{"type": "http", "url": "http://127.0.0.1:8080/mcp", "headersHelper": "/bin/other headers"}}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(s.home, ".claude.json"), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s.capture = func(string, ...string) (string, error) { return claudeGet("Local", "http://127.0.0.1:8080/mcp"), nil }
+			s.handshake = func(string, []string) error { return nil }
+			if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+				t.Fatal(err)
+			}
+			if len(*calls) != 0 || !strings.Contains(out.String(), "not one ahto wrote") {
+				t.Errorf("ran %q:\n%s", *calls, out)
+			}
+			if k := s.entryKey("claude", "local"); k != "claude:"+root {
+				t.Errorf("the record's key is %s", k)
+			}
+		})
+	}
+}
+
+// An address may name a value of the environment. It is compared filled in and shown as it is written.
+func TestSetupDryRunShowsNoValueOfTheEnvironment(t *testing.T) {
+	t.Setenv("AHTO_TEST_VALUE", "LAB_FAKE")
+	for written, say := range map[string]string{
+		"http://10.0.0.5:8088/${AHTO_TEST_VALUE}":        "it points at http://10.0.0.5:8088/${AHTO_TEST_VALUE},",
+		"http://10.0.0.5:8088/${AHTO_TEST_VALUE:-other}": "it points at http://10.0.0.5:8088/${AHTO_TEST_VALUE:-other},",
+		"http://10.0.0.5:8088/$AHTO_TEST_VALUE":          "it points at http://10.0.0.5:8088/$AHTO_TEST_VALUE,",
+	} {
+		s, out, _ := fakeSetup(t, "claude")
+		s.dry, s.cwd = true, t.TempDir()
+		if err := os.WriteFile(filepath.Join(s.cwd, ".mcp.json"), []byte(`{"mcpServers":{"ahto":{"type":"http","url":"`+written+`"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := s.setup(t.Context(), []string{"claude"})
+		if all := fmt.Sprint(out, err); err != nil || !strings.Contains(all, say) || strings.Contains(all, "LAB_FAKE") {
+			t.Errorf("%s:\n%s", written, all)
+		}
+		if filled := strings.Contains(s.claudeEntry.url, "LAB_FAKE"); filled != strings.Contains(written, "{") {
+			t.Errorf("%s is compared as %s", written, s.claudeEntry.url)
+		}
+	}
+}
+
+// What the project's file holds writes no line of its own and no control character into the output.
+func TestSetupDryRunPrintsAnAddressOnOneLine(t *testing.T) {
+	s, out, _ := fakeSetup(t, "claude")
+	s.dry, s.cwd = true, t.TempDir()
+	conf := `{"mcpServers":{"ahto":{"type":"http","url":"http://10.0.0.5/mcp)\nclaude: LAB_FAKE LINE\u001b[31m"}}}`
+	if err := os.WriteFile(filepath.Join(s.cwd, ".mcp.json"), []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setup(t.Context(), []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "LAB_FAKE") || strings.Contains(got, "\nclaude: LAB_FAKE") || strings.Contains(got, "\x1b") {
+		t.Errorf("%q", got)
+	}
+}
+
+// The project's file that counts is the nearest that names ahto.
+func TestSetupDryRunPassesAProjectFileWithoutAhto(t *testing.T) {
+	s, out, _ := fakeSetup(t, "claude")
+	root := t.TempDir()
+	s.dry, s.cwd = true, filepath.Join(root, "near")
+	if err := os.Mkdir(s.cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for dir, conf := range map[string]string{root: `{"mcpServers":{"ahto":{"type":"http","url":"http://10.0.0.5:8088/mcp"}}}`, s.cwd: `{"mcpServers":{"other":{"url":"x"}}}`} {
+		if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(conf), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.setup(t.Context(), []string{"claude"}); err != nil || !strings.Contains(out.String(), "it points at http://10.0.0.5:8088/mcp") {
+		t.Errorf("%v:\n%s", err, out)
+	}
+}
+
+// A file that cannot be read is said, and Claude Code is still not asked.
+func TestSetupDryRunSaysAFileItCannotRead(t *testing.T) {
+	s, _, calls := fakeSetup(t, "claude")
+	s.dry = true
+	if err := os.WriteFile(filepath.Join(s.home, ".claude.json"), []byte(`{"mcpServers": {"ahto": `), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setup(t.Context(), []string{"claude"}); err == nil || !strings.Contains(err.Error(), "does not start Claude Code") || len(*calls) != 0 {
+		t.Errorf("error %v, calls %q", err, *calls)
 	}
 }
 
@@ -381,6 +562,15 @@ func TestSplitTOMLTable(t *testing.T) {
 	if rest != "a = 1\n[mcp_servers.ahtox]\nz = 3\n" || tbl != "[mcp_servers.ahto]\nx = 1\n[mcp_servers.ahto.env]\ny = 2\n" {
 		t.Errorf("got %q and %q", tbl, rest)
 	}
+	// Comments inside the table are its own; those after its last key are not.
+	in = "a = 1\n\n[mcp_servers.ahto]\nx = 1\n# in\ny = 2\n# in too\n[mcp_servers.ahto.env]\nz = 3\n\n# mine\n\n[other]\nb = 1\n"
+	tbl, rest = splitTOMLTable([]byte(in), "mcp_servers.ahto")
+	if rest != "a = 1\n\n# mine\n\n[other]\nb = 1\n" || !strings.Contains(tbl, "# in\n") || !strings.Contains(tbl, "# in too\n") {
+		t.Errorf("with comments: got %q and %q", tbl, rest)
+	}
+	if _, rest = splitTOMLTable([]byte("[mcp_servers.ahto]\nx = 1\n\n# [mcp_servers.old]\n# url = \"y\"\n"), "mcp_servers.ahto"); rest != "# [mcp_servers.old]\n# url = \"y\"\n" {
+		t.Errorf("a table commented out at the end: %q", rest)
+	}
 }
 
 // The helper dials the host and port of --mcp-url, also behind --helper-prefix: a gateway
@@ -580,6 +770,18 @@ func TestProbeIdentity(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("status %d: on %v err %v, want %v", code, got, err, want)
 		}
+	}
+	// A redirect is not followed and not called silence: it names the way out (issue #1826).
+	followed := false
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed = true }))
+	defer target.Close()
+	redirect := httptest.NewServer(http.RedirectHandler(target.URL, http.StatusMovedPermanently))
+	defer redirect.Close()
+	if on, err := probeIdentity(t.Context(), redirect.URL+"/mcp"); on || err == nil || !strings.Contains(err.Error(), "use its https URL") || followed {
+		t.Errorf("redirected: on %v err %v, followed %v", on, err, followed)
+	}
+	if err := redirected("https"); strings.Contains(err.Error(), "https") || !strings.Contains(err.Error(), "use the address it answers on") {
+		t.Errorf("an https address was told to use https: %v", err)
 	}
 	if _, err := probeIdentity(t.Context(), "http://127.0.0.1:1/mcp"); err == nil {
 		t.Error("no gateway answered but the probe did not say so")

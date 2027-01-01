@@ -1,0 +1,91 @@
+{
+  "artifact": "art-67f36300a02a7fb15241",
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "mac",
+      "id": "a",
+      "label": "Terminal app"
+    },
+    {
+      "icon": "gateway",
+      "id": "g",
+      "label": "Gateway hub"
+    },
+    {
+      "icon": "phone",
+      "id": "p",
+      "label": "Named phone"
+    },
+    {
+      "icon": "phone",
+      "id": "o",
+      "label": "Other paired phone"
+    }
+  ],
+  "steps": [
+    {
+      "from": "a",
+      "mark": "new",
+      "text": "PublishViews: views and phones, one value",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "mark": "new",
+      "text": "PhoneViews",
+      "to": "p"
+    },
+    {
+      "from": "o",
+      "mark": "new",
+      "text": "PhoneViewOpen, a known view id",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "mark": "new",
+      "reply": true,
+      "text": "end UNSHARED, as for an unknown id",
+      "to": "o"
+    },
+    {
+      "from": "p",
+      "mark": "new",
+      "text": "PhoneViewOpen with its own request id",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "mark": "new",
+      "text": "ViewRequested with the hub's request id",
+      "to": "a"
+    },
+    {
+      "from": "a",
+      "mark": "new",
+      "text": "PushViewPart, at most 16 KiB",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "mark": "new",
+      "text": "PhoneViewPart under the phone's id",
+      "to": "p"
+    },
+    {
+      "from": "a",
+      "mark": "new",
+      "text": "PublishViews without this phone",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "mark": "new",
+      "text": "end UNSHARED and an empty list, at once",
+      "to": "p"
+    }
+  ],
+  "text": "1. Terminal app → Gateway hub: PublishViews: views and phones, one value (new)\n2. Gateway hub → Named phone: PhoneViews (new)\n3. Other paired phone → Gateway hub: PhoneViewOpen, a known view id (new)\n4. Gateway hub → Other paired phone (reply): end UNSHARED, as for an unknown id (new)\n5. Named phone → Gateway hub: PhoneViewOpen with its own request id (new)\n6. Gateway hub → Terminal app: ViewRequested with the hub's request id (new)\n7. Terminal app → Gateway hub: PushViewPart, at most 16 KiB (new)\n8. Gateway hub → Named phone: PhoneViewPart under the phone's id (new)\n9. Terminal app → Gateway hub: PublishViews without this phone (new)\n10. Gateway hub → Named phone: end UNSHARED and an empty list, at once (new)",
+  "title": "A named phone opens a discussion"
+}
