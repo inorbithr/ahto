@@ -278,7 +278,7 @@ export function AboutSystem({ g, error }: { g: Gateway | null; error: string | n
         </div>
       </Card>
 
-      <Card className={GLASS} title="This UI" description="Stamped when the UI was built (vite.config.ts).">
+      <Card className={GLASS} title="This UI" description="Stamped when the UI was built (vite.config.ts). The time is that of its commit.">
         <Facts
           rows={[
             ["Version", mono(__UI_VERSION__)],

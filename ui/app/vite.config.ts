@@ -1,5 +1,6 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +29,7 @@ const forward = (out: { setHeader(name: string, value: string): void }, req: { h
   out.setHeader("Origin", new URL(api).origin);
   if (writeToken) out.setHeader("Ahto-Write", writeToken);
 };
-// The About page shows the UI's own version and when it was built (src/env.d.ts declares them).
+// The About page shows the UI's own version and the time of its commit (src/env.d.ts declares them).
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version?: string };
 
 // The docs at /docs (atlas/prd/0003): the repository's README and docs/*.md, split into pages at build time with
@@ -36,6 +37,19 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 // Markdown at /docs/<slug>.md, listed in /llms.txt and joined in /llms-full.txt. The dev server answers those
 // addresses itself; a build writes them as files next to index.html.
 const repo = fileURLToPath(new URL("../../", import.meta.url));
+
+// The time shown as "Built" is the commit's, never the clock's, so that one commit gives one bundle:
+// SOURCE_DATE_EPOCH (seconds) when it is set, else the commit time of HEAD, else "unknown" (the image build has
+// no .git, deploy/docker/Dockerfile.dockerignore).
+function builtAt(): string {
+  let epoch = process.env.SOURCE_DATE_EPOCH;
+  try {
+    epoch ||= execFileSync("git", ["log", "-1", "--format=%ct"], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    // no git, or not a checkout
+  }
+  return epoch ? new Date(Number(epoch) * 1000).toISOString() : "unknown";
+}
 const docsDir = `${repo}docs/`;
 const docSources = () => [
   { file: "README.md", text: readFileSync(`${repo}README.md`, "utf8") },
@@ -155,7 +169,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), ahtoDocs(), npmLicences()],
   define: {
     __UI_VERSION__: JSON.stringify(pkg.version ?? "0.0.0"),
-    __UI_BUILT_AT__: JSON.stringify(new Date().toISOString()),
+    __UI_BUILT_AT__: JSON.stringify(builtAt()),
   },
   build: { assetsInlineLimit: 0 },
   server: {

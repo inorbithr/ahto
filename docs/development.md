@@ -255,7 +255,8 @@ is a finished one. The shape, so a reader sees the message in ten seconds:
 
 A paragraph is 3 sentences at most; put the rest in bullets. `scripts/release-overview-check.sh
 <file>` fails a file with no bold summary, no `## Highlights`, no `## Before you upgrade`, a
-"What's Changed" heading or a longer paragraph; the first job of the release runs it on the file
+"What's Changed" heading, a longer paragraph or a relative link (the release page has no folder to
+resolve it from: write the full address at the tag); the first job of the release runs it on the file
 the tag uses, the rehearsal's too, and `scripts/release-overview-check-test.sh` proves it
 (`mise run release:test`). It checks the shape, not the facts: say what a user gains, not what
 changed in the code. An older file (before v0.2.5) does not follow this shape.

@@ -1,0 +1,124 @@
+{
+  "artifact": "art-e6a2edf0c22a28cc519d",
+  "edges": [
+    {
+      "from": "commit",
+      "label": "git log %ct",
+      "state": "new",
+      "style": "data",
+      "to": "vite"
+    },
+    {
+      "from": "vite",
+      "label": "build time",
+      "style": "data",
+      "to": "about"
+    },
+    {
+      "from": "image",
+      "label": "pnpm build",
+      "style": "call",
+      "to": "vite"
+    },
+    {
+      "from": "commit",
+      "label": "build arg",
+      "state": "new",
+      "style": "data",
+      "to": "image"
+    },
+    {
+      "from": "notes",
+      "label": "tag job",
+      "style": "flow",
+      "to": "check"
+    },
+    {
+      "from": "check",
+      "label": "published as is",
+      "style": "flow",
+      "to": "page"
+    }
+  ],
+  "height": 356,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "or SOURCE_DATE_EPOCH",
+      "h": 60,
+      "id": "commit",
+      "kind": "file",
+      "name": "git commit",
+      "w": 200,
+      "x": 20,
+      "y": 40
+    },
+    {
+      "detail": "builtAt(): commit time",
+      "h": 60,
+      "id": "vite",
+      "kind": "app",
+      "name": "vite.config.ts",
+      "state": "changed",
+      "w": 240,
+      "x": 340,
+      "y": 40
+    },
+    {
+      "detail": "Built = commit time",
+      "h": 60,
+      "id": "about",
+      "kind": "web",
+      "name": "About page",
+      "state": "changed",
+      "w": 220,
+      "x": 700,
+      "y": 40
+    },
+    {
+      "detail": "passes SOURCE_DATE_EPOCH",
+      "h": 60,
+      "id": "image",
+      "kind": "app",
+      "name": "Image build",
+      "state": "changed",
+      "w": 240,
+      "x": 340,
+      "y": 160
+    },
+    {
+      "detail": "full address at the tag",
+      "h": 60,
+      "id": "notes",
+      "kind": "file",
+      "name": "v0.2.21.md",
+      "state": "changed",
+      "w": 200,
+      "x": 20,
+      "y": 280
+    },
+    {
+      "detail": "refuses relative links",
+      "h": 60,
+      "id": "check",
+      "kind": "test",
+      "name": "Overview check",
+      "state": "changed",
+      "w": 240,
+      "x": 340,
+      "y": 280
+    },
+    {
+      "h": 60,
+      "id": "page",
+      "kind": "web",
+      "name": "Release page",
+      "w": 220,
+      "x": 700,
+      "y": 280
+    }
+  ],
+  "text": "git commit (or SOURCE_DATE_EPOCH)\nvite.config.ts (builtAt(): commit time) (changed)\nAbout page (Built = commit time) (changed)\nImage build (passes SOURCE_DATE_EPOCH) (changed)\nv0.2.21.md (full address at the tag) (changed)\nOverview check (refuses relative links) (changed)\nRelease page\ngit commit → vite.config.ts: git log %ct (new)\nvite.config.ts → About page: build time\nImage build → vite.config.ts: pnpm build\ngit commit → Image build: build arg (new)\nv0.2.21.md → Overview check: tag job\nOverview check → Release page: published as is",
+  "title": "Same commit, same web page; no relative links in release notes",
+  "width": 936
+}

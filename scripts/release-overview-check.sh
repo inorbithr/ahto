@@ -2,8 +2,9 @@
 # release-overview-check.sh <file> checks the shape of a release overview, docs/releases/<tag>.md
 # (docs/development.md, "Release highlights"): a bold one-line summary before the first section,
 # a "## Highlights" and a "## Before you upgrade" section, no "What's Changed" (GitHub adds that
-# list below the file), and no paragraph over 3 sentences. Bullets, tables, headings, code fences
-# and HTML lines are not paragraphs. Exit 1 with one message per problem. Used by the tag job of
+# list below the file), no relative link (a release page has no folder to resolve it from: write
+# the full address at the tag), and no paragraph over 3 sentences. Bullets, tables, headings, code
+# fences and HTML lines are not paragraphs. Exit 1 with one message per problem. Used by the tag job of
 # .github/workflows/release.yml and proved by scripts/release-overview-check-test.sh.
 set -euo pipefail
 f="${1:?usage: release-overview-check.sh <file>}"
@@ -20,6 +21,15 @@ function flush(   n, s, t) {
 }
 /^```/ { flush(); fence = !fence; next }
 fence { next }
+# links: [text](target) and "[name]: target"; code spans are not links
+{
+	l = $0; gsub(/`[^`]*`/, "", l)
+	while (match(l, /\]\([^)]*\)|^\[[^]]+\]:[[:space:]]*[^[:space:]]+/)) {
+		u = substr(l, RSTART, RLENGTH); l = substr(l, RSTART + RLENGTH)
+		sub(/^(\]\(|\[[^]]+\]:[[:space:]]*)/, "", u); sub(/\)$/, "", u)
+		if (u !~ /^<?(https?:\/\/|mailto:|#)/) err("line " NR ": relative link " u " leads nowhere on a release page")
+	}
+}
 /^[[:space:]]*$/ { flush(); next }
 /^## What.s Changed/ { err("line " NR ": remove \"What'"'"'s Changed\": GitHub adds that list"); next }
 /^## Highlights[[:space:]]*$/ { flush(); hi = 1; started = 1; next }

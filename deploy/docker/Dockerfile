@@ -24,6 +24,8 @@ RUN pnpm install --frozen-lockfile
 COPY ui/app ./
 COPY README.md /src/README.md
 COPY docs /src/docs
+# The context has no .git: the time the web app shows comes in as this argument (vite.config.ts).
+ARG SOURCE_DATE_EPOCH
 RUN pnpm build && test -f dist/index.html
 
 # The binary: the same Go image, packages and build script as the Linux release.
