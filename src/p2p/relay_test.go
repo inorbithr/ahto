@@ -221,7 +221,9 @@ func TestRelayClientReservesAndMemberDials(t *testing.T) {
 func TestRelayReservationRenewedAfterLinkDrops(t *testing.T) {
 	var src atomic.Pointer[Node] // whose relays AutoRelay is given; nil is none
 	m := newRelayMeshNAT(t, nil, 0, func(*Settings) {}, libp2p.ForceReachabilityPrivate(), relaySource(&src, 200*time.Millisecond))
-	m.nat.bootMin = 10 * time.Millisecond
+	m.nat.mu.Lock()
+	m.nat.bootMin = 10 * time.Millisecond // the running dial loop reads it under mu
+	m.nat.mu.Unlock()
 	held := func() bool { return m.reserved() && len(m.nat.heldRelays()) == 1 }
 	src.Store(m.nat)
 	testwait.Eventually(t, "nat holds a reservation on the relay", held)

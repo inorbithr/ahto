@@ -72,7 +72,9 @@ func wantReason(t *testing.T, what string, err error, code codes.Code, reason st
 func TestAdmitMemberChecksThePendingRequest(t *testing.T) {
 	t.Run("after expiry", func(t *testing.T) {
 		a := newAdmitRig(t)
-		a.admin.pair.now = func() time.Time { return time.Now().Add(time.Hour) }
+		a.admin.pair.mu.Lock()
+		a.admin.pair.now = func() time.Time { return time.Now().Add(time.Hour) } // the expire tick reads it under mu
+		a.admin.pair.mu.Unlock()
 		wantReason(t, "expired request", a.admit(a.id, a.key), codes.FailedPrecondition, ReasonSigningKeyChanged)
 		if a.called != 0 {
 			t.Fatal("Admit ran")
