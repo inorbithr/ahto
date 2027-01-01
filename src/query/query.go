@@ -87,8 +87,12 @@ type Engine struct {
 	headFilled map[string]bool
 	headKept   map[string]headKept // by repository id: what was filled, from which snapshot
 	headPrev   map[string]headKept // the rows the previous lake state's engine filled
-	headWalks  int                 // repositories whose graph was walked, not reused
-	argFilled  map[string]bool     // the names repo_arg has been asked for
+	// LoadHistories: by repository id, the lake files they were read from, and what stands for all when that failed.
+	histories    map[string]string
+	historyFiles []string
+	unread       string
+	headWalks    int             // repositories whose graph was walked, not reused
+	argFilled    map[string]bool // the names repo_arg has been asked for
 
 	// keptTmpOnce removes the temporary files an earlier crash left in warm/, once
 	// (keptfile.go). rustDerives counts the Rust row derivations (rustAll), rustFiles the kept

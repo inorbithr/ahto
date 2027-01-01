@@ -1,0 +1,202 @@
+{
+  "artifact": "art-1cc9ac66ede50ebafefd",
+  "edges": [
+    {
+      "from": "C",
+      "to": "R"
+    },
+    {
+      "from": "C",
+      "to": "S"
+    },
+    {
+      "from": "N",
+      "to": "F"
+    },
+    {
+      "from": "F",
+      "label": "no",
+      "to": "O"
+    },
+    {
+      "from": "F",
+      "label": "yes",
+      "to": "L"
+    },
+    {
+      "from": "F",
+      "label": "cannot be read",
+      "to": "P"
+    },
+    {
+      "from": "R",
+      "to": "L"
+    },
+    {
+      "from": "L",
+      "to": "V"
+    },
+    {
+      "from": "O",
+      "to": "V"
+    },
+    {
+      "from": "S",
+      "to": "V"
+    },
+    {
+      "from": "P",
+      "to": "V"
+    },
+    {
+      "from": "V",
+      "to": "A"
+    },
+    {
+      "from": "V",
+      "to": "B"
+    },
+    {
+      "from": "V",
+      "to": "D"
+    },
+    {
+      "from": "V",
+      "to": "H"
+    },
+    {
+      "from": "H",
+      "to": "W"
+    },
+    {
+      "from": "H",
+      "to": "T"
+    }
+  ],
+  "height": 588,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "h": 46,
+      "id": "C",
+      "name": "Crawl with a greater depth or of the whole history",
+      "w": 200,
+      "x": 252.5,
+      "y": 16
+    },
+    {
+      "h": 46,
+      "id": "R",
+      "name": "New rows in repo_commits: older commits, or a commit that is no longer cut",
+      "w": 200,
+      "x": 128,
+      "y": 118
+    },
+    {
+      "h": 46,
+      "id": "S",
+      "name": "Same refs the snapshot id stays",
+      "w": 200,
+      "x": 352,
+      "y": 118
+    },
+    {
+      "h": 46,
+      "id": "N",
+      "name": "New state of the lake",
+      "w": 175,
+      "x": 476.5,
+      "y": 16
+    },
+    {
+      "h": 46,
+      "id": "F",
+      "name": "Did the files of repo_commits change?",
+      "w": 200,
+      "x": 576,
+      "y": 118
+    },
+    {
+      "h": 46,
+      "id": "O",
+      "name": "Counts of the state before",
+      "w": 200,
+      "x": 352,
+      "y": 220
+    },
+    {
+      "h": 46,
+      "id": "L",
+      "name": "Engine.LoadHistories rows of each repository that has a shallow one",
+      "w": 200,
+      "x": 128,
+      "y": 220
+    },
+    {
+      "h": 46,
+      "id": "P",
+      "name": "Position of this state for every repository",
+      "w": 200,
+      "x": 576,
+      "y": 220
+    },
+    {
+      "h": 46,
+      "id": "V",
+      "name": "Repo.Version snapshot + number of rows",
+      "w": 200,
+      "x": 352,
+      "y": 322
+    },
+    {
+      "h": 46,
+      "id": "A",
+      "name": "Versions of the built-ins keepVersions",
+      "w": 200,
+      "x": 16,
+      "y": 424
+    },
+    {
+      "h": 46,
+      "id": "B",
+      "name": "Answers of the web page in memory and in lake/warm",
+      "w": 200,
+      "x": 240,
+      "y": 424
+    },
+    {
+      "h": 46,
+      "id": "D",
+      "name": "Heads, commits_of, uses index, security",
+      "w": 200,
+      "x": 464,
+      "y": 424
+    },
+    {
+      "h": 46,
+      "id": "H",
+      "name": "ETag, and no-cache in place of immutable for a cut history",
+      "w": 200,
+      "x": 688,
+      "y": 424
+    },
+    {
+      "h": 46,
+      "id": "W",
+      "name": "The browser asks again",
+      "w": 182,
+      "x": 249,
+      "y": 526
+    },
+    {
+      "h": 46,
+      "id": "T",
+      "name": "The open tab drops the answers when the lake moves",
+      "w": 200,
+      "x": 455,
+      "y": 526
+    }
+  ],
+  "text": "Crawl with a greater depth or of the whole history\nNew rows in repo_commits: older commits, or a commit that is no longer cut\nSame refs the snapshot id stays\nNew state of the lake\nDid the files of repo_commits change?\nCounts of the state before\nEngine.LoadHistories rows of each repository that has a shallow one\nPosition of this state for every repository\nRepo.Version snapshot + number of rows\nVersions of the built-ins keepVersions\nAnswers of the web page in memory and in lake/warm\nHeads, commits_of, uses index, security\nETag, and no-cache in place of immutable for a cut history\nThe browser asks again\nThe open tab drops the answers when the lake moves\nCrawl with a greater depth or of the whole history → New rows in repo_commits: older commits, or a commit that is no longer cut\nCrawl with a greater depth or of the whole history → Same refs the snapshot id stays\nNew state of the lake → Did the files of repo_commits change?\nDid the files of repo_commits change? → Counts of the state before: no\nDid the files of repo_commits change? → Engine.LoadHistories rows of each repository that has a shallow one: yes\nDid the files of repo_commits change? → Position of this state for every repository: cannot be read\nNew rows in repo_commits: older commits, or a commit that is no longer cut → Engine.LoadHistories rows of each repository that has a shallow one\nEngine.LoadHistories rows of each repository that has a shallow one → Repo.Version snapshot + number of rows\nCounts of the state before → Repo.Version snapshot + number of rows\nSame refs the snapshot id stays → Repo.Version snapshot + number of rows\nPosition of this state for every repository → Repo.Version snapshot + number of rows\nRepo.Version snapshot + number of rows → Versions of the built-ins keepVersions\nRepo.Version snapshot + number of rows → Answers of the web page in memory and in lake/warm\nRepo.Version snapshot + number of rows → Heads, commits_of, uses index, security\nRepo.Version snapshot + number of rows → ETag, and no-cache in place of immutable for a cut history\nETag, and no-cache in place of immutable for a cut history → The browser asks again\nETag, and no-cache in place of immutable for a cut history → The open tab drops the answers when the lake moves",
+  "width": 904
+}

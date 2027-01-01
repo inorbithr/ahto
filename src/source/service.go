@@ -338,7 +338,7 @@ func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest, tr *cal
 		// and the .mailmap at the snapshot's head, and the profiles come from author_logins.
 		// So the answer is kept across states under all of them (issue 348, ADR 0041).
 		hide := s.public.Load()
-		ck := strings.Join([]string{"GetFile", st.lakeID, r.Row.RepoID, r.Snapshot, st.logins, strconv.FormatBool(hide), string(commit), req.GetPath()}, "\x00")
+		ck := strings.Join([]string{"GetFile", st.lakeID, r.Row.RepoID, r.Version(), st.logins, strconv.FormatBool(hide), string(commit), req.GetPath()}, "\x00")
 		if v, ok := s.kept.get(ck); ok {
 			if !entryOnly {
 				return v.(*sourcev1.GetFileResponse), nil
@@ -760,7 +760,7 @@ func keptRead[T proto.Message](ctx context.Context, s *Server, st *state, r *que
 	if err != nil {
 		return zero, StatusOf(err)
 	}
-	ck := strings.Join([]string{method, st.lakeID, r.Row.RepoID, r.Snapshot, st.logins, string(key)}, "\x00")
+	ck := strings.Join([]string{method, st.lakeID, r.Row.RepoID, r.Version(), st.logins, string(key)}, "\x00")
 	if v, ok := s.kept.get(ck); ok {
 		return v.(T), nil
 	}

@@ -21,10 +21,10 @@ import (
 // The files the gateway keeps in <lake>/warm/ across a restart (atlas/adr/0060): the Rust
 // rows (rustmod.go) and the answers the pages open with (keptanswer.go). They share one layout,
 // written and read here: a magic naming the kind, a format version, the lake schema version, the
-// repository id and the snapshot id, the kind's body, and a CRC32 of all of it. One file per
+// repository id and its Version, the kind's body, and a CRC32 of all of it. One file per
 // kind and repository, named by a hash of the repository id, written through a temporary file
 // and a rename so a reader never sees half of it. A file is a cache: one that is missing,
-// short, damaged, of another format, schema, repository or snapshot is ignored and rebuilt,
+// short, damaged, of another format, schema, repository or Version is ignored and rebuilt,
 // never an error.
 
 // keptKind is one kind of kept file.
@@ -56,7 +56,7 @@ func (e *Engine) keptPath(k keptKind, repoID string) string {
 	return filepath.Join(e.dir, "warm", k.prefix+"-"+keptHash(repoID)+".bin")
 }
 
-// writeKept keeps what body writes for r's repository and snapshot; it reports whether it
+// writeKept keeps what body writes for r's repository and Version; it reports whether it
 // wrote. A failure (a lake opened read-only, a full disk) leaves no file and costs only the
 // next start's rebuild.
 func (e *Engine) writeKept(k keptKind, r *Repo, body func(*keptWriter)) bool {
@@ -70,7 +70,7 @@ func (e *Engine) writeKept(k keptKind, r *Repo, body func(*keptWriter)) bool {
 	w.u32(k.version)
 	w.put(int32(lake.SchemaVersion))
 	w.str(r.Row.RepoID)
-	w.str(r.Snapshot)
+	w.str(r.Version())
 	body(w)
 	w.put(crc32.ChecksumIEEE(w.buf.Bytes()))
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
@@ -95,7 +95,7 @@ func (e *Engine) writeKept(k keptKind, r *Repo, body func(*keptWriter)) bool {
 }
 
 // readKept returns a reader at the body of the kept file of kind k for r's repository when the
-// file is whole and was written for this format, lake schema, repository and snapshot; nil
+// file is whole and was written for this format, lake schema, repository and Version; nil
 // otherwise.
 func (e *Engine) readKept(k keptKind, r *Repo) *keptReader {
 	p := e.keptPath(k, r.Row.RepoID)
@@ -113,7 +113,7 @@ func (e *Engine) readKept(k keptKind, r *Repo) *keptReader {
 	body = body[len(k.magic):]
 	d := &keptReader{s: unsafe.String(unsafe.SliceData(body), len(body))} //nolint:gosec // no copy: nothing writes to b after this
 	if d.u32() != k.version || int32(d.u32()) != int32(lake.SchemaVersion) ||
-		d.str() != r.Row.RepoID || d.str() != r.Snapshot || d.err != nil {
+		d.str() != r.Row.RepoID || d.str() != r.Version() || d.err != nil {
 		return nil
 	}
 	return d

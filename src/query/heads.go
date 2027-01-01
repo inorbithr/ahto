@@ -380,6 +380,7 @@ func (e *Engine) headRowsKept(ctx context.Context, arg string) ([][]any, error) 
 	if snap == "" {
 		return nil, nil
 	}
+	snap += e.history(id)
 	k, ok := e.headKept[id]
 	if p, had := e.headPrev[id]; !ok && had && p.snap == snap {
 		k, ok = p, true

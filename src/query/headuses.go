@@ -71,7 +71,7 @@ func (r *Repo) KeepUses(old *Repo, same bool) {
 		r.was.Store(old.was.Load())
 		return
 	}
-	if same && old.Snapshot == r.Snapshot {
+	if same && old.Version() == r.Version() {
 		h := *hu
 		h.read = r.e.usesFiles()
 		r.hu.Store(&h)

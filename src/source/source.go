@@ -190,7 +190,7 @@ type state struct {
 	// stamps are the search index stamps counted in this state (searchStamp).
 	stampMu sync.Mutex
 	stamps  map[string]string
-	// snaps is every live repository's id and snapshot, sorted: holdersOfPath's answers
+	// snaps is every live repository's id and Version, sorted: holdersOfPath's answers
 	// are kept in Server.kept under it, so a new manifest that moved no head keeps them.
 	snaps string
 	// err is why there is no engine, such as lake.ErrNoLake.
@@ -513,6 +513,18 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 	if st.engine, err = openLocked(ctx, func() (*query.Engine, error) { return query.OpenLakes(ctx, ls) }); err != nil {
 		return fail(err)
 	}
+	prev := s.peek()
+	var last *query.Engine
+	if prev != nil {
+		last = prev.engine
+	}
+	if err := st.engine.LoadHistories(ctx, last); err != nil {
+		if ctx.Err() != nil {
+			return fail(err)
+		}
+		// It serves only what is kept, so this state answers without that.
+		s.logger.Warn().Err(err).Int64("manifest_seq", st.seq).Msg("source: nothing kept is used for this state")
+	}
 	for _, row := range st.catalog.Repos() {
 		if row.RemovedRun != nil {
 			continue
@@ -522,14 +534,13 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 			st.repos[row.RepoID] = r
 		}
 	}
-	// A repository at the snapshot the last state read keeps its heads (#644).
-	prev := s.peek()
+	// A repository at the Version the last state read keeps its heads (#644).
 	snaps := make([]string, 0, len(st.repos))
 	for id, r := range st.repos {
 		if prev != nil {
 			r.KeepFrom(prev.repos[id])
 		}
-		snaps = append(snaps, id+":"+r.Snapshot)
+		snaps = append(snaps, id+":"+r.Version())
 	}
 	slices.Sort(snaps)
 	st.snaps = strings.Join(snaps, " ")
@@ -1206,7 +1217,7 @@ func (s *Server) CommitHolders(ctx context.Context, commits []string) (map[strin
 }
 
 // holdersOfPath is the ids of the repositories whose default branch head has path, sorted.
-// The answer is kept in s.kept by every repository's snapshot (st.snaps): a write to the
+// The answer is kept in s.kept by every repository's Version (st.snaps): a write to the
 // lake that moves a head asks again, a manifest that moves none does not.
 func (s *Server) holdersOfPath(ctx context.Context, st *state, path string) ([]string, error) {
 	key := "holders\x00" + st.snaps + "\x00" + path

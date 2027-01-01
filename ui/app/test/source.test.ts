@@ -3,6 +3,7 @@
 // Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { callText } from "../src/api.ts";
 import { addPage } from "../src/paging.ts";
 import { findingsAddress } from "../src/security-source.ts";
 import {
@@ -16,6 +17,7 @@ import {
   forgetRefs,
   getFile,
   getText,
+  refreshSource,
   KEPT_MAX,
   keptCount,
   getTree,
@@ -26,8 +28,10 @@ import {
   readmeOf,
   sharedRead,
   sortEntries,
+  walkCommits,
   type TreeEntry,
 } from "../src/source.ts";
+
 
 const REPO = "github.com/golang/example";
 const C = "7f05d217867b2af52b0a28c6d1c91df97e1b5b39";
@@ -125,6 +129,38 @@ test("kept answers are capped: the oldest makes room, and an evicted text is rea
   const before = asked.length;
   await getText(RAW);
   assert.equal(asked.length, before + 1);
+});
+
+test("when the lake moves, the answers of a repository with a cut history are asked for again, and no others", async () => {
+  const CUT = "example.com/cut/repo";
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const res = await answer(input, init);
+    const of = new URL(url, "http://x").searchParams.get("repo");
+    if (url.startsWith("/api/v1/source/commit?")) return new Response(JSON.stringify({ commit: C, parents: [] }), { status: 200, headers: of === CUT ? { "cache-control": "no-cache" } : {} });
+    // The gateway sends every event stream with this header, whatever it is about.
+    if (url.startsWith("/api/v1/source/activity/stream?")) return new Response("event: done\ndata: {}\n\n", { status: 200, headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
+    if (of === CUT) res.headers.set("cache-control", "private, no-cache");
+    return res;
+  }) as typeof fetch;
+  const visit = async () => {
+    await getTree(CUT, C, "hello");
+    await getTree(REPO, C, "hello");
+    await getText(RAW);
+    await walkCommits(CUT, C);
+    await walkCommits(REPO, C);
+  };
+  await callText("/v1/source/activity/stream?repo=" + encodeURIComponent(REPO));
+  asked = [];
+  await visit();
+  await visit();
+  assert.equal(asked.length, 5, "nothing is asked twice while the lake stays");
+  asked = [];
+  refreshSource();
+  await visit();
+  assert.equal(asked.length, 2, "the tree and the walk");
+  for (const url of asked) assert.match(url, /cut/);
 });
 
 test("a folder, a file in it and the folder again: the second visit costs no request", async () => {

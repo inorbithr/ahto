@@ -20,8 +20,8 @@ import (
 const cacheEntries = 1024
 
 // keptEntries is how many answers the server keeps across manifests (Server.kept): code
-// scans and security analyses by commit, repository stats by snapshot, file answers by
-// snapshot and commit. A new manifest that leaves a repository's snapshot as it was (a
+// scans and security analyses by commit, repository stats by Version, file answers by
+// Version and commit. A new manifest that leaves a repository's Version as it was (a
 // sync that found nothing new, a crawl of another repository) reads none of them again.
 const keptEntries = 1024
 
@@ -91,8 +91,9 @@ func (c *lru) del(key string) { c.c.Del(key) }
 func (c *lru) add(key string, val any) { c.c.Add(key, val) }
 
 // immutableRoutes are the REST routes whose answer never changes when they are given
-// full commit ids (fixedCommit). Resolve, ListRepositories, GetUpkeep (its answer moves with as_of),
-// RunQuery and WatchSnapshots are not among them.
+// full commit ids (fixedCommit) and the repository's history was never cut (etag).
+// Resolve, ListRepositories, GetUpkeep (its answer moves with as_of), RunQuery and
+// WatchSnapshots are not among them.
 var immutableRoutes = map[string]bool{
 	"/v1/source/tree":          true,
 	"/v1/source/file":          true,
@@ -119,14 +120,14 @@ func (s *Server) restSurface() protocol.Surface {
 				next.ServeHTTP(w, r)
 				return
 			}
-			etag := s.etag(r)
-			if !g.Authorizing() && matchETag(r.Header.Get("If-None-Match"), etag) {
+			etag, cache := s.etag(g, r, r.URL.Query().Get("repo"))
+			if etag != "" && !g.Authorizing() && matchETag(r.Header.Get("If-None-Match"), etag) {
 				w.Header().Set("ETag", etag)
-				g.SetImmutable(w.Header())
+				cache(w.Header())
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
-			next.ServeHTTP(&cacheWriter{ResponseWriter: w, g: g, etag: etag}, r)
+			next.ServeHTTP(&cacheWriter{ResponseWriter: w, cache: cache, etag: etag}, r)
 		})
 	})
 }
@@ -145,21 +146,51 @@ func fixedCommit(q url.Values) bool {
 	return true
 }
 
-// etag names a REST answer: the same request to the same lake and ahto version always
-// gets the same answer.
-func (s *Server) etag(r *http.Request) string {
-	lakeID := ""
-	if st := s.peek(); st != nil {
-		lakeID = st.lakeID
+// etag names a REST answer about repo, and cache sets how long a browser may keep it. The same request to the same lake
+// and ahto version always gets the same answer, but for a repository whose history a crawl with a depth cut: a later
+// crawl brings older commits of the same commit id. Its answers have its Version in the name, and are asked for again.
+//
+// So are those of a repository this state does not name: the call may find it by the commit (repoOf), or in a newer
+// state. Their name has the state's position, and without a state they have none. cache looks when the answer is
+// written, so at the state that answered or a later one.
+func (s *Server) etag(g *protocol.Gateway, r *http.Request, repo string) (etag string, cache func(http.Header)) {
+	cache = func(h http.Header) {
+		if q := s.peek().known(repo); q != nil && !q.MayGrow() {
+			g.SetImmutable(h)
+			return
+		}
+		g.SetRevalidate(h)
 	}
-	return `"` + digest.Hex(16, []byte(s.version+"\x00"+lakeID+"\x00"+r.URL.RequestURI())) + `"`
+	st := s.peek()
+	if st == nil || st.engine == nil { // no lake yet, one that cannot be read, or closing: the call says so
+		return "", cache
+	}
+	version := ""
+	if q := st.known(repo); q == nil {
+		version = "\x00" + st.engine.Snapshot()
+	} else if q.MayGrow() {
+		version = "\x00" + q.Version()
+	}
+	return `"` + digest.Hex(16, []byte(s.version+"\x00"+st.lakeID+"\x00"+r.URL.RequestURI()+version)) + `"`, cache
 }
 
-// cacheWriter adds the cache headers to a 200 answer only, so an error is never cached,
-// and none when etag is empty.
+// known is the repository that name selects in this state, nil when it selects none.
+func (st *state) known(name string) *query.Repo {
+	if st == nil || st.catalog == nil {
+		return nil
+	}
+	row, err := st.catalog.Select(name, "repo")
+	if err != nil {
+		return nil
+	}
+	return st.repos[row.RepoID]
+}
+
+// cacheWriter adds the cache headers to a 200 answer only, so an error is never cached:
+// what cache sets, nothing when it is nil, and an ETag when there is one.
 type cacheWriter struct {
 	http.ResponseWriter
-	g     *protocol.Gateway
+	cache func(http.Header) // sets how long the answer may be kept
 	etag  string
 	wrote bool
 }
@@ -167,8 +198,10 @@ type cacheWriter struct {
 func (c *cacheWriter) WriteHeader(code int) {
 	if !c.wrote {
 		c.wrote = true
+		if code == http.StatusOK && c.cache != nil {
+			c.cache(c.Header())
+		}
 		if code == http.StatusOK && c.etag != "" {
-			c.g.SetImmutable(c.Header())
 			c.Header().Set("ETag", c.etag)
 		}
 	}

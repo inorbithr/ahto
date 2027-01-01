@@ -17,8 +17,9 @@ import (
 // repoVersion is the last manifest at which what the lake says of one repository changed, and
 // its position (lake.Position), which names it.
 type repoVersion struct {
-	m  lake.Manifest
-	at string
+	m    lake.Manifest
+	at   string
+	repo string // query.Repo.Version there
 }
 
 // repoVersion names the lake snapshot at which the answers about repo last changed. Every lake
@@ -76,12 +77,12 @@ func (s *Server) keepVersions(ctx context.Context, st, prev *state, ms []lake.Ma
 	}
 	same := map[int64]bool{} // by the sequence of the version's manifest
 	for id, r := range st.repos {
-		st.since[id] = repoVersion{ms[0], st.at}
+		st.since[id] = repoVersion{ms[0], st.at, r.Version()}
 		if prev == nil {
 			continue
 		}
 		v, ok := prev.since[id]
-		if !ok || !query.SameRepo(v.m, ms[0], id) {
+		if !ok || v.repo != r.Version() || !query.SameRepo(v.m, ms[0], id) {
 			r.KeepUses(prev.repos[id], false)
 			continue
 		}

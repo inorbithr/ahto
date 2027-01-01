@@ -7,11 +7,12 @@
 // for the tab's life by its address, and a second visit, or a second caller while the first is in
 // flight, costs no request. A ref is resolved once, and the repositories are listed once, until
 // `refreshSource` (Reload, or a new snapshot from WatchSnapshots) forgets them and bumps the generation
-// the pages key their loads on. The immutable answers are never dropped (2026-11-23, chunk 4); an empty
-// history page is the one exception that is not kept, since the lake indexes history after the commit.
+// the pages key their loads on. The immutable answers are never dropped (2026-11-23, chunk 4), but for two: an empty
+// history page is not kept, since the lake indexes history after the commit, and the answers about a repository
+// whose history was cut (a crawl with a depth) are kept until the lake moves, since a later crawl brings older commits.
 import { create, toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
-import { API, call, callBytes, callText, parse, sharedRead, streamBytes, streamOf, unserved } from "./api.ts";
+import { API, call, callBytes, callText, hearRevalidate, parse, sharedRead, streamBytes, streamOf, unserved } from "./api.ts";
 import { ArrowStreamReader, type ArrowBatch } from "./arrow-ipc.ts";
 import { ArrowLapse, type LapseBuffer } from "./playback.ts";
 import { backoffMs, connectWatch, keepOpen, type Connect as WatchConnect, type KeepOpen } from "./watch.ts";
@@ -99,6 +100,21 @@ export function address(rpc: string, q: Record<string, string | number | string[
 
 /** Immutable answers by address, and texts from /raw by blob id. A failed request is not kept. */
 const kept = new Map<string, Promise<unknown>>();
+/** The repositories, as the page names them, whose answers the gateway says to ask for again (ADR 0096). Only a
+ *  REST or Arrow answer says it: one over the socket (StreamHistory and the like) has no header. It is enough, since a page
+ *  that shows a history also asks for the tree, the file or the commit it stands at by REST. */
+const growing = new Set<string>();
+/** The repository a kept answer is about, by its address; null for a text by blob id, which never changes. */
+function repoOf(key: string): string | null {
+  const arrow = /^\/arrow\/v1\/([^/]+)\//.exec(key);
+  if (arrow) return decodeURIComponent(arrow[1]);
+  const q = key.indexOf("?");
+  return q < 0 ? null : new URLSearchParams(key.slice(q + 1)).get("repo");
+}
+hearRevalidate((path) => {
+  const repo = repoOf(path);
+  if (repo) growing.add(repo);
+});
 /** ref → commit, per repository; see `forgetRefs`. */
 const refs = new Map<string, Promise<ResolveResponse>>();
 /** The repositories, shared by the sidebar, Home and the code pages; see `forgetRefs`. */
@@ -141,6 +157,8 @@ export const keptCount = () => kept.size + refs.size + (repositories ? 1 : 0);
 export function clearSourceCache() {
   generation = 0;
   kept.clear();
+  growing.clear();
+  walks.clear();
   refs.clear();
   repositories = null;
   searchUnservedAt = 0;
@@ -693,9 +711,15 @@ export function subscribeSource(on: () => void): () => void {
 }
 
 /** Forget the mutable lookups (of `repo`, or all) and tell every page to read again. The immutable
- *  answers stay. */
+ *  answers stay, but for those about a repository whose history may have grown. */
 export function refreshSource(repo?: string) {
   forgetRefs(repo);
+  if (growing.size)
+    for (const key of [...kept.keys()]) {
+      const of = repoOf(key);
+      if (of !== null && growing.has(of)) kept.delete(key);
+    }
+  for (const key of [...walks.keys()]) if (growing.has(key.split("\u0000", 1)[0])) walks.delete(key);
   generation++;
   for (const on of [...listeners]) on();
 }
