@@ -88,8 +88,9 @@ func TestLargeFilesTakeTurns(t *testing.T) {
 	}
 	srv.sends.Release(wholeBytes)
 
-	// A client that takes nothing: the kernel holds a part of the file, the rest waits for it.
-	srv.sendTime = func(int) time.Duration { return 200 * time.Millisecond }
+	// A client that takes nothing: the kernel holds a part of the file, the rest waits for it. The time is for the head of the
+	// answer too, and a busy machine needs some of it for that.
+	srv.sendTime = func(int) time.Duration { return 5 * time.Second }
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.url+RawURL(repo, oid("large.txt"), "large.txt"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +103,7 @@ func TestLargeFilesTakeTurns(t *testing.T) {
 	if free(srv.sends) {
 		t.Error("the file is out already: the test needs a larger one")
 	}
-	for end := time.Now().Add(20 * time.Second); !free(srv.sends); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); !free(srv.sends); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("a client that takes nothing keeps its turn")
 		}

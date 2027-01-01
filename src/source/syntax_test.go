@@ -3,6 +3,7 @@ package source
 import (
 	"errors"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -113,8 +114,12 @@ func TestGetSyntaxOneAtATime(t *testing.T) {
 	gittest.Commit(t, w, "demo.go", "package demo\n\nfunc F() int { return 1 }\n", "demo")
 	gittest.Commit(t, w, "many.go", "package demo\n\nfunc G() int { return 2 }\n", "many")
 	gittest.Git(t, w, "tag", "v1")
-	srv := serve(t, w).srv
-	srv.settings.Parse.MaxBytes = int64(len(most))
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, true)
+	s.Parse.MaxBytes = int64(len(most)) // before the start: the server reads its settings every PollInterval
+	srv := serveSettings(t, w, s).srv
 	get := func(path string) (*sourcev1.GetSyntaxResponse, error) {
 		return srv.GetSyntax(t.Context(), &sourcev1.GetSyntaxRequest{Path: path})
 	}

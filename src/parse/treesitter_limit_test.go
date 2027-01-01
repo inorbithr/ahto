@@ -68,7 +68,7 @@ func TestParseTimeOfTheWalks(t *testing.T) {
 		t.Errorf("a small source: %s after %s, %d nodes", r.Status, r.Duration, len(r.Nodes))
 	}
 	const together = 128 << 10
-	other := []byte("package a\n" + strings.Repeat("var a = b\n", 7000))
+	other := []byte("package a\n\n// " + strings.Repeat("a", 70_000) + "\n") // it needs a turn, and hardly any of its own time
 	for _, c := range []struct {
 		name, lang, src string
 		o               Options

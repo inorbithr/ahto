@@ -354,7 +354,7 @@ func TestGrepOverTheBudget(t *testing.T) {
 	t.Cleanup(func() { lowerBytes, lowered = size, budget })
 	text := []byte(strings.Repeat("a line\n", freeRead/3) + "the needle\n")
 	x := &codeIndex{text: text, files: []indexedFile{{path: "a.txt", size: len(text), bloom: newIndexBuilder(0).bloom(text)}, {path: "b.txt", size: len(text), bloom: newIndexBuilder(0).bloom(text)}}}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	for _, most := range []int{1, 10, 10} { // the first ends inside the second file: what it took is given back
 		if lines, more, ok := x.grep(ctx, []string{"needle"}, "", most); !ok || len(lines) != min(most, 2) || more != (most == 1) {

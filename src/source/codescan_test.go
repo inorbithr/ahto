@@ -462,7 +462,10 @@ func TestCodeScanKeepsTheHeadsFiles(t *testing.T) {
 
 // TestCodeScanTooHeavyForKept checks that a scan the cache of answers refuses is still made once.
 func TestCodeScanTooHeavyForKept(t *testing.T) {
-	f, _ := postureGradedFixture(t, map[string]string{"a.py": strings.Repeat("eval(a)\n", 50)})
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.py", strings.Repeat("eval(a)\n", 50), "a")
+	gittest.Git(t, w, "tag", "v1")
+	f := coldServer(t, w) // no warm-up reads the cache beside the test
 	f.srv.kept = newLRU(keptEntries, 100_000)
 	row := f.srv.peek().live[0]
 	head, err := f.srv.peek().repos[row.RepoID].Head(t.Context(), "commit")
