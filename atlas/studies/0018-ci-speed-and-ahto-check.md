@@ -559,3 +559,13 @@ So the 0.12.23 pin protected nobody: it worked only where that uv was already in
 **Proof (scratch repos, deleted).** A random AWS-style key planted in the fixture's `locked_reason` value and as a `"key"` value is reported by `gitleaks dir` and `gitleaks git`; the unmodified fixture is not. In a scratch repo the script exits 0 with `.env.example` and `docs/.env.md` tracked, and exits 1 naming `.env`, `.env.local` and `.cache/v.json` once they are force-added; 0 again after `git rm --cached`. `gitleaks dir` and `gitleaks git --log-opts=HEAD` on the branch report no leaks.
 
 **Unproven.** The CI `secrets` job itself (it runs the same task); a `.env.*` pattern for nested directories (only the repo root and `.cache/` are checked, as the allowlist paths are root-anchored).
+
+### The full check had no margin left at 40 minutes (2027-01-01)
+
+**Asked.** A run of `check-full` was cancelled at its 40-minute limit on a pull request that changes Go code (run 53123928308, 2027-01-01). Its checks alone had taken 37 min 17 s.
+
+**Found.** Runs of `check-full` from 2026-12-30 to 2027-01-01 that had to run the Go checks again and passed took 18 to 38 minutes, by GitHub's own start and end times: 32, 34, 36 and 38 minutes on four pull requests. The same checks are up to twice as slow on a busy runner. So a run without any fault can be cut off, and a cancelled run keeps no verdict of a check that was still running.
+
+**Decided.** The job limit goes from 40 to 60 minutes: one and a half times the longest run that passed. It is a net for a job that hangs. A test that hangs still ends at the 20 minutes of `go test -timeout`. A higher limit does not make the check faster; that stays open.
+
+**Built.** `.github/workflows/ci.yml` (`check-full` `timeout-minutes: 60`). Diagram: none, one value changes.
