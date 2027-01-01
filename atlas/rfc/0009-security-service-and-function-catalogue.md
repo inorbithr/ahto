@@ -423,7 +423,7 @@ commit: 504"; the owner also found the site slow and wanted live progress for sy
 
 **Found (2026-11-25, demo server journal and CLI):**
 
-- The gateway gives every unary call 30 s (`src/protocol/config.go` `DefaultTimeout`) and maps
+- The gateway gives every unary call 30 s, since 2027-01-01 all but `RunQuery` (below) (`src/protocol/config.go` `DefaultTimeout`) and maps
   a deadline to HTTP 504 (`src/protocol/problem.go`). The journal showed the posture calls for
   linux ending `deadline_exceeded` at 30000 ms.
 - `ahto security posture --repo <linux>` on the server took 21.8 s alone. The security page
@@ -463,6 +463,23 @@ measurements are in the status log.
 
 **Not built:** posture timeline as a stream; a progress count inside one analysis (it reports
 phases, not percent).
+
+#### A query has its own time (2027-01-01, #2188)
+
+**Found:** `RunQuery` takes a timeout of up to 60 s (`docs/gateway.md`), and the gateway ended the call after 30 s with
+`context deadline exceeded`. Seen in `TestQueryWorkerMemoryCap` on a slow machine, then read in the code of 58f07c844.
+
+**Decided:** a service in the program names the unary methods whose calls have a time of their own (`protocol.Local.Times`). The
+source service and the light build name `RunQuery` alone, with its 60 s and 5 s for the answer (`selectlimits.CallTimes`). A name
+the service does not have, a stream or a time of 0 stops the gateway at its start. The query still ends at the time its caller
+asks for, 10 s when they ask for none, and in public mode at `lake.limits.query_time`.
+
+Not chosen: a longer time for the whole service. Its reads of files, trees, blame and history take turns, so a slow caller would
+hold a turn twice as long. Nor does the gateway read the timeout out of the request: `RunQuery` already ends by it.
+
+A source service reached by address (`protocol.services`) keeps the timeout of its own setting.
+
+Diagram: art-47b58a0889efeff56306 (artifacts/diagrams/the-time-one-call-may-take-in-the-gateway.json)
 
 ### G. Smarter code scan (2026-11-25)
 
