@@ -28,10 +28,13 @@ service PhoneLinkService {
   // pinned (peer ids only): a phone that is not on it is served nothing, an empty list
   // serves nobody. A row is at most 1 KiB and the table at most 256 items. A row over 1 KiB
   // is refused alone: the rest of the update is applied, the row is named in refused (reason
-  // too_large) and an older row with its id is removed. Errors:
-  // INVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id;
-  // RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a
-  // network this node does not run; FAILED_PRECONDITION for a seq that is not newer.
+  // too_large) and an older row with its id is removed. own_phones says which of the paired
+  // phones are the person's own: only they get what the app publishes and may answer. Errors:
+  // INVALID_ARGUMENT for an empty network, an empty or long id, a bad peer id, an own phone that
+  // is not paired; RESOURCE_EXHAUSTED for a table over 256 items; NOT_FOUND for a network this
+  // node does not run; FAILED_PRECONDITION for a seq that is not newer, and for a call without
+  // own_phones once a call from any app had it, until the gateway restarts. A refused call
+  // changes nothing.
   rpc PublishItems(PublishItemsRequest) returns (PublishItemsResponse) {
     option (ahto.options.v1.needs) = NEED_PHONE_LINK;
     option (google.api.http) = {
@@ -217,6 +220,40 @@ message PublishItemsRequest {
   // Why items of resolved_ids closed, at most one entry each. An id that is not in
   // resolved_ids too is refused.
   repeated ResolvedItem resolved = 7;
+  // Which of paired_peers are the person's own phones. Unset is an app that does not say: every
+  // paired phone is served all lists. Set, only the own phones get items, agents, status, shares,
+  // offers and pushes, and only they may answer, ask for a detail, send a request or open a
+  // terminal; with none, nobody. Views name their phones themselves. Once a call had it, every
+  // call has it, from any app: one without it is refused until the gateway restarts. The
+  // capability is p2p.phone.own_phones.
+  OwnPhones own_phones = 8;
+}
+
+// OwnPhones sorts the paired phones. A phone in neither list is not the person's own.
+message OwnPhones {
+  // The peer ids of the person's own phones, each of them in paired_peers.
+  repeated string peers = 1;
+  // The peer ids of the phones the app has not asked its person about, each of them in
+  // paired_peers. They are served as phones that are not the person's own; only the word differs.
+  repeated string undecided = 2;
+}
+
+// PhoneOwn says to a phone whether the app calls it the person's own.
+enum PhoneOwn {
+  // An older gateway, or an app that does not say: the phone is served as an own one.
+  PHONE_OWN_UNSPECIFIED = 0;
+  // The person's own phone: it gets every list.
+  PHONE_OWN_YES = 1;
+  // Not the person's own: every list is empty, and it opens only the views it is named in.
+  PHONE_OWN_NO = 2;
+  // As NO, until the person has said on the computer whose phone this is.
+  PHONE_OWN_UNDECIDED = 3;
+}
+
+// PhoneOwnUpdate tells a connected phone that the app calls it something else now.
+message PhoneOwnUpdate {
+  // What it is called now.
+  PhoneOwn own = 1;
 }
 
 // ResolvedItem says why an item closed. It never says who closed it.
@@ -671,6 +708,8 @@ enum TerminalEnd {
   // This phone already has this terminal open: close that request first. For a view: the request id
   // was used twice, and the open request under it ended too.
   TERMINAL_END_ALREADY_OPEN = 10;
+  // The app does not call this phone the person's own (OwnPhones).
+  TERMINAL_END_NOT_OWN_PHONE = 11;
 }
 
 // TerminalOpen is the phone's request to watch a shared terminal.
@@ -895,6 +934,8 @@ message PhoneHello {
   string language = 8;
   // The multiaddrs, each ending in /p2p/<relay peer id>, of this network's relays that a phone can dial from outside the home network (RFC 0051, "Relay addresses for the phone"): public addresses, or the ones the operator configured. At most 8, sorted, without duplicates; empty when the gateway knows none. The phone saves them per network and passes them as the relays when its node starts. Only the gateway's hello and status carry them.
   repeated string relay_addrs = 9;
+  // Whether the app calls this phone the person's own. Only the gateway's hello carries it.
+  PhoneOwn own = 10;
 }
 
 // PhoneAnswerResult is what happened to an answer, for the phone.
@@ -964,6 +1005,9 @@ message PhoneFrame {
     PhoneViewClose view_close = 24;
     // One part of an open view, gateway to phone.
     PhoneViewPart view_part = 25;
+    // The app calls this phone the person's own, or not any more, gateway to phone. The lists
+    // follow on the same stream: whole ones, or empty ones.
+    PhoneOwnUpdate own = 26;
   }
 }
 

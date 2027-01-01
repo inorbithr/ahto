@@ -128,6 +128,11 @@ func (h *PhoneHub) setRelayAddrsCounted(addrs []string, relays, skipped int) {
 	}
 	h.relayAddrs = addrs
 	h.rebuildStatus()
+	for c := range h.conns {
+		if !h.own.gets(c.Peer) && !c.offer(h.relaysFrame()) {
+			h.drop(c, p2pv1.PhoneState_PHONE_STATE_DISCONNECTED)
+		}
+	}
 }
 
 // statusFrame is the status the phones get: the app's value and the relay addresses. Under h.mu.

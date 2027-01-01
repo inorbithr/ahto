@@ -16,16 +16,16 @@ func TestSettingsCapabilities(t *testing.T) {
 		t.Errorf("link on, p2p off: %v", got)
 	}
 	s.Enabled = true
-	if got := s.Capabilities(); !slices.Equal(got, []string{"p2p.phone", "p2p.phone.views"}) {
+	if got := s.Capabilities(); !slices.Equal(got, []string{"p2p.phone", "p2p.phone.own_phones", "p2p.phone.views"}) {
 		t.Errorf("link on: %v", got)
 	}
 	s.Phone.Views = new(false)
-	if got := s.Capabilities(); !slices.Equal(got, []string{"p2p.phone"}) {
+	if got := s.Capabilities(); !slices.Equal(got, []string{"p2p.phone", "p2p.phone.own_phones"}) {
 		t.Errorf("link on, views off: %v", got)
 	}
 	s.Phone.Views = nil
 	s.Phone.Agents, s.Phone.Terminals = true, true
-	if got := s.Capabilities(); !slices.Equal(got, []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.may_type", "p2p.phone.views"}) {
+	if got := s.Capabilities(); !slices.Equal(got, []string{"p2p.phone", "p2p.phone.own_phones", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.may_type", "p2p.phone.views"}) {
 		t.Errorf("all on: %v", got)
 	}
 }

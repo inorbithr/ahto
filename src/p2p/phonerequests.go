@@ -190,6 +190,9 @@ func (h *PhoneHub) request(c *PhoneConn, req []byte, now time.Time) {
 		c.offer(requestResultFrame(echoID(id), p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, reason, ""))
 	}
 	switch {
+	case !h.own.gets(c.Peer):
+		refuse(phoneReasonNotOwn)
+		return
 	case !h.requests.Load():
 		refuse(phoneReasonGatewayOff)
 		return

@@ -901,6 +901,32 @@ pub struct PublishItemsRequest {
     /// resolved_ids too is refused.
     #[prost(message, repeated, tag="7")]
     pub resolved: ::prost::alloc::vec::Vec<ResolvedItem>,
+    /// Which of paired_peers are the person's own phones. Unset is an app that does not say: every
+    /// paired phone is served all lists. Set, only the own phones get items, agents, status, shares,
+    /// offers and pushes, and only they may answer, ask for a detail, send a request or open a
+    /// terminal; with none, nobody. Views name their phones themselves. Once a call had it, every
+    /// call has it, from any app: one without it is refused until the gateway restarts. The
+    /// capability is p2p.phone.own_phones.
+    #[prost(message, optional, tag="8")]
+    pub own_phones: ::core::option::Option<OwnPhones>,
+}
+/// OwnPhones sorts the paired phones. A phone in neither list is not the person's own.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OwnPhones {
+    /// The peer ids of the person's own phones, each of them in paired_peers.
+    #[prost(string, repeated, tag="1")]
+    pub peers: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The peer ids of the phones the app has not asked its person about, each of them in
+    /// paired_peers. They are served as phones that are not the person's own; only the word differs.
+    #[prost(string, repeated, tag="2")]
+    pub undecided: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// PhoneOwnUpdate tells a connected phone that the app calls it something else now.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PhoneOwnUpdate {
+    /// What it is called now.
+    #[prost(enumeration="PhoneOwn", tag="1")]
+    pub own: i32,
 }
 /// ResolvedItem says why an item closed. It never says who closed it.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1714,6 +1740,9 @@ pub struct PhoneHello {
     /// The multiaddrs, each ending in /p2p/<relay peer id>, of this network's relays that a phone can dial from outside the home network (RFC 0051, "Relay addresses for the phone"): public addresses, or the ones the operator configured. At most 8, sorted, without duplicates; empty when the gateway knows none. The phone saves them per network and passes them as the relays when its node starts. Only the gateway's hello and status carry them.
     #[prost(string, repeated, tag="9")]
     pub relay_addrs: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Whether the app calls this phone the person's own. Only the gateway's hello carries it.
+    #[prost(enumeration="PhoneOwn", tag="10")]
+    pub own: i32,
 }
 /// PhoneAnswerResult is what happened to an answer, for the phone.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1731,7 +1760,7 @@ pub struct PhoneAnswerResult {
 /// PhoneFrame is one message on the phone stream (hop 2), a 4 byte length then this.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PhoneFrame {
-    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25")]
+    #[prost(oneof="phone_frame::Body", tags="1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26")]
     pub body: ::core::option::Option<phone_frame::Body>,
 }
 /// Nested message and enum types in `PhoneFrame`.
@@ -1817,6 +1846,10 @@ pub mod phone_frame {
         /// One part of an open view, gateway to phone.
         #[prost(message, tag="25")]
         ViewPart(super::PhoneViewPart),
+        /// The app calls this phone the person's own, or not any more, gateway to phone. The lists
+        /// follow on the same stream: whole ones, or empty ones.
+        #[prost(message, tag="26")]
+        Own(super::PhoneOwnUpdate),
     }
 }
 /// PhoneSignIn is the phone relaying a provider's redirect to its paired Mac, whose gateway
@@ -2084,6 +2117,43 @@ pub struct PhoneOffers {
     #[prost(bool, tag="10")]
     pub mac_locked: bool,
 }
+/// PhoneOwn says to a phone whether the app calls it the person's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PhoneOwn {
+    /// An older gateway, or an app that does not say: the phone is served as an own one.
+    Unspecified = 0,
+    /// The person's own phone: it gets every list.
+    Yes = 1,
+    /// Not the person's own: every list is empty, and it opens only the views it is named in.
+    No = 2,
+    /// As NO, until the person has said on the computer whose phone this is.
+    Undecided = 3,
+}
+impl PhoneOwn {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PHONE_OWN_UNSPECIFIED",
+            Self::Yes => "PHONE_OWN_YES",
+            Self::No => "PHONE_OWN_NO",
+            Self::Undecided => "PHONE_OWN_UNDECIDED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PHONE_OWN_UNSPECIFIED" => Some(Self::Unspecified),
+            "PHONE_OWN_YES" => Some(Self::Yes),
+            "PHONE_OWN_NO" => Some(Self::No),
+            "PHONE_OWN_UNDECIDED" => Some(Self::Undecided),
+            _ => None,
+        }
+    }
+}
 /// PhoneState is what happened to a phone's connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -2215,6 +2285,8 @@ pub enum TerminalEnd {
     /// This phone already has this terminal open: close that request first. For a view: the request id
     /// was used twice, and the open request under it ended too.
     AlreadyOpen = 10,
+    /// The app does not call this phone the person's own (OwnPhones).
+    NotOwnPhone = 11,
 }
 impl TerminalEnd {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2234,6 +2306,7 @@ impl TerminalEnd {
             Self::PhoneLimit => "TERMINAL_END_PHONE_LIMIT",
             Self::NetworkLimit => "TERMINAL_END_NETWORK_LIMIT",
             Self::AlreadyOpen => "TERMINAL_END_ALREADY_OPEN",
+            Self::NotOwnPhone => "TERMINAL_END_NOT_OWN_PHONE",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2250,6 +2323,7 @@ impl TerminalEnd {
             "TERMINAL_END_PHONE_LIMIT" => Some(Self::PhoneLimit),
             "TERMINAL_END_NETWORK_LIMIT" => Some(Self::NetworkLimit),
             "TERMINAL_END_ALREADY_OPEN" => Some(Self::AlreadyOpen),
+            "TERMINAL_END_NOT_OWN_PHONE" => Some(Self::NotOwnPhone),
             _ => None,
         }
     }

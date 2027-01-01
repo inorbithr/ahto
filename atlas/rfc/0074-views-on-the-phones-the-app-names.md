@@ -96,3 +96,52 @@ the push to the phone's write:
 The runs spread more than they differ. The terminals' path now asks each frame which count it belongs to.
 
 Not proven live: a real phone and the terminal app.
+
+## Addition (2026-12-28): only the person's own phones get the lists
+
+Diagram: art-e19ffa944fde21ee33f3 (artifacts/diagrams/phone-lists-for-own-phones.json)
+
+Asked: a network may have phones of more than one person. Every paired phone still got the questions, the agents, the
+status, the shared terminals and the offers. The owner wants them on the person's own phones only.
+
+Found (main 133ecf99): the six values are one table a network, `Attach` gives them to each paired phone, and a push goes
+to each paired phone that is away. Until this change the app can only leave another person's phone out of `paired_peers`,
+and then it cannot open a view either.
+
+Decided:
+1. **One place, not five.** `PublishItems` takes `own_phones` beside `paired_peers`. The owner's rule is one group for all
+   lists, and one value cannot be half new. What a single other person may see goes through the views, which name their
+   phones themselves.
+2. **Set and unset differ.** Unset is an app that does not say, and every paired phone is served as before. Set with no
+   phones means nobody. Once a call had it, a call without it is refused until the gateway restarts, because read as
+   "every phone" it would hand one person's lists to another. This holds for another app too: somebody who goes back to an
+   older app gets the refusal, with the reason in it, and restarts the gateway; then every paired phone is served as before.
+   When another app takes over, its first `PublishItems` replaces the whole table, also when it is not a snapshot: the rows
+   before were for the phones the other app had named. Known limit: a call does not say whose it is, so one of the first
+   app that was on its way at the take-over counts as the second app's first call, and its rows stay until the second app
+   sends a whole list. The terminal app begins with a whole list.
+3. **Never wider by a mistake.** An own phone that is not paired, or one named twice, refuses the whole call, and
+   nothing changes. After a restart no phone is served until the first publish, as today.
+4. **Checked when it arrives.** An answer, a detail, a request and the opening of a terminal ask for the group at that
+   moment, not when the phone connected. The refusal is `not_own_phone`, for a terminal
+   `TERMINAL_END_NOT_OWN_PHONE`.
+5. **Moved out at once.** The phone gets the word, an empty one of each list, the end of its open terminals and a refusal
+   for what the app had not settled. A push that waits in the queue is not sent. An empty list is sent, not silence: an
+   app keeps the last list it got.
+6. **Moved in at once.** Every list follows on the same stream.
+7. **Three words.** `PhoneHello.own`, and `PhoneFrame.own` on a change: `YES`, `NO` or `UNDECIDED`. The last is for a phone
+   the app has not asked its person about. It is served like `NO`; only the word differs, so that the phone can say what to
+   do. Unset is an older gateway or an app that does not say.
+8. **What stays for everybody:** the hello, the relay addresses, and the views a phone is named in.
+
+The capability is `p2p.phone.own_phones`. An app that does not find it keeps other people's phones out of `paired_peers`. An older phone
+skips the new field and the new frame, and gets the empty lists.
+
+Built: `src/p2p/phoneown.go`, and its check in `Attach`, `publishLocked`, `set`, `awayPeers`, `answer`, `detailGet`, `request`,
+`refuseOpen` and the push sender. Proof: `src/p2p/phoneown_test.go`.
+
+Speed, Apple M4 Pro, 400 ms a run, three runs each before (133ecf99) and after: an update to 16 phones 1.27, 1.67, 1.79 us and
+1.44, 1.46, 1.69 us, 5 allocations both; a phone that connects 1.11, 1.14, 2.05 us and 1.08, 1.22, 1.80 us, 19 allocations
+both.
+
+Not proven live: a real phone and the terminal app. Two streams of one phone are served alike; the group is by phone.

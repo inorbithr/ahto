@@ -118,13 +118,14 @@ func (p Phone) AttestMode() string {
 
 // Capabilities names the phone link switches that are on, for GetInfo: "p2p.phone" when
 // the link is served, with "p2p.phone.agents", "p2p.phone.terminals" and "p2p.phone.views" for
-// its sub-switches, and "p2p.phone.may_type" with the terminals. Nothing while p2p itself or the link is off: a sub-switch may stay on then
-// and does nothing.
+// its sub-switches, "p2p.phone.may_type" with the terminals, and "p2p.phone.own_phones": PublishItems
+// takes own_phones. Nothing while p2p itself or the link is off: a sub-switch may stay on then and
+// does nothing.
 func (s Settings) Capabilities() []string {
 	if !s.Enabled || !s.Phone.Enabled {
 		return nil
 	}
-	out := []string{"p2p.phone"}
+	out := []string{"p2p.phone", "p2p.phone.own_phones"}
 	if s.Phone.Agents {
 		out = append(out, "p2p.phone.agents")
 	}

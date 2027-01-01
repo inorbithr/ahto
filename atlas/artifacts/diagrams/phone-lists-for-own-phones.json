@@ -1,0 +1,111 @@
+{
+  "artifact": "art-e19ffa944fde21ee33f3",
+  "edges": [
+    {
+      "from": "app",
+      "label": "own_phones",
+      "state": "new",
+      "style": "data",
+      "to": "hub"
+    },
+    {
+      "from": "hub",
+      "label": "lists",
+      "style": "data",
+      "to": "own"
+    },
+    {
+      "from": "hub",
+      "label": "hello, empty",
+      "state": "new",
+      "style": "data",
+      "to": "und"
+    },
+    {
+      "from": "hub",
+      "label": "hello, views",
+      "state": "changed",
+      "style": "data",
+      "to": "oth"
+    },
+    {
+      "from": "hub",
+      "label": "wakes",
+      "state": "changed",
+      "style": "event",
+      "to": "push"
+    }
+  ],
+  "height": 426,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "says which paired phones are own",
+      "h": 80,
+      "id": "app",
+      "kind": "mac",
+      "name": "Terminal app",
+      "state": "changed",
+      "w": 220,
+      "x": 20,
+      "y": 180
+    },
+    {
+      "detail": "one check by peer id",
+      "h": 80,
+      "id": "hub",
+      "kind": "gateway",
+      "name": "Phone link",
+      "state": "changed",
+      "w": 210,
+      "x": 360,
+      "y": 180
+    },
+    {
+      "detail": "every list, may answer",
+      "h": 70,
+      "id": "own",
+      "kind": "phone",
+      "name": "Own phone",
+      "w": 240,
+      "x": 720,
+      "y": 30
+    },
+    {
+      "detail": "empty lists, says so",
+      "h": 70,
+      "id": "und",
+      "kind": "phone",
+      "name": "Not decided yet",
+      "state": "new",
+      "w": 240,
+      "x": 720,
+      "y": 185
+    },
+    {
+      "detail": "empty lists, views it is named in",
+      "h": 70,
+      "id": "oth",
+      "kind": "phone",
+      "name": "Another person's phone",
+      "state": "changed",
+      "w": 240,
+      "x": 720,
+      "y": 340
+    },
+    {
+      "detail": "own phones only",
+      "h": 70,
+      "id": "push",
+      "kind": "cloud",
+      "name": "Push",
+      "state": "changed",
+      "w": 210,
+      "x": 360,
+      "y": 20
+    }
+  ],
+  "text": "Terminal app (says which paired phones are own) (changed)\nPhone link (one check by peer id) (changed)\nOwn phone (every list, may answer)\nNot decided yet (empty lists, says so) (new)\nAnother person's phone (empty lists, views it is named in) (changed)\nPush (own phones only) (changed)\nTerminal app → Phone link: own_phones (new)\nPhone link → Own phone: lists\nPhone link → Not decided yet: hello, empty (new)\nPhone link → Another person's phone: hello, views (changed)\nPhone link → Push: wakes (changed)",
+  "title": "Only the person's own phones get the lists",
+  "width": 976
+}

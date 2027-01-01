@@ -220,6 +220,8 @@ type PhoneHub struct {
 	seq         uint64
 	items       map[string]*p2pv1.PhoneItem
 	paired      map[string]struct{}
+	own         ownPhones     // which of them are the person's own
+	rowsBy      *phoneWatcher // the app that published the items last
 	conns       map[*PhoneConn]struct{}
 	opening     map[string][]*openSlot // streams a paired phone has opened and not yet attached, by peer
 	openN       int                    // the sum of opening
@@ -288,7 +290,7 @@ func (h *PhoneHub) end() {
 	default:
 	}
 	close(h.gone)
-	h.refuseInFlight(phoneReasonOff)
+	h.refuseInFlight(nil, phoneReasonOff, phoneReasonNoApp)
 	clear(h.items)
 	clear(h.paired) // Open and Attach let nobody in from here
 	for c := range h.conns {
@@ -460,14 +462,12 @@ func (h *PhoneHub) AttachResume(peer, name, deviceKind string, relayed bool, res
 	c := &PhoneConn{Peer: peer, Name: name, DeviceKind: deviceKind, Relayed: relayed, out: make(chan []byte, phoneOutQueue), done: make(chan struct{}), lastSeen: h.now()}
 	h.conns[c] = struct{}{}
 	c.offer(phoneFrame(&p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Hello{Hello: &p2pv1.PhoneHello{
-		Version: phoneHelloVersion, InstallId: h.install, Network: h.network, NodePeerId: h.gateway, Epoch: h.epoch, NodeTime: timestamppb.New(c.lastSeen), RelayAddrs: h.relayAddrs}}}))
-	if resume == 0 || resume != h.seq || epoch != h.epoch {
-		c.offer(h.snapshotFrame())
+		Version: phoneHelloVersion, InstallId: h.install, Network: h.network, NodePeerId: h.gateway, Epoch: h.epoch, NodeTime: timestamppb.New(c.lastSeen), RelayAddrs: h.relayAddrs, Own: h.own.of(peer)}}}))
+	if h.own.gets(peer) {
+		h.offerLists(c, resume == 0 || resume != h.seq || epoch != h.epoch)
+	} else {
+		h.offerNone(c)
 	}
-	c.offer(h.agents.frame) // nil when none is held; offer skips it
-	c.offer(h.state.frame)
-	c.offer(h.offers.frame)
-	c.offer(h.shares.frame)
 	if h.views.named(peer) { // no other phone learns that there are views
 		c.offer(h.views.frame)
 	}
@@ -686,7 +686,7 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 			}
 		}
 		req = &p2pv1.PublishItemsRequest{Network: req.GetNetwork(), Seq: req.GetSeq(), Snapshot: req.GetSnapshot(),
-			Upserts: kept, ResolvedIds: resolved, Resolved: req.GetResolved(), PairedPeers: req.GetPairedPeers()}
+			Upserts: kept, ResolvedIds: resolved, Resolved: req.GetResolved(), PairedPeers: req.GetPairedPeers(), OwnPhones: req.GetOwnPhones()}
 	}
 	for i, p := range req.GetPairedPeers() {
 		if p == "" || len(p) > phoneMaxID {
@@ -695,6 +695,9 @@ func (h *PhoneHub) Publish(req *p2pv1.PublishItemsRequest) (*p2pv1.PublishItemsR
 		if slices.Contains(req.GetPairedPeers()[:i], p) {
 			return nil, status.Errorf(codes.InvalidArgument, "peer %q is listed twice", p)
 		}
+	}
+	if err := checkOwn(req); err != nil {
+		return nil, err
 	}
 	if req.GetSeq() > phoneMaxSeq {
 		return nil, status.Errorf(codes.InvalidArgument, "seq is at most %d", uint64(phoneMaxSeq))
@@ -715,6 +718,9 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 	if !req.GetSnapshot() && req.GetSeq() != 0 && req.GetSeq() <= h.seq {
 		return nil, nil, nil, status.Errorf(codes.FailedPrecondition, "seq %d is not newer than %d", req.GetSeq(), h.seq)
 	}
+	if err := h.ownForgotten(req); err != nil {
+		return nil, nil, nil, err
+	}
 	if n := h.countAfter(req); n > PhoneMaxItems {
 		return nil, nil, nil, status.Errorf(codes.ResourceExhausted, "the table would hold %d items; at most %d", n, PhoneMaxItems)
 	}
@@ -726,7 +732,10 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 		seq = h.seq + 1
 	}
 	h.seq = seq
-	if req.GetSnapshot() {
+	// The rows of the app before were for its own phones: another app's first publish replaces them all.
+	snapshot := req.GetSnapshot() || h.own.said && h.rowsBy != h.watch
+	h.rowsBy = h.watch
+	if snapshot {
 		clear(h.items)
 	}
 	for _, id := range req.GetResolvedIds() {
@@ -759,9 +768,10 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 		}
 		h.views.keep(h.paired) // and its place among the phones the views are for
 	}
-	reached := uint32(len(h.conns))
-	if req.GetSnapshot() || len(req.GetUpserts()) > 0 || len(req.GetResolvedIds()) > 0 {
-		items := &p2pv1.ItemsUpdate{Seq: seq, Snapshot: req.GetSnapshot(), Upserts: req.GetUpserts(), ResolvedIds: req.GetResolvedIds(), Resolved: req.GetResolved()}
+	joined := h.setOwn(req.GetOwnPhones())
+	var reached uint32
+	if snapshot || len(req.GetUpserts()) > 0 || len(req.GetResolvedIds()) > 0 {
+		items := &p2pv1.ItemsUpdate{Seq: seq, Snapshot: snapshot, Upserts: req.GetUpserts(), ResolvedIds: req.GetResolvedIds(), Resolved: req.GetResolved()}
 		body := &p2pv1.PhoneFrame{Body: &p2pv1.PhoneFrame_Items{Items: items}}
 		frame := phoneFrame(body)
 		if len(frame) > PhoneMaxFrame && len(items.GetResolved()) > 0 { // fits counted the update without the reasons: they go first
@@ -769,10 +779,22 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 			frame = phoneFrame(body)
 		}
 		for c := range h.conns {
+			if _, ok := joined[c]; ok || !h.own.gets(c.Peer) {
+				continue
+			}
 			if !c.offer(frame) { // a phone that cannot keep up redials and gets the table whole
 				h.drop(c, p2pv1.PhoneState_PHONE_STATE_DISCONNECTED)
-				reached--
 			}
+		}
+	}
+	for c := range joined {
+		if !h.offerLists(c, true) {
+			h.drop(c, p2pv1.PhoneState_PHONE_STATE_DISCONNECTED)
+		}
+	}
+	for c := range h.conns {
+		if h.own.gets(c.Peer) {
+			reached++
 		}
 	}
 	if newest != nil {
@@ -781,11 +803,11 @@ func (h *PhoneHub) publishLocked(req *p2pv1.PublishItemsRequest, refused []*p2pv
 	return &p2pv1.PublishItemsResponse{AcceptedSeq: seq, PhonesReached: reached, Refused: refused}, wake, newest, nil
 }
 
-// awayPeers lists the paired phones with no stream attached. Under the hub's lock.
+// awayPeers lists the paired phones that are served and have no stream attached. Under the hub's lock.
 func (h *PhoneHub) awayPeers() []string {
 	var away []string
 	for p := range h.paired {
-		on := false
+		on := !h.own.gets(p) // not the person's own: no push either
 		for c := range h.conns {
 			if c.Peer == p {
 				on = true
@@ -915,7 +937,7 @@ func (h *PhoneHub) WatchAs(ctx context.Context, install string, send func(*p2pv1
 		h.install = install
 	}
 	if old != nil { // what the old app was handed or never got will not be answered by this one
-		h.refuseInFlight(phoneReasonOff)
+		h.refuseInFlight(nil, phoneReasonOff, phoneReasonNoApp)
 		h.clearPublished() // the first publisher is gone before the second publishes anything
 	}
 	h.mu.Unlock()
@@ -926,7 +948,7 @@ func (h *PhoneHub) WatchAs(ctx context.Context, install string, send func(*p2pv1
 		h.mu.Lock()
 		if h.watch == w {
 			h.watch = nil
-			h.refuseInFlight(phoneReasonOff)
+			h.refuseInFlight(nil, phoneReasonOff, phoneReasonNoApp)
 			h.clearTable()
 			h.clearPublished()
 		}
@@ -962,7 +984,7 @@ func (h *PhoneHub) clearTable() {
 	h.seq++
 	frame := h.snapshotFrame()
 	for c := range h.conns {
-		if !c.offer(frame) {
+		if h.own.gets(c.Peer) && !c.offer(frame) {
 			h.drop(c, p2pv1.PhoneState_PHONE_STATE_DISCONNECTED)
 		}
 	}
@@ -971,19 +993,29 @@ func (h *PhoneHub) clearTable() {
 // refuseInFlight ends every answer and detail request the app has not settled, because the
 // app that was to settle them is gone: each phone is told REFUSED (or the detail is refused)
 // and nothing is stored, so a retry is passed to the next app. The signature's single-use
-// nonce is what stops an answer from acting twice.
-func (h *PhoneHub) refuseInFlight(reason string) {
+// nonce is what stops an answer from acting twice. match picks the phones, nil all of them;
+// request is the reason for a request.
+func (h *PhoneHub) refuseInFlight(match func(peer string) bool, reason, request string) {
 	for k, p := range h.pending {
+		if match != nil && !match(k.peer) {
+			continue
+		}
 		h.unpend(k, p)
 		p.conn.offer(resultFrame(k.id, p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED, reason))
 	}
 	for k, d := range h.details {
+		if match != nil && !match(d.conn.Peer) {
+			continue
+		}
 		delete(h.details, k)
 		h.offerDetail(d.conn, d.phoneID, nil, reason)
 	}
 	for k, p := range h.reqPending { // a request the app never settled: the Mac's own state is the truth, so tell the phone nothing was done
+		if match != nil && !match(k.peer) {
+			continue
+		}
 		h.closeReq(k)
-		p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, phoneReasonNoApp, ""))
+		p.conn.offer(requestResultFrame(k.id, p2pv1.PhoneRequestStatus_PHONE_REQUEST_STATUS_REFUSED, request, ""))
 	}
 }
 
@@ -1067,6 +1099,10 @@ func (h *PhoneHub) answer(c *PhoneConn, ans []byte, now time.Time) {
 	item, id, signed, assertion, repeated, wireErr := scanAnswer(ans)
 	refuse := func(reason string) { // the id is echoed, so it is capped and valid UTF-8
 		c.offer(resultFrame(echoID(id), p2pv1.PhoneAnswerStatus_PHONE_ANSWER_STATUS_REFUSED, reason))
+	}
+	if !h.own.gets(c.Peer) {
+		refuse(phoneReasonNotOwn)
+		return
 	}
 	if len(ans) > PhoneMaxAnswer {
 		refuse(phoneReasonTooLarge)
@@ -1242,6 +1278,10 @@ func (h *PhoneHub) detailGet(c *PhoneConn, b []byte, now time.Time) {
 	var req p2pv1.PhoneDetailGet
 	reply := func(refused string) { h.offerDetail(c, req.RequestId, nil, refused) }
 	if proto.Unmarshal(b, &req) != nil || len(req.RequestId) > phoneMaxID {
+		return
+	}
+	if !h.own.gets(c.Peer) {
+		reply(phoneReasonNotOwn)
 		return
 	}
 	if it, ok := h.items[req.ItemId]; !ok || !it.HasDetail {

@@ -274,6 +274,9 @@ func (h *PhoneHub) terminalOpen(c *PhoneConn, b []byte, now time.Time) {
 
 // refuseOpen is the reason a phone may not open terminal now, or UNSPECIFIED when it may.
 func (h *PhoneHub) refuseOpen(c *PhoneConn, terminal string, now time.Time) p2pv1.TerminalEnd {
+	if !h.own.gets(c.Peer) {
+		return p2pv1.TerminalEnd_TERMINAL_END_NOT_OWN_PHONE
+	}
 	t := h.shared[terminal]
 	own, all := 0, 0
 	for _, r := range h.reqs {

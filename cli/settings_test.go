@@ -709,10 +709,10 @@ func TestGetInfoCapabilitiesFollowSettings(t *testing.T) {
 		{name: "off", not: []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.views"}},
 		{name: "link off", set: "    enabled: false\n", not: []string{"p2p.phone", "p2p.phone.views"}},
 		{name: "phone", set: "    enabled: true\n",
-			want: []string{"p2p.phone", "p2p.phone.views"}, not: []string{"p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.may_type"}},
+			want: []string{"p2p.phone", "p2p.phone.own_phones", "p2p.phone.views"}, not: []string{"p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.may_type"}},
 		{name: "views off", set: "    enabled: true\n    views: false\n", want: []string{"p2p.phone"}, not: []string{"p2p.phone.views"}},
 		{name: "phone agents terminals", set: "    enabled: true\n    agents: true\n    terminals: true\n",
-			want: []string{"p2p.phone", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.may_type"}},
+			want: []string{"p2p.phone", "p2p.phone.own_phones", "p2p.phone.agents", "p2p.phone.terminals", "p2p.phone.may_type"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.set != "" {

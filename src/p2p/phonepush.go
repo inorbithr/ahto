@@ -325,6 +325,9 @@ func (p *PushSender) signJWT(now time.Time) (string, error) {
 }
 
 func (p *PushSender) send(j pushJob) {
+	if h := j.item.hub; h != nil && !h.getsPush(j.peer) { // it was unpaired, or is no own phone any more, while this waited
+		return
+	}
 	raw, err := hex.DecodeString(j.tok.Token)
 	if err != nil {
 		return

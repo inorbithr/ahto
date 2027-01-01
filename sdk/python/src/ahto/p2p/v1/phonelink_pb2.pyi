@@ -13,6 +13,13 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
 
+class PhoneOwn(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    PHONE_OWN_UNSPECIFIED: _ClassVar[PhoneOwn]
+    PHONE_OWN_YES: _ClassVar[PhoneOwn]
+    PHONE_OWN_NO: _ClassVar[PhoneOwn]
+    PHONE_OWN_UNDECIDED: _ClassVar[PhoneOwn]
+
 class PhoneState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     PHONE_STATE_UNSPECIFIED: _ClassVar[PhoneState]
@@ -45,6 +52,7 @@ class TerminalEnd(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     TERMINAL_END_PHONE_LIMIT: _ClassVar[TerminalEnd]
     TERMINAL_END_NETWORK_LIMIT: _ClassVar[TerminalEnd]
     TERMINAL_END_ALREADY_OPEN: _ClassVar[TerminalEnd]
+    TERMINAL_END_NOT_OWN_PHONE: _ClassVar[TerminalEnd]
 
 class AgentState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -69,6 +77,10 @@ class PhoneRequestStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     PHONE_REQUEST_STATUS_DONE: _ClassVar[PhoneRequestStatus]
     PHONE_REQUEST_STATUS_REFUSED: _ClassVar[PhoneRequestStatus]
     PHONE_REQUEST_STATUS_EXPIRED: _ClassVar[PhoneRequestStatus]
+PHONE_OWN_UNSPECIFIED: PhoneOwn
+PHONE_OWN_YES: PhoneOwn
+PHONE_OWN_NO: PhoneOwn
+PHONE_OWN_UNDECIDED: PhoneOwn
 PHONE_STATE_UNSPECIFIED: PhoneState
 PHONE_STATE_CONNECTED: PhoneState
 PHONE_STATE_DISCONNECTED: PhoneState
@@ -90,6 +102,7 @@ TERMINAL_END_DISABLED: TerminalEnd
 TERMINAL_END_PHONE_LIMIT: TerminalEnd
 TERMINAL_END_NETWORK_LIMIT: TerminalEnd
 TERMINAL_END_ALREADY_OPEN: TerminalEnd
+TERMINAL_END_NOT_OWN_PHONE: TerminalEnd
 AGENT_STATE_UNSPECIFIED: AgentState
 AGENT_STATE_WORKING: AgentState
 AGENT_STATE_IDLE: AgentState
@@ -107,7 +120,7 @@ PHONE_REQUEST_STATUS_REFUSED: PhoneRequestStatus
 PHONE_REQUEST_STATUS_EXPIRED: PhoneRequestStatus
 
 class PublishItemsRequest(_message.Message):
-    __slots__ = ("network", "seq", "snapshot", "upserts", "resolved_ids", "paired_peers", "resolved")
+    __slots__ = ("network", "seq", "snapshot", "upserts", "resolved_ids", "paired_peers", "resolved", "own_phones")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     SEQ_FIELD_NUMBER: _ClassVar[int]
     SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
@@ -115,6 +128,7 @@ class PublishItemsRequest(_message.Message):
     RESOLVED_IDS_FIELD_NUMBER: _ClassVar[int]
     PAIRED_PEERS_FIELD_NUMBER: _ClassVar[int]
     RESOLVED_FIELD_NUMBER: _ClassVar[int]
+    OWN_PHONES_FIELD_NUMBER: _ClassVar[int]
     network: str
     seq: int
     snapshot: bool
@@ -122,7 +136,22 @@ class PublishItemsRequest(_message.Message):
     resolved_ids: _containers.RepeatedScalarFieldContainer[str]
     paired_peers: _containers.RepeatedScalarFieldContainer[str]
     resolved: _containers.RepeatedCompositeFieldContainer[ResolvedItem]
-    def __init__(self, network: _Optional[str] = ..., seq: _Optional[int] = ..., snapshot: _Optional[bool] = ..., upserts: _Optional[_Iterable[_Union[PhoneItem, _Mapping]]] = ..., resolved_ids: _Optional[_Iterable[str]] = ..., paired_peers: _Optional[_Iterable[str]] = ..., resolved: _Optional[_Iterable[_Union[ResolvedItem, _Mapping]]] = ...) -> None: ...
+    own_phones: OwnPhones
+    def __init__(self, network: _Optional[str] = ..., seq: _Optional[int] = ..., snapshot: _Optional[bool] = ..., upserts: _Optional[_Iterable[_Union[PhoneItem, _Mapping]]] = ..., resolved_ids: _Optional[_Iterable[str]] = ..., paired_peers: _Optional[_Iterable[str]] = ..., resolved: _Optional[_Iterable[_Union[ResolvedItem, _Mapping]]] = ..., own_phones: _Optional[_Union[OwnPhones, _Mapping]] = ...) -> None: ...
+
+class OwnPhones(_message.Message):
+    __slots__ = ("peers", "undecided")
+    PEERS_FIELD_NUMBER: _ClassVar[int]
+    UNDECIDED_FIELD_NUMBER: _ClassVar[int]
+    peers: _containers.RepeatedScalarFieldContainer[str]
+    undecided: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, peers: _Optional[_Iterable[str]] = ..., undecided: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class PhoneOwnUpdate(_message.Message):
+    __slots__ = ("own",)
+    OWN_FIELD_NUMBER: _ClassVar[int]
+    own: PhoneOwn
+    def __init__(self, own: _Optional[_Union[PhoneOwn, str]] = ...) -> None: ...
 
 class ResolvedItem(_message.Message):
     __slots__ = ("id", "why", "replaced_by")
@@ -691,7 +720,7 @@ class StatusUpdate(_message.Message):
     def __init__(self, status: _Optional[_Union[PhoneStatus, _Mapping]] = ..., publisher_peer_id: _Optional[str] = ..., relay_addrs: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PhoneHello(_message.Message):
-    __slots__ = ("version", "install_id", "network", "node_peer_id", "node_time", "resume_seq", "epoch", "language", "relay_addrs")
+    __slots__ = ("version", "install_id", "network", "node_peer_id", "node_time", "resume_seq", "epoch", "language", "relay_addrs", "own")
     VERSION_FIELD_NUMBER: _ClassVar[int]
     INSTALL_ID_FIELD_NUMBER: _ClassVar[int]
     NETWORK_FIELD_NUMBER: _ClassVar[int]
@@ -701,6 +730,7 @@ class PhoneHello(_message.Message):
     EPOCH_FIELD_NUMBER: _ClassVar[int]
     LANGUAGE_FIELD_NUMBER: _ClassVar[int]
     RELAY_ADDRS_FIELD_NUMBER: _ClassVar[int]
+    OWN_FIELD_NUMBER: _ClassVar[int]
     version: int
     install_id: str
     network: str
@@ -710,7 +740,8 @@ class PhoneHello(_message.Message):
     epoch: int
     language: str
     relay_addrs: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, version: _Optional[int] = ..., install_id: _Optional[str] = ..., network: _Optional[str] = ..., node_peer_id: _Optional[str] = ..., node_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., resume_seq: _Optional[int] = ..., epoch: _Optional[int] = ..., language: _Optional[str] = ..., relay_addrs: _Optional[_Iterable[str]] = ...) -> None: ...
+    own: PhoneOwn
+    def __init__(self, version: _Optional[int] = ..., install_id: _Optional[str] = ..., network: _Optional[str] = ..., node_peer_id: _Optional[str] = ..., node_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., resume_seq: _Optional[int] = ..., epoch: _Optional[int] = ..., language: _Optional[str] = ..., relay_addrs: _Optional[_Iterable[str]] = ..., own: _Optional[_Union[PhoneOwn, str]] = ...) -> None: ...
 
 class PhoneAnswerResult(_message.Message):
     __slots__ = ("answer_id", "status", "reason")
@@ -723,7 +754,7 @@ class PhoneAnswerResult(_message.Message):
     def __init__(self, answer_id: _Optional[str] = ..., status: _Optional[_Union[PhoneAnswerStatus, str]] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class PhoneFrame(_message.Message):
-    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "terminal_open", "terminal_close", "terminals", "terminal_frame", "status", "push_token", "attest_challenge", "attest", "request", "request_result", "offers", "sign_in", "sign_in_result", "views", "view_open", "view_close", "view_part")
+    __slots__ = ("hello", "items", "detail_get", "detail", "answer", "result", "ping", "agents", "terminal_open", "terminal_close", "terminals", "terminal_frame", "status", "push_token", "attest_challenge", "attest", "request", "request_result", "offers", "sign_in", "sign_in_result", "views", "view_open", "view_close", "view_part", "own")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     ITEMS_FIELD_NUMBER: _ClassVar[int]
     DETAIL_GET_FIELD_NUMBER: _ClassVar[int]
@@ -749,6 +780,7 @@ class PhoneFrame(_message.Message):
     VIEW_OPEN_FIELD_NUMBER: _ClassVar[int]
     VIEW_CLOSE_FIELD_NUMBER: _ClassVar[int]
     VIEW_PART_FIELD_NUMBER: _ClassVar[int]
+    OWN_FIELD_NUMBER: _ClassVar[int]
     hello: PhoneHello
     items: ItemsUpdate
     detail_get: PhoneDetailGet
@@ -774,7 +806,8 @@ class PhoneFrame(_message.Message):
     view_open: PhoneViewOpen
     view_close: PhoneViewClose
     view_part: PhoneViewPart
-    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpen, _Mapping]] = ..., terminal_close: _Optional[_Union[TerminalClose, _Mapping]] = ..., terminals: _Optional[_Union[PhoneTerminals, _Mapping]] = ..., terminal_frame: _Optional[_Union[TerminalFrame, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ..., push_token: _Optional[_Union[PhonePushToken, _Mapping]] = ..., attest_challenge: _Optional[_Union[PhoneAttestChallenge, _Mapping]] = ..., attest: _Optional[_Union[PhoneAttest, _Mapping]] = ..., request: _Optional[_Union[PhoneRequest, _Mapping]] = ..., request_result: _Optional[_Union[PhoneRequestResult, _Mapping]] = ..., offers: _Optional[_Union[PhoneOffers, _Mapping]] = ..., sign_in: _Optional[_Union[PhoneSignIn, _Mapping]] = ..., sign_in_result: _Optional[_Union[PhoneSignInResult, _Mapping]] = ..., views: _Optional[_Union[PhoneViews, _Mapping]] = ..., view_open: _Optional[_Union[PhoneViewOpen, _Mapping]] = ..., view_close: _Optional[_Union[PhoneViewClose, _Mapping]] = ..., view_part: _Optional[_Union[PhoneViewPart, _Mapping]] = ...) -> None: ...
+    own: PhoneOwnUpdate
+    def __init__(self, hello: _Optional[_Union[PhoneHello, _Mapping]] = ..., items: _Optional[_Union[ItemsUpdate, _Mapping]] = ..., detail_get: _Optional[_Union[PhoneDetailGet, _Mapping]] = ..., detail: _Optional[_Union[PhoneDetailReply, _Mapping]] = ..., answer: _Optional[_Union[PhoneAnswer, _Mapping]] = ..., result: _Optional[_Union[PhoneAnswerResult, _Mapping]] = ..., ping: _Optional[_Union[PhonePing, _Mapping]] = ..., agents: _Optional[_Union[AgentsUpdate, _Mapping]] = ..., terminal_open: _Optional[_Union[TerminalOpen, _Mapping]] = ..., terminal_close: _Optional[_Union[TerminalClose, _Mapping]] = ..., terminals: _Optional[_Union[PhoneTerminals, _Mapping]] = ..., terminal_frame: _Optional[_Union[TerminalFrame, _Mapping]] = ..., status: _Optional[_Union[StatusUpdate, _Mapping]] = ..., push_token: _Optional[_Union[PhonePushToken, _Mapping]] = ..., attest_challenge: _Optional[_Union[PhoneAttestChallenge, _Mapping]] = ..., attest: _Optional[_Union[PhoneAttest, _Mapping]] = ..., request: _Optional[_Union[PhoneRequest, _Mapping]] = ..., request_result: _Optional[_Union[PhoneRequestResult, _Mapping]] = ..., offers: _Optional[_Union[PhoneOffers, _Mapping]] = ..., sign_in: _Optional[_Union[PhoneSignIn, _Mapping]] = ..., sign_in_result: _Optional[_Union[PhoneSignInResult, _Mapping]] = ..., views: _Optional[_Union[PhoneViews, _Mapping]] = ..., view_open: _Optional[_Union[PhoneViewOpen, _Mapping]] = ..., view_close: _Optional[_Union[PhoneViewClose, _Mapping]] = ..., view_part: _Optional[_Union[PhoneViewPart, _Mapping]] = ..., own: _Optional[_Union[PhoneOwnUpdate, _Mapping]] = ...) -> None: ...
 
 class PhoneSignIn(_message.Message):
     __slots__ = ("state", "code", "completion_key")

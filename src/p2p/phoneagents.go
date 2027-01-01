@@ -120,7 +120,7 @@ func (h *PhoneHub) PublishStatus(st *p2pv1.PhoneStatus) error {
 	return nil
 }
 
-// set keeps frame as the held value (or none when held is false) and sends it to every phone,
+// set keeps frame as the held value (or none when held is false) and sends it to every own phone,
 // unless it is what the phones already have. A phone that cannot keep up redials and gets the
 // last value after its hello. Under h.mu.
 func (h *PhoneHub) set(p *published, frame []byte, held bool) {
@@ -136,7 +136,7 @@ func (h *PhoneHub) set(p *published, frame []byte, held bool) {
 		p.frame = frame
 	}
 	for c := range h.conns {
-		if !c.offer(frame) {
+		if h.own.gets(c.Peer) && !c.offer(frame) {
 			h.drop(c, p2pv1.PhoneState_PHONE_STATE_DISCONNECTED)
 		}
 	}
