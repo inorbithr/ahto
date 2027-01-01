@@ -1,0 +1,136 @@
+{
+  "artifact": "art-01ce817e715ed01f6aed",
+  "edges": [
+    {
+      "from": "alpine",
+      "label": "download",
+      "style": "data",
+      "to": "check"
+    },
+    {
+      "from": "check",
+      "label": "only if equal",
+      "style": "data",
+      "to": "sys"
+    },
+    {
+      "from": "src",
+      "style": "data",
+      "to": "clang"
+    },
+    {
+      "from": "sys",
+      "label": "links",
+      "style": "data",
+      "to": "clang"
+    },
+    {
+      "from": "clang",
+      "style": "flow",
+      "to": "prog"
+    },
+    {
+      "from": "prog",
+      "style": "flow",
+      "to": "box"
+    },
+    {
+      "from": "release",
+      "label": "the yardstick",
+      "style": "flow",
+      "to": "box"
+    }
+  ],
+  "height": 380,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "musl, libstdc++, libgcc, mimalloc",
+      "h": 64,
+      "id": "alpine",
+      "kind": "web",
+      "name": "Alpine 3.25 packages",
+      "w": 240,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "each package against Alpine's index",
+      "h": 64,
+      "id": "check",
+      "kind": "test",
+      "name": "Check by hash",
+      "state": "new",
+      "w": 240,
+      "x": 320,
+      "y": 20
+    },
+    {
+      "detail": "a folder, nothing installed",
+      "h": 64,
+      "id": "sys",
+      "kind": "file",
+      "name": "Headers and libraries",
+      "state": "new",
+      "w": 240,
+      "x": 620,
+      "y": 20
+    },
+    {
+      "detail": "a clean checkout",
+      "h": 64,
+      "id": "src",
+      "kind": "file",
+      "name": "ahto at one commit",
+      "w": 240,
+      "x": 20,
+      "y": 160
+    },
+    {
+      "detail": "on the Mac, linux/arm64",
+      "h": 64,
+      "id": "clang",
+      "kind": "mac",
+      "name": "go build with clang",
+      "state": "new",
+      "w": 240,
+      "x": 320,
+      "y": 160
+    },
+    {
+      "detail": "version 0.0.0-local",
+      "h": 64,
+      "id": "prog",
+      "kind": "app",
+      "name": "Static Linux program",
+      "state": "new",
+      "w": 240,
+      "x": 620,
+      "y": 160
+    },
+    {
+      "detail": "built by the release, gcc",
+      "h": 64,
+      "id": "release",
+      "kind": "app",
+      "name": "The published program",
+      "w": 240,
+      "x": 320,
+      "y": 300
+    },
+    {
+      "detail": "no network, one after the other",
+      "h": 64,
+      "id": "box",
+      "kind": "test",
+      "name": "Container with a limit",
+      "state": "new",
+      "w": 240,
+      "x": 620,
+      "y": 300
+    }
+  ],
+  "text": "Alpine 3.25 packages (musl, libstdc++, libgcc, mimalloc)\nCheck by hash (each package against Alpine's index) (new)\nHeaders and libraries (a folder, nothing installed) (new)\nahto at one commit (a clean checkout)\ngo build with clang (on the Mac, linux/arm64) (new)\nStatic Linux program (version 0.0.0-local) (new)\nThe published program (built by the release, gcc)\nContainer with a limit (no network, one after the other) (new)\nAlpine 3.25 packages → Check by hash: download\nCheck by hash → Headers and libraries: only if equal\nahto at one commit → go build with clang\nHeaders and libraries → go build with clang: links\ngo build with clang → Static Linux program\nStatic Linux program → Container with a limit\nThe published program → Container with a limit: the yardstick",
+  "title": "A Linux program built on a Mac, for tests only",
+  "width": 876
+}
