@@ -137,6 +137,9 @@ type Options struct {
 	// ParseSlice is how many blobs a job parses before it gives the lake's write lock back
 	// when other jobs wait (parse.RunOptions.Slice). 0 means parse.DefaultSlice.
 	ParseSlice int
+	// Published, when set, is called after a job's crawl succeeded and before the job reads as done: the
+	// gateway takes the new state of the lake in there, so a caller that waits for done can read it.
+	Published func(context.Context)
 }
 
 // Defaults of Options and the queue.
@@ -489,6 +492,9 @@ func (y *Syncer) run(id string) {
 		if err := y.sched.set(res.RepoID, *j.interval); err != nil {
 			y.opt.Logger.Warn().Err(err).Str("repository", res.Repository).Msg("sync: the schedule was not saved")
 		}
+	}
+	if err == nil && y.opt.Published != nil {
+		y.opt.Published(y.ctx)
 	}
 	y.update(j, func(j *job) {
 		j.Finished, j.Stage, j.Step = time.Now().UTC(), "", nil
