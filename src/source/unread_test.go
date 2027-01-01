@@ -309,19 +309,23 @@ func TestComingVersion(t *testing.T) {
 	head := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD"))
 	srv.sync.AllowLocal(true)
 	srv.sync.Start()
+	srv.load.Lock() // the new state is not taken in yet
 	j, err := srv.sync.Sync(t.Context(), id)
+	for end := time.Now().Add(time.Minute); err == nil && srv.comingVersion(id) == "" && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	coming, during := srv.comingVersion(id), srv.explainVersion(id)
+	srv.load.Unlock()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if coming != head || during == before {
+		t.Errorf("while the commit comes in: %q, want %s and another version of explain_symbol", coming, head)
 	}
 	if j = srv.waitJob(t.Context(), j, time.Minute); j.State != syncer.StateDone {
 		t.Fatalf("the sync: %s %s", j.State, j.Error)
 	}
-	if v := srv.comingVersion(id); v != head || srv.explainVersion(id) == before {
-		t.Errorf("right after the sync: %q, want %s and another version of explain_symbol", v, head)
-	}
-	if err := srv.refresh(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	// Done says that the new state is in.
 	if at, err := srv.peek().repos[id].Head(t.Context(), "commit"); err != nil || string(at) != head {
 		t.Fatalf("the state after the sync is at %s, %v", at, err)
 	}
