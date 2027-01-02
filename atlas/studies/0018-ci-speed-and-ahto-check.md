@@ -591,7 +591,7 @@ Both were at the limit in the same run, and that commit's code had passed in its
 
 Not chosen: `cli` in two parts, because `src/outside` keeps its risk and both parts share the same four processors. Two jobs on GitHub would add processors, and is a piece of work of its own. Raising the limit inside the tests of `cli` would go around the guard on `mise.toml`.
 
-The other tasks keep their 20 minutes. The next one to watch is `test:noir`: `src/parse` takes up to 812 s there.
+The other tasks keep their 20 minutes. `test:fresh` and `test:cover` also run `cli` whole, but no job on GitHub runs them: there only the task `test` does. The next one to watch is `test:noir`: `src/parse` takes up to 812 s there.
 
 This makes nothing faster. `test` and `test:noir` compete for the same processors; shortening the check stays open.
 
