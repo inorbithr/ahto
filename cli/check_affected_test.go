@@ -19,8 +19,9 @@ import (
 
 // affectedFixture is a Go module whose package a has a test that calls Add and one that
 // does not, and a package b with its own test, crawled into a lake; the work tree is
-// on branch topic, off main, and is the working directory.
-func affectedFixture(t *testing.T) (ahto func(args ...string) string, lakeDir, work string) {
+// on branch topic, off main, and is the working directory. more, if given, commits to main
+// before the crawl.
+func affectedFixture(t *testing.T, more func(work string)) (ahto func(args ...string) string, lakeDir, work string) {
 	t.Helper()
 	gittest.RequireGit(t)
 	work = gittest.Init(t)
@@ -29,6 +30,9 @@ func affectedFixture(t *testing.T) (ahto func(args ...string) string, lakeDir, w
 	gittest.Commit(t, work, "a/a_test.go", "package a\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal(\"add\")\n\t}\n}\n\nfunc TestSub(t *testing.T) {\n\tif Sub(3, 2) != 1 {\n\t\tt.Fatal(\"sub\")\n\t}\n}\n", "a test")
 	gittest.Commit(t, work, "b/b.go", "package b\n\n// B is b.\nfunc B() int { return 1 }\n", "b")
 	gittest.Commit(t, work, "b/b_test.go", "package b\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) {\n\tif B() != 1 {\n\t\tt.Fatal(\"b\")\n\t}\n}\n", "b test")
+	if more != nil {
+		more(work)
+	}
 	lakeDir = filepath.Join(t.TempDir(), "lake")
 	ahto = ahtoOn(t, lakeDir)
 	ahto("crawl", work)
@@ -49,7 +53,7 @@ func write(t *testing.T, path, body string) {
 // failing test fails the command, and the plain check subcommands still reach checkrun.
 func TestCheckAffected(t *testing.T) {
 	duckdbtest.NeedArrow(t)
-	ahto, lakeDir, work := affectedFixture(t)
+	ahto, lakeDir, work := affectedFixture(t, nil)
 	// A failing run's exit code goes to OsExiter; keep the test process alive.
 	exited := -1
 	defer func(f func(int)) { ucli.OsExiter = f }(ucli.OsExiter)
@@ -132,26 +136,25 @@ func TestChangeArgs(t *testing.T) {
 // run has run; a failed test stays exit 1. A dry run ends the same way.
 func TestCheckAffectedNotSure(t *testing.T) {
 	duckdbtest.NeedArrow(t)
-	ahto, lakeDir, work := affectedFixture(t)
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("no go on PATH to run the tests with")
 	}
-	// c has no test; e has one, and beside it a test file no job can run.
-	gittest.Git(t, work, "switch", "-q", "main")
-	gittest.Commit(t, work, "c/c.go", "package c\n\n// C is c.\nfunc C() int { return 1 }\n", "c")
-	gittest.Commit(t, work, "e/e.go", "package e\n\n// E is e.\nfunc E() int { return 1 }\n", "e")
-	gittest.Commit(t, work, "e/e_test.go", "package e\n\nimport \"testing\"\n\nfunc TestE(t *testing.T) {\n\tif E() != 1 {\n\t\tt.Fatal(\"e\")\n\t}\n}\n", "e test")
-	gittest.Commit(t, work, "e/x.test.js", "it('x', () => {})\n", "js test")
-	// i's only test is behind a build tag, k has only a benchmark, and m has a test of
-	// f.go and a benchmark of g.go.
-	gittest.Commit(t, work, "i/i.go", "package i\n\n// I is i.\nfunc I() int { return 1 }\n", "i")
-	gittest.Commit(t, work, "i/i_test.go", "//go:build integration\n\npackage i\n\nimport \"testing\"\n\nfunc TestI(t *testing.T) { _ = I() }\n", "i test")
-	gittest.Commit(t, work, "k/k.go", "package k\n\n// K is k.\nfunc K() int { return 1 }\n", "k")
-	gittest.Commit(t, work, "k/k_test.go", "package k\n\nimport \"testing\"\n\nfunc BenchmarkK(b *testing.B) { _ = K() }\n", "k bench")
-	gittest.Commit(t, work, "m/f.go", "package m\n\n// F is f.\nfunc F() int { return 1 }\n", "m f")
-	gittest.Commit(t, work, "m/g.go", "package m\n\n// G is g.\nfunc G() int { return 1 }\n", "m g")
-	gittest.Commit(t, work, "m/m_test.go", "package m\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { _ = F() }\n\nfunc BenchmarkG(b *testing.B) { _ = G() }\n", "m test")
-	ahto("crawl", work)
+	_, lakeDir, work := affectedFixture(t, func(work string) {
+		// c has no test; e has one, and beside it a test file no job can run.
+		gittest.Commit(t, work, "c/c.go", "package c\n\n// C is c.\nfunc C() int { return 1 }\n", "c")
+		gittest.Commit(t, work, "e/e.go", "package e\n\n// E is e.\nfunc E() int { return 1 }\n", "e")
+		gittest.Commit(t, work, "e/e_test.go", "package e\n\nimport \"testing\"\n\nfunc TestE(t *testing.T) {\n\tif E() != 1 {\n\t\tt.Fatal(\"e\")\n\t}\n}\n", "e test")
+		gittest.Commit(t, work, "e/x.test.js", "it('x', () => {})\n", "js test")
+		// i's only test is behind a build tag, k has only a benchmark, and m has a test of
+		// f.go and a benchmark of g.go.
+		gittest.Commit(t, work, "i/i.go", "package i\n\n// I is i.\nfunc I() int { return 1 }\n", "i")
+		gittest.Commit(t, work, "i/i_test.go", "//go:build integration\n\npackage i\n\nimport \"testing\"\n\nfunc TestI(t *testing.T) { _ = I() }\n", "i test")
+		gittest.Commit(t, work, "k/k.go", "package k\n\n// K is k.\nfunc K() int { return 1 }\n", "k")
+		gittest.Commit(t, work, "k/k_test.go", "package k\n\nimport \"testing\"\n\nfunc BenchmarkK(b *testing.B) { _ = K() }\n", "k bench")
+		gittest.Commit(t, work, "m/f.go", "package m\n\n// F is f.\nfunc F() int { return 1 }\n", "m f")
+		gittest.Commit(t, work, "m/g.go", "package m\n\n// G is g.\nfunc G() int { return 1 }\n", "m g")
+		gittest.Commit(t, work, "m/m_test.go", "package m\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { _ = F() }\n\nfunc BenchmarkG(b *testing.B) { _ = G() }\n", "m test")
+	})
 
 	defer func(f func(int)) { ucli.OsExiter = f }(ucli.OsExiter)
 	ucli.OsExiter = func(int) {}

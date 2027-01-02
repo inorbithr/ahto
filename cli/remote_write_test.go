@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -274,34 +275,41 @@ func TestRemoteWritesAllowed(t *testing.T) {
 		{"trusted proxy peer by address", map[string]string{"PROTOCOL_TRUSTED_PROXIES": peerRemote}, true, nil, false},
 		{"trusted proxy peer with the token", map[string]string{"PROTOCOL_TRUSTED_PROXIES": peerRemote}, true, withToken, true},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			serveWrites(t, tc.env, tc.remote, func(base string, c *http.Client) {
-				for _, s := range writeSurfaces {
-					got := probe.over(t, s, base, c, tc.header)
-					if tc.pass && got != "" {
-						t.Errorf("%s: refused: %s", s, got)
+	// Cases side by side with the same settings and caller share a gateway: a start is nearly
+	// all the time of a case, and the probe changes nothing.
+	for len(cases) > 0 {
+		first, n := cases[0], 1
+		for n < len(cases) && cases[n].remote == first.remote && maps.Equal(cases[n].env, first.env) {
+			n++
+		}
+		serveWrites(t, first.env, first.remote, func(base string, c *http.Client) {
+			for _, tc := range cases[:n] {
+				t.Run(tc.name, func(t *testing.T) {
+					for _, s := range writeSurfaces {
+						got := probe.over(t, s, base, c, tc.header)
+						if tc.pass && got != "" {
+							t.Errorf("%s: refused: %s", s, got)
+						}
+						if !tc.pass && !strings.Contains(got, remoteRefusal) {
+							t.Errorf("%s: not refused as a remote write: %q", s, got)
+						}
 					}
-					if !tc.pass && !strings.Contains(got, remoteRefusal) {
-						t.Errorf("%s: not refused as a remote write: %q", s, got)
-					}
+				})
+			}
+			t.Run("a read is not refused, as: "+first.name, func(t *testing.T) {
+				req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/v1/functions", nil)
+				res, err := c.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = res.Body.Close()
+				if res.StatusCode != http.StatusOK {
+					t.Errorf("a read without the token answered %d", res.StatusCode)
 				}
 			})
 		})
+		cases = cases[n:]
 	}
-	t.Run("reads are not refused", func(t *testing.T) {
-		serveWrites(t, nil, true, func(base string, c *http.Client) {
-			req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/v1/functions", nil)
-			res, err := c.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = res.Body.Close()
-			if res.StatusCode != http.StatusOK {
-				t.Errorf("a remote read answered %d", res.StatusCode)
-			}
-		})
-	})
 }
 
 // installConfig is one install's own defaults, read from its files in deploy/: the env the
@@ -592,7 +600,7 @@ func functionTestBody(t *testing.T, lakeDir string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := function.New(function.Options{CompileDir: filepath.Join(lakeDir, lakedir.Cache, "wasm")})
+	rt, err := function.New(function.Options{CompileDir: compileDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,6 +609,9 @@ func functionTestBody(t *testing.T, lakeDir string) string {
 		t.Fatal(err)
 	}
 	if err := errors.Join(fn.Close(t.Context()), rt.Close(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(filepath.Join(lakeDir, lakedir.Cache, "wasm"), os.DirFS(compileDir)); err != nil {
 		t.Fatal(err)
 	}
 	b, err := protojson.Marshal(&functionv1.TestRequest{

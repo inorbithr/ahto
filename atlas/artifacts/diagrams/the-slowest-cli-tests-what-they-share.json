@@ -1,0 +1,158 @@
+{
+  "artifact": "art-3e627b025aa988b8ec43",
+  "edges": [
+    {
+      "from": "restart",
+      "label": "4 starts, was 24",
+      "state": "changed",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "writes",
+      "label": "6 starts, was 10",
+      "state": "changed",
+      "style": "call",
+      "to": "gw"
+    },
+    {
+      "from": "func",
+      "label": "compiles once together",
+      "state": "changed",
+      "style": "data",
+      "to": "wasm"
+    },
+    {
+      "from": "schema",
+      "label": "compiles once together",
+      "state": "changed",
+      "style": "data",
+      "to": "wasm"
+    },
+    {
+      "from": "affected",
+      "label": "1 crawl, was 2",
+      "state": "changed",
+      "style": "call",
+      "to": "lake"
+    },
+    {
+      "from": "ckpt",
+      "label": "2 starts, was 3",
+      "state": "changed",
+      "style": "call",
+      "to": "node"
+    }
+  ],
+  "height": 592,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "4 cases, 24 calls",
+      "h": 56,
+      "id": "restart",
+      "kind": "test",
+      "name": "Restart check",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 20
+    },
+    {
+      "detail": "9 cases and the reads",
+      "h": 56,
+      "id": "writes",
+      "kind": "test",
+      "name": "Remote writes",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "h": 56,
+      "id": "func",
+      "kind": "test",
+      "name": "Function test call",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 220
+    },
+    {
+      "h": 56,
+      "id": "schema",
+      "kind": "test",
+      "name": "Query schema",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 320
+    },
+    {
+      "detail": "16 changes",
+      "h": 56,
+      "id": "affected",
+      "kind": "test",
+      "name": "Check affected",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 420
+    },
+    {
+      "detail": "3 cases",
+      "h": 56,
+      "id": "ckpt",
+      "kind": "test",
+      "name": "Checkpoint",
+      "state": "changed",
+      "w": 180,
+      "x": 20,
+      "y": 520
+    },
+    {
+      "detail": "about 0.9 s a start",
+      "h": 56,
+      "id": "gw",
+      "kind": "gateway",
+      "name": "Test gateway",
+      "w": 180,
+      "x": 360,
+      "y": 80
+    },
+    {
+      "detail": "one folder for the package",
+      "h": 56,
+      "id": "wasm",
+      "kind": "file",
+      "name": "Compiled modules",
+      "state": "new",
+      "w": 180,
+      "x": 360,
+      "y": 260
+    },
+    {
+      "h": 56,
+      "id": "lake",
+      "kind": "db",
+      "name": "Crawled lake",
+      "w": 180,
+      "x": 360,
+      "y": 420
+    },
+    {
+      "detail": "2 to 3 s a start",
+      "h": 56,
+      "id": "node",
+      "kind": "gateway",
+      "name": "Authority node",
+      "w": 180,
+      "x": 360,
+      "y": 520
+    }
+  ],
+  "text": "Restart check (4 cases, 24 calls) (changed)\nRemote writes (9 cases and the reads) (changed)\nFunction test call (changed)\nQuery schema (changed)\nCheck affected (16 changes) (changed)\nCheckpoint (3 cases) (changed)\nTest gateway (about 0.9 s a start)\nCompiled modules (one folder for the package) (new)\nCrawled lake\nAuthority node (2 to 3 s a start)\nRestart check → Test gateway: 4 starts, was 24 (changed)\nRemote writes → Test gateway: 6 starts, was 10 (changed)\nFunction test call → Compiled modules: compiles once together (changed)\nQuery schema → Compiled modules: compiles once together (changed)\nCheck affected → Crawled lake: 1 crawl, was 2 (changed)\nCheckpoint → Authority node: 2 starts, was 3 (changed)",
+  "title": "The slowest cli tests: what they share now",
+  "width": 556
+}

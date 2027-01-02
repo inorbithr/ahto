@@ -32,6 +32,7 @@ import (
 	settingsv1 "github.com/inorbithr/ahto/sdk/go/ahto/settings/v1"
 	"github.com/inorbithr/ahto/src/filelock"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // remoteOnly makes every request look like it came from another machine: the socket peer
@@ -59,6 +60,8 @@ func TestRestartGatewayCallerCheck(t *testing.T) {
 	t.Setenv(EnvPrefix+"LOG_LEVEL", "")
 	t.Setenv(EnvPrefix+"PROTOCOL_ALLOW_REMOTE", "true")
 	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
+	defer func(d time.Duration) { restartDelay = d }(restartDelay)
+	restartDelay = 10 * time.Millisecond
 
 	// forged are the headers a remote caller sets to look like the gateway's own.
 	forged := []string{"ahto-loopback", "1", "ahto-person", "someone", "ahto-surface", "grpc"}
@@ -76,8 +79,8 @@ func TestRestartGatewayCallerCheck(t *testing.T) {
 		restBody string
 		// done says whether the call took effect: the restart armed, or the settings saved.
 		done func(rs *restarter, stops *atomic.Int32) bool
-		// reset undoes it for the next case.
-		reset func()
+		// reset undoes it, so the next call on the same gateway starts with nothing in effect.
+		reset func(t *testing.T, rs *restarter, stops *atomic.Int32)
 	}
 	ops := []operation{{
 		name: "restart",
@@ -88,6 +91,13 @@ func TestRestartGatewayCallerCheck(t *testing.T) {
 		mcpTool: "settings_restart_gateway", mcpArgs: map[string]any{},
 		restPath: "/v1/settings/restart", restBody: "{}",
 		done: func(rs *restarter, stops *atomic.Int32) bool { return rs.requested.Load() || stops.Load() != 0 },
+		reset: func(t *testing.T, rs *restarter, stops *atomic.Int32) {
+			if rs.requested.Load() { // the stop comes restartDelay later: it must not count for the next call
+				testwait.Eventually(t, "an armed restart did not stop the gateway", func() bool { return stops.Load() != 0 })
+			}
+			rs.requested.Store(false)
+			stops.Store(0)
+		},
 	}, {
 		name: "update",
 		grpc: func(ctx context.Context, c settingsv1.SettingsServiceClient) error {
@@ -100,7 +110,11 @@ func TestRestartGatewayCallerCheck(t *testing.T) {
 			b, _ := os.ReadFile(file)
 			return strings.Contains(string(b), "debug")
 		},
-		reset: func() { _ = os.Remove(file) },
+		reset: func(t *testing.T, _ *restarter, _ *atomic.Int32) {
+			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+		},
 	}}
 	// Each call below is one operation on one surface.
 	surfaces := func(op operation) []surface {
@@ -173,18 +187,20 @@ func TestRestartGatewayCallerCheck(t *testing.T) {
 			check(srv.URL, &http.Client{Transport: tr}, rs, &stops)
 		})
 	}
-	// each runs one case for every operation and surface on a fresh gateway.
+	// each runs one case for every operation and surface on one gateway: a start is nearly all
+	// the time of a call, so what a call did is undone instead.
 	each := func(t *testing.T, writeToken string, remote bool, check func(t *testing.T, op operation, s surface, base string, c *http.Client, done func() bool)) {
-		for _, op := range ops {
-			for _, s := range surfaces(op) {
-				if op.reset != nil {
-					op.reset()
-				}
-				serve(t, writeToken, remote, func(base string, c *http.Client, rs *restarter, stops *atomic.Int32) {
+		serve(t, writeToken, remote, func(base string, c *http.Client, rs *restarter, stops *atomic.Int32) {
+			for _, op := range ops {
+				for _, s := range surfaces(op) {
+					if op.done(rs, stops) {
+						t.Fatalf("%s %s: in effect before the call", op.name, s.name)
+					}
 					check(t, op, s, base, c, func() bool { time.Sleep(20 * time.Millisecond); return op.done(rs, stops) })
-				})
+					op.reset(t, rs, stops)
+				}
 			}
-		}
+		})
 	}
 
 	// With allow_remote and sign-in off the gateway starts only with a write token
