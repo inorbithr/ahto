@@ -255,15 +255,6 @@ func TestP2PCACheckpoint(t *testing.T) {
 		err := root.Run(ctx, append([]string{"ahto", "ca", "checkpoint", "--listen", listen}, extra...))
 		return out.String(), err
 	}
-	t.Run("a node without the CA key refuses", func(t *testing.T) {
-		serveIdentity(t, false, true, func(ctx context.Context, m *member, h http.Handler) {
-			srv := httptest.NewServer(h)
-			defer srv.Close()
-			if _, err := run(t, ctx, strings.TrimPrefix(srv.URL, "http://")); err == nil || !strings.Contains(err.Error(), "CA key") {
-				t.Fatalf("err %v", err)
-			}
-		})
-	})
 	t.Run("the CA holder signs one", func(t *testing.T) {
 		authorityConfig = "{member: true, checkpoint_every: 1000000}"
 		t.Cleanup(func() { authorityConfig = "{member: true}" })
@@ -280,11 +271,15 @@ func TestP2PCACheckpoint(t *testing.T) {
 			}
 		})
 	})
-	t.Run("a draft signed offline is committed on a node with no CA key", func(t *testing.T) {
+	t.Run("a node without the CA key refuses and commits a draft signed offline", func(t *testing.T) {
 		serveIdentity(t, false, true, func(ctx context.Context, m *member, h http.Handler) {
 			srv := httptest.NewServer(h)
 			defer srv.Close()
 			addr := strings.TrimPrefix(srv.URL, "http://")
+			refused := m.log.Len()
+			if _, err := run(t, ctx, addr); err == nil || !strings.Contains(err.Error(), "CA key") || m.log.Len() != refused {
+				t.Fatalf("err %v, log %d -> %d", err, refused, m.log.Len())
+			}
 			dir := t.TempDir()
 			draft, err := run(t, ctx, addr, "--draft")
 			if err != nil || strings.TrimSpace(draft) == "" {

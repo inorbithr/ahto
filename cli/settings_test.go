@@ -37,6 +37,10 @@ import (
 // writes, and never mints or persists one under a person's data dir.
 const testWriteToken = "test-write-token"
 
+// compileDir is one folder of compiled modules for the package's tests, so a module two of
+// them use compiles once: with the race detector that is about 5 s each time.
+var compileDir string
+
 // TestMain keeps every test of the package away from a person's saved settings and data.
 func TestMain(m *testing.M) {
 	if os.Getenv(tapChildEnv) != "" {
@@ -49,6 +53,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	compileDir = filepath.Join(dir, "wasm")
 	_ = os.Setenv("XDG_CONFIG_HOME", dir)
 	_ = os.Setenv("XDG_DATA_HOME", dir)
 	_ = os.Setenv("AHTO_WRITE_TOKEN", testWriteToken)

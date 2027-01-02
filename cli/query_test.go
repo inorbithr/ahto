@@ -353,7 +353,7 @@ func TestQuerySchemaListsDerivedTables(t *testing.T) {
 		t.Errorf("query schema lists %v, query tables %v, want %v", fromSchema, fromTables, want)
 	}
 	// The column docs are the ones the workbench gets from the loaded functions.
-	fns, err := function.NewServer(function.ServerOptions{Dir: function.Dir(lakeDir)})
+	fns, err := function.NewServer(function.ServerOptions{Dir: function.Dir(lakeDir), CompileDir: compileDir})
 	if err != nil {
 		t.Fatal(err)
 	}
