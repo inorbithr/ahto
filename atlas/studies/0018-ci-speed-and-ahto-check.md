@@ -596,3 +596,30 @@ The other tasks keep their 20 minutes. `test:fresh` and `test:cover` also run `c
 This makes nothing faster. `test` and `test:noir` compete for the same processors; shortening the check stays open.
 
 **Built.** `mise.toml` (task `test`, `-timeout 30m`). Diagram: none, one value changes.
+
+**Measured after it.** The pull request's `check-full` (run 53250885856) ran all 119 packages anew: 36 of 60 minutes for the job, `cli` in 978 s.
+
+### The CI image was cut off at 60 minutes, twice in a row (2027-01-02)
+
+**Asked.** `ci-image` on main's f73804d1 ended as cancelled. Find out why, and whether the checks suffer.
+
+**Found.** GitHub stopped the job at its limit of 60 minutes. The run before it, on 58f07c844 (1 January), ended the same way. The image is built with empty Go caches, so its last layer compiles and tests everything:
+
+| Run | Commit | The job took | Result |
+|---|---|---|---|
+| 52287234172, 28 December | 733e71ab4 | 34 min | built |
+| 53154380942, 1 January | 2252a5139 | 54 min | built |
+| 53167385648, 1 January | 58f07c844 | 60 min | stopped while the tests ran |
+| 53281930989, 2 January | f73804d1c | 60 min | stopped in the last build, every check had ended |
+
+Nothing hung. In the newest run `check:all` ended after 57 minutes, and the image still had to be built and pushed, which took 4 minutes in the run of 54.
+
+The image in use stays the one of 2252a5139. The checks still pass with it: `check-full` on f73804d1 is green. But it gets older with every stop, so a run compiles more by itself. The weekly build of Monday would meet the same limit.
+
+**Decided.** The job's limit goes from 60 to 90 minutes: one and a half times the run that was stopped, as for `check-full` and for the task `test`. It is a net for a job that hangs. The price: a hanging build ends 30 minutes later. No pull request waits for this job.
+
+Not chosen: to run the job again as it is, because it would end close to the limit once more. To leave the tests out of the image would make the build much shorter, but then the image has no test results, and how much longer the checks would take is not measured. That stays open.
+
+Seen on the way, not changed here: in the newest run `golangci-lint` stopped at its own time limit inside the image, so the lint cache of such an image may not be complete.
+
+**Built.** `.github/workflows/ci-image.yml` (`timeout-minutes: 90`). Diagram: none, one value changes.
