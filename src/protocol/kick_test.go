@@ -20,8 +20,7 @@ func BenchmarkOpenStream(b *testing.B) {
 	set.Limits.Streams = 1 << 20
 	g, err := New(b.Context(), set, Options{
 		Version: "test", Environment: "development", Logger: zerolog.Nop(),
-		Authorize:    func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p", nil },
-		Recheck:      func(*Caller, *transcode.Rpc, proto.Message) error { return nil },
+		Identity:     Identity{Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p", nil }, Recheck: func(*Caller, *transcode.Rpc, proto.Message) error { return nil }},
 		RecheckEvery: time.Hour,
 	})
 	if err != nil {

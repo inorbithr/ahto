@@ -40,7 +40,7 @@ type Server struct {
 	// caller an admin, as with identity off.
 	standing func(ctx context.Context) (person string, admin bool, err error)
 	// dispatch is what runs agents on other peers and for them (SetDispatch).
-	dispatch DispatchOptions
+	dispatchOpts atomic.Pointer[DispatchOptions]
 	// afterAccept is a test seam: Dispatch calls it after the accepted message, before the fetch.
 	afterAccept func()
 	// live are the dispatched runs running here, by the caller's person and run id: one
@@ -60,7 +60,11 @@ type Server struct {
 }
 
 // NewServer serves the agents of reg.
-func NewServer(reg *Registry) *Server { return &Server{reg: reg} }
+func NewServer(reg *Registry) *Server {
+	s := &Server{reg: reg}
+	s.dispatchOpts.Store(&DispatchOptions{})
+	return s
+}
 
 // SetTasks gives the server the check that a task_id names a task of this node's task
 // store that the caller may write (task.Server.RepositoryOf for the task, and

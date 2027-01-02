@@ -134,7 +134,7 @@ func crashed(t *testing.T, path string, runs *atomic.Int32) {
 	t.Helper()
 	a, _ := recordGateway(t, path, 0, Options{}, runs)
 	rpc, _ := a.Lookup("echo.Say")
-	c, _, err := a.claim(t.Context(), &visit{key: "k"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+	c, _, err := a.claim(t.Context(), a.identity(), &visit{key: "k"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 	if c == nil || err != nil {
 		t.Fatalf("claim: %v %v", c, err)
 	}
@@ -148,7 +148,7 @@ func crashed(t *testing.T, path string, runs *atomic.Int32) {
 func TestRecordCrashRule(t *testing.T) {
 	retry := func(g *Gateway) (*idemClaim, proto.Message, error) {
 		rpc, _ := g.Lookup("echo.Say")
-		return g.claim(t.Context(), &visit{key: "k"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+		return g.claim(t.Context(), g.identity(), &visit{key: "k"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 	}
 	t.Run("inside the settle window", func(t *testing.T) {
 		var runs atomic.Int32
@@ -298,7 +298,7 @@ func TestRecordPrune(t *testing.T) {
 			g, _ := serveWith(t, Settings{}, tableOptions(t, kind, Options{Local: []Local{echo(t, "echo")}}))
 			rpc := mustRpc(t, g)
 			claim := func(key string) *idemClaim {
-				c, _, err := g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+				c, _, err := g.claim(t.Context(), g.identity(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 				if c == nil || err != nil {
 					t.Fatalf("claim %s: %v %v", key, c, err)
 				}
@@ -402,7 +402,7 @@ func TestRecordFullRefusesNewKeys(t *testing.T) {
 			rpc := mustRpc(t, g)
 			tune(g, func(s *Idempotency) { s.MaxKeys, s.MaxKeysPerCaller = 3, 3 })
 			claim := func(key string) (*idemClaim, proto.Message, error) {
-				return g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+				return g.claim(t.Context(), g.identity(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 			}
 			for _, k := range []string{"a", "b", "c"} {
 				c, _, err := claim(k)
@@ -494,7 +494,7 @@ func TestRecordCallerShare(t *testing.T) {
 			rpc := mustRpc(t, g)
 			tune(g, func(s *Idempotency) { s.MaxKeys, s.MaxKeysPerCaller = 10, 3 })
 			claim := func(client, person, key string) (*idemClaim, error) {
-				c, _, err := g.claim(t.Context(), &visit{client: client, key: key}, SurfaceREST, person, "", rpc, sayMsg(rpc, "a"))
+				c, _, err := g.claim(t.Context(), g.identity(), &visit{client: client, key: key}, SurfaceREST, person, "", rpc, sayMsg(rpc, "a"))
 				return c, err
 			}
 			for _, k := range []string{"a", "b", "c"} {
@@ -513,7 +513,7 @@ func TestRecordCallerShare(t *testing.T) {
 			if c, err := claim("c1", "ann", "d"); c == nil || err != nil { // a person is not the client
 				t.Errorf("a person on the full client: %v", err)
 			}
-			if c, _, err := g.claim(t.Context(), &visit{client: "c1", key: "a"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a")); c != nil || err != nil {
+			if c, _, err := g.claim(t.Context(), g.identity(), &visit{client: "c1", key: "a"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a")); c != nil || err != nil {
 				t.Errorf("a key it already holds still replays: %v %v", c, err)
 			}
 		})
@@ -532,7 +532,7 @@ func TestRecordNearFullWarns(t *testing.T) {
 	tune(g, func(s *Idempotency) { s.MaxKeys, s.MaxKeysPerCaller = 10, 10 })
 	warns := func() int { mu.Lock(); defer mu.Unlock(); return strings.Count(buf.String(), "over 80 percent") }
 	for i := range 10 {
-		c, _, err := g.claim(t.Context(), &visit{client: "c", key: string(rune('a' + i))}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+		c, _, err := g.claim(t.Context(), g.identity(), &visit{client: "c", key: string(rune('a' + i))}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 		if c == nil || err != nil {
 			t.Fatalf("claim %d: %v", i, err)
 		}
@@ -554,7 +554,7 @@ func TestRecordNearFullWarns(t *testing.T) {
 	}
 	tune(g, func(s *Idempotency) { s.TTL, s.KeyTTL = Keep(time.Hour), Keep(time.Hour) })
 	for i := range 8 {
-		c, _, _ := g.claim(t.Context(), &visit{client: "c", key: string(rune('A' + i))}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+		c, _, _ := g.claim(t.Context(), g.identity(), &visit{client: "c", key: string(rune('A' + i))}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 		c.finish(sayMsg(rpc, "echo: a"))
 	}
 	if warns() != 2 {

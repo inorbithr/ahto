@@ -1031,6 +1031,14 @@
   },
   {
     "tag": "p2p",
+    "name": "BeginFirstKey",
+    "method": "POST",
+    "path": "/v1/p2p/first-key:begin",
+    "description": "The first half of `ahto identity first-key`: what a person's own key signs to turn sign-in on\nfor a network of this node that takes invites, and how far that network is. The nonce works\nonce, for five minutes, and ends the one before; with sign-in on there is none. Nothing is\nwritten. Only for a program on this machine: a web page is refused. Errors:\nPERMISSION_DENIED with reason not_this_machine; FAILED_PRECONDITION with reason\nno_first_key_network when no network here takes invites, or several do and none is named,\nand sign_in_on when sign-in is on with another network.",
+    "secret": true
+  },
+  {
+    "tag": "p2p",
     "name": "CreateInvite",
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/invites",
@@ -1050,6 +1058,22 @@
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/join-requests/{peer_id}:decline",
     "description": "Declines a waiting join request, from the admin that holds the network's CA key: it signs\nthe revoke entry for peer_id into the log (the same entry `ahto p2p revoke` signs), drops\nthe request from the list and wakes WatchJoinRequests. The joiner's next GetJoinStatus\nthen reads DECLINED. The running node reads the entry at once; PublishLog sends it out.\nErrors: INVALID_ARGUMENT for an empty network or a bad peer_id; NOT_FOUND for a network\nthis node does not run, or, reason join_request_unknown, for a peer with no waiting\nrequest; FAILED_PRECONDITION, reason already_member, for a peer the log admitted already;\nFAILED_PRECONDITION, reason not_admin, on a node without the CA key; INTERNAL when the log\ncannot be written."
+  },
+  {
+    "tag": "p2p",
+    "name": "DiscardFirstKey",
+    "method": "POST",
+    "path": "/v1/p2p/first-key:discard",
+    "description": "Sets the founding of a first key that did not finish aside, for a key that is gone: the next\nBeginFirstKey begins anew. The files stay on this node under another name. Errors:\nPERMISSION_DENIED with reason not_this_machine or first_key_signature; FAILED_PRECONDITION\nwith reason first_key_nonce, or sign_in_on when sign-in was ever on with it.",
+    "secret": true
+  },
+  {
+    "tag": "p2p",
+    "name": "FinishFirstKey",
+    "method": "POST",
+    "path": "/v1/p2p/first-key:finish",
+    "description": "The second half: turns sign-in on with the key as the owner's, while the gateway runs. Both\nsignatures are over the text of BeginFirstKey; the node key's shows that the caller can read\nthat key. From the answer on every caller needs a session. Errors: PERMISSION_DENIED with\nreason not_this_machine or first_key_signature; FAILED_PRECONDITION with reason\nfirst_key_nonce (used, replaced or too old: begin again), other_first_key (a start that did\nnot finish left another key) or start_failed (the gateway goes on without sign-in, and the\nsame key may try again); INTERNAL with reason saved_not_on when the setting could not be\ntaken back after a failure: the next start of the gateway takes it back.",
+    "secret": true
   },
   {
     "tag": "p2p",

@@ -69,8 +69,8 @@ func TestOnlyLongLivedStreamsCount(t *testing.T) {
 	const limit = 8
 	src := Local{Name: "source", Desc: &sourcev1.SourceService_ServiceDesc, Impl: blockStub{}}
 	_, url := serveWith(t, Settings{Limits: Limits{Streams: limit}}, Options{
-		Local:     []Local{src},
-		Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "alice", nil },
+		Local:    []Local{src},
+		Identity: Identity{Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "alice", nil }},
 	})
 	open := func(path string) (*http.Response, context.CancelFunc) {
 		ctx, cancel := context.WithCancel(t.Context())

@@ -628,7 +628,7 @@ func BenchmarkListNetworksSaved(b *testing.B) {
 				Name: "ahto", Flags: Flags(o), Before: Before[Settings](o),
 				Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 				Action: func(ctx context.Context, _ *ucli.Command) error {
-					srv := p2p.NewServer(nil, nil).WithOps(p2pOps(ctx))
+					srv := p2p.NewServer(nil, nil).WithOps(p2pOps(ctx, nil))
 					req := &p2pv1.ListNetworksRequest{}
 					res, err := srv.ListNetworks(ctx, req)
 					if err != nil || len(res.GetNetworks()) != n {

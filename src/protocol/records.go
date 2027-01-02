@@ -473,7 +473,7 @@ type idemClaim struct {
 // word (Options.Outcome), else operation_outcome_unknown. Authentication and the write
 // gate ran before this, so a caller who may not make the call never reaches a stored
 // answer.
-func (g *Gateway) claim(ctx context.Context, v *visit, surface, person, token string, rpc *transcode.Rpc, req proto.Message) (*idemClaim, proto.Message, error) {
+func (g *Gateway) claim(ctx context.Context, id *Identity, v *visit, surface, person, token string, rpc *transcode.Rpc, req proto.Message) (*idemClaim, proto.Message, error) {
 	if v == nil || v.key == "" || !keyrule.Rpc(rpc) {
 		return nil, nil, nil
 	}
@@ -489,7 +489,7 @@ func (g *Gateway) claim(ctx context.Context, v *visit, surface, person, token st
 	h.Write([]byte{0})
 	h.Write(body)
 	print := h.Sum(nil)
-	if g.opts.Authorize != nil {
+	if id.on() {
 		token = "" // with sign-in on the person is in the scope; the token is not
 	}
 	r := g.rec

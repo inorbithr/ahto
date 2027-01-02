@@ -439,7 +439,7 @@ func testIdempotencyClaim(t *testing.T, kind string) {
 	req := msg(rpc.Method.Input(), "a")
 	claim := func(key string) (*idemClaim, *dynamicpb.Message, error) {
 		t.Helper()
-		c, replay, err := g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, req)
+		c, replay, err := g.claim(t.Context(), g.identity(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, req)
 		out, _ := replay.(*dynamicpb.Message)
 		return c, out, err
 	}
@@ -457,13 +457,13 @@ func testIdempotencyClaim(t *testing.T, kind string) {
 	}
 
 	v := &visit{client: "c", key: "one"}
-	if c, _, err := g.claim(t.Context(), v, SurfaceJSONRPC, "", "", rpc, req); c == nil || err != nil {
+	if c, _, err := g.claim(t.Context(), g.identity(), v, SurfaceJSONRPC, "", "", rpc, req); c == nil || err != nil {
 		t.Fatalf("first call of a request: %v", err)
 	}
-	if _, _, err := g.claim(t.Context(), v, SurfaceJSONRPC, "", "", rpc, req); status.Code(err) != codes.InvalidArgument {
+	if _, _, err := g.claim(t.Context(), g.identity(), v, SurfaceJSONRPC, "", "", rpc, req); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("second call of a request: %v", err)
 	}
-	if c, _, err := g.claim(t.Context(), &visit{client: "c", key: "ws"}, SurfaceWS, "", "", rpc, req); c == nil || err != nil {
+	if c, _, err := g.claim(t.Context(), g.identity(), &visit{client: "c", key: "ws"}, SurfaceWS, "", "", rpc, req); c == nil || err != nil {
 		t.Errorf("a key on a WebSocket call: %v %v", c, err)
 	}
 
@@ -701,7 +701,7 @@ func TestKeyedSkipsSecretRPCs(t *testing.T) {
 func serveBehindProxy(t *testing.T, s Settings, o Options) (*Gateway, string) {
 	t.Helper()
 	s.AllowRemote = true
-	o.Authorize = func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
+	o.Identity.Authorize = func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
 	return serveWith(t, s, o)
 }
 
@@ -954,7 +954,7 @@ func TestIdempotencyMaxKeys(t *testing.T) {
 	}
 }
 
-// A signed-in tester (Options.Tester) is limited by person, at the tester rates, and not by address:
+// A signed-in tester (Identity.Tester) is limited by person, at the tester rates, and not by address:
 // a visitor stays at the client rates, a second person has a bucket of their own, the same person
 // from another address shares theirs, and the global limit still caps testers (atlas/prd/0017).
 func TestTesterLimits(t *testing.T) {
@@ -968,7 +968,7 @@ func TestTesterLimits(t *testing.T) {
 		if tier {
 			limits.Tester = Tester{Requests: Rate{PerSecond: 0.001, Burst: 6}, Calls: Rate{PerSecond: 0.001, Burst: 5}}
 		}
-		_, url := serveBehindProxy(t, Settings{Limits: limits}, Options{Local: []Local{echo(t, "echo")}, Tester: tester})
+		_, url := serveBehindProxy(t, Settings{Limits: limits}, Options{Local: []Local{echo(t, "echo")}, Identity: Identity{Tester: tester}})
 		// calls is how many calls the caller makes before the first refusal, at most most.
 		return func(ip, session string, most int) int {
 			h := []string{proxied, ip}
@@ -1035,7 +1035,7 @@ func TestTesterWebSocketRechecked(t *testing.T) {
 	}
 	limits := Limits{Requests: Rate{PerSecond: 1000, Burst: 1000}, Calls: Rate{PerSecond: 0.001, Burst: 2},
 		Tester: Tester{Requests: Rate{PerSecond: 1000, Burst: 1000}, Calls: Rate{PerSecond: 0.001, Burst: 20}}, Global: Rate{PerSecond: 1000, Burst: 1000}}
-	_, url := serveBehindProxy(t, Settings{Limits: limits}, Options{Local: []Local{echo(t, "echo")}, Tester: tester})
+	_, url := serveBehindProxy(t, Settings{Limits: limits}, Options{Local: []Local{echo(t, "echo")}, Identity: Identity{Tester: tester}})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	c := dial(ctx, t, url+"/ws", "", proxied, "203.0.113.9", SessionHeader, strings.Repeat("aa", 32))

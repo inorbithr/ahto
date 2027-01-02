@@ -112,7 +112,7 @@ func TestSurfacesAuthorize(t *testing.T) {
 		return "", status.Error(codes.PermissionDenied, "no grant of yours allows this call")
 	}
 	f := &fixtureServer{srv: srv, url: gatewayWith(t, protocol.Settings{}, protocol.Options{
-		Version: "test", Local: []protocol.Local{local}, Surfaces: srv.Surfaces(), Authorize: deny})}
+		Version: "test", Local: []protocol.Local{local}, Surfaces: srv.Surfaces(), Identity: protocol.Identity{Authorize: deny}})}
 	routes := surfaceRoutes(repo)
 	routes["rest GetTree"] = "/v1/source/tree?commit=" + repo.commit
 	for name, route := range routes {
@@ -175,7 +175,7 @@ func admitWith(t *testing.T, srv *Server, locals []protocol.Local, surfaces []pr
 	wide := protocol.Rate{PerSecond: 1e6, Burst: 1e6}
 	url := gatewayWith(t, protocol.Settings{AllowRemote: true, WriteToken: ownerWrite, Limits: protocol.Limits{Requests: wide, Calls: wide, Global: wide}}, protocol.Options{
 		Version: "test", Local: append([]protocol.Local{svc.Local()}, locals...), Surfaces: surfaces,
-		Authorize: svc.Authorize, NamesVisible: svc.MayListRepositories, Redact: svc.Redact,
+		Identity: protocol.Identity{Authorize: svc.Authorize, NamesVisible: svc.MayListRepositories, Redact: svc.Redact},
 	})
 	return &admitted{f: &fixtureServer{srv: srv, url: url}, svc: svc, log: log, admin: admin, self: svc.Self}
 }
@@ -363,7 +363,7 @@ func TestFunctionArrowSurfaceAuthorizes(t *testing.T) {
 		return "", status.Error(codes.PermissionDenied, "no grant of yours allows this call")
 	}
 	f := &fixtureServer{srv: srv, url: gatewayWith(t, protocol.Settings{}, protocol.Options{
-		Version: "test", Local: []protocol.Local{local, fnLocal}, Surfaces: slices.Concat(srv.Surfaces(), fns.Surfaces()), Authorize: deny})}
+		Version: "test", Local: []protocol.Local{local, fnLocal}, Surfaces: slices.Concat(srv.Surfaces(), fns.Surfaces()), Identity: protocol.Identity{Authorize: deny}})}
 	for _, route := range []string{"/arrow/fn/v1/loc?repository=" + repo.id, "/arrow/fn/v1/loc"} {
 		if ans, body := f.get(t, route); ans.StatusCode != http.StatusForbidden {
 			t.Errorf("GET %s: %d %.80s", route, ans.StatusCode, body)
@@ -382,7 +382,7 @@ func TestRoutedSurfaceFollowsRpcPolicy(t *testing.T) {
 		for _, rpc := range []string{"GetFile", "FindFiles", "GetActivity", "ListFileStats", "RunQuery"} {
 			f := &fixtureServer{srv: srv, url: gatewayWith(t,
 				protocol.Settings{Rpcs: protocol.Policy{Deny: []string{"source." + rpc}}},
-				protocol.Options{Version: "test", Local: []protocol.Local{local}, Surfaces: srv.Surfaces(), Authorize: authz})}
+				protocol.Options{Version: "test", Local: []protocol.Local{local}, Surfaces: srv.Surfaces(), Identity: protocol.Identity{Authorize: authz}})}
 			for route, path := range surfaceRoutes(a) {
 				want := map[string]string{"raw": "GetFile", "arrow files": "FindFiles", "arrow activity": "GetActivity", "arrow stats": "ListFileStats", "arrow query": "RunQuery"}[route]
 				if want != rpc {

@@ -84,7 +84,7 @@ func removalRigAt(t *testing.T, kick bool, start time.Time) (*holderNet, *protoc
 	h.clockOn(t) // the log and the service read one clock, which a test may move an hour on
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
 		Version: "test", Environment: "development", Logger: h.logger, Local: []protocol.Local{h.svc.Local()},
-		Authorize: h.svc.Authorize, Recheck: h.svc.Reauthorize, RecheckEvery: time.Hour,
+		Identity: protocol.Identity{Authorize: h.svc.Authorize, Recheck: h.svc.Reauthorize}, RecheckEvery: time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)

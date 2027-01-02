@@ -1,0 +1,128 @@
+{
+  "artifact": "art-0c9317aa537bf82cc6bf",
+  "groups": [
+    {
+      "first": 1,
+      "label": "Nothing is written before this",
+      "last": 7
+    },
+    {
+      "first": 8,
+      "label": "A failure in here leaves sign-in off and the same key may try again",
+      "last": 11
+    }
+  ],
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "person",
+      "id": "person",
+      "label": "Person"
+    },
+    {
+      "icon": "mac",
+      "id": "term",
+      "label": "Ahto Term"
+    },
+    {
+      "icon": "app",
+      "id": "cli",
+      "label": "ahto on that machine"
+    },
+    {
+      "icon": "gateway",
+      "id": "gw",
+      "label": "Gateway, sign-in off"
+    },
+    {
+      "icon": "file",
+      "id": "log",
+      "label": "Files of the network"
+    }
+  ],
+  "steps": [
+    {
+      "from": "term",
+      "text": "CreateNetwork: id, peer, fingerprint",
+      "to": "gw"
+    },
+    {
+      "from": "term",
+      "mark": "new",
+      "text": "first-key --begin",
+      "to": "cli"
+    },
+    {
+      "from": "cli",
+      "mark": "new",
+      "text": "BeginFirstKey: a nonce, five minutes, once",
+      "to": "gw"
+    },
+    {
+      "from": "term",
+      "text": "builds the text from CreateNetwork's values",
+      "to": "term"
+    },
+    {
+      "from": "person",
+      "text": "finger",
+      "to": "term"
+    },
+    {
+      "from": "term",
+      "mark": "new",
+      "text": "first-key --finish: key, signature, code",
+      "to": "cli"
+    },
+    {
+      "from": "cli",
+      "mark": "new",
+      "text": "FinishFirstKey, signed by the node's key too",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "new",
+      "text": "mark: pending, then the founding with both keys",
+      "to": "log"
+    },
+    {
+      "from": "gw",
+      "mark": "new",
+      "text": "starts the service beside, carries late devices over",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "new",
+      "text": "mark: starting, then the setting",
+      "to": "log"
+    },
+    {
+      "from": "gw",
+      "mark": "changed",
+      "text": "switches once",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "new",
+      "text": "mark: on",
+      "to": "log"
+    },
+    {
+      "from": "gw",
+      "mark": "new",
+      "reply": true,
+      "text": "sign-in fingerprint, the owner's keys",
+      "to": "term"
+    },
+    {
+      "from": "term",
+      "text": "compares with ahto p2p network",
+      "to": "cli"
+    }
+  ],
+  "text": "1. Ahto Term → Gateway, sign-in off: CreateNetwork: id, peer, fingerprint\n2. Ahto Term → ahto on that machine: first-key --begin (new)\n3. ahto on that machine → Gateway, sign-in off: BeginFirstKey: a nonce, five minutes, once (new)\n4. Ahto Term → Ahto Term: builds the text from CreateNetwork's values\n5. Person → Ahto Term: finger\n6. Ahto Term → ahto on that machine: first-key --finish: key, signature, code (new)\n7. ahto on that machine → Gateway, sign-in off: FinishFirstKey, signed by the node's key too (new)\n8. Gateway, sign-in off → Files of the network: mark: pending, then the founding with both keys (new)\n9. Gateway, sign-in off → Gateway, sign-in off: starts the service beside, carries late devices over (new)\n10. Gateway, sign-in off → Files of the network: mark: starting, then the setting (new)\n11. Gateway, sign-in off → Gateway, sign-in off: switches once (changed)\n12. Gateway, sign-in off → Files of the network: mark: on (new)\n13. Gateway, sign-in off → Ahto Term (reply): sign-in fingerprint, the owner's keys (new)\n14. Ahto Term → ahto on that machine: compares with ahto p2p network\n1–7: Nothing is written before this\n8–11: A failure in here leaves sign-in off and the same key may try again",
+  "title": "The first key turns sign-in on"
+}

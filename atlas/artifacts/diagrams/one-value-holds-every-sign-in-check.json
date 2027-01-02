@@ -1,0 +1,133 @@
+{
+  "artifact": "art-9a2d4cf8a0728120a0ac",
+  "edges": [
+    {
+      "from": "call",
+      "label": "runs through",
+      "style": "call",
+      "to": "invoke"
+    },
+    {
+      "from": "call",
+      "label": "or",
+      "style": "call",
+      "to": "parts"
+    },
+    {
+      "from": "invoke",
+      "label": "one load",
+      "state": "new",
+      "style": "data",
+      "to": "value"
+    },
+    {
+      "from": "parts",
+      "label": "one load",
+      "state": "new",
+      "style": "data",
+      "to": "value"
+    },
+    {
+      "from": "invoke",
+      "label": "hands its value on",
+      "state": "new",
+      "style": "data",
+      "to": "stream"
+    },
+    {
+      "from": "value",
+      "label": "asks",
+      "style": "call",
+      "to": "service"
+    },
+    {
+      "from": "cli",
+      "label": "next step",
+      "state": "asked",
+      "style": "flow",
+      "to": "value"
+    }
+  ],
+  "height": 400,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "REST, gRPC, MCP, WebSocket, MQTT",
+      "h": 64,
+      "id": "call",
+      "kind": "app",
+      "name": "A call",
+      "w": 200,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "take the value once, keep it to the end",
+      "h": 64,
+      "id": "invoke",
+      "kind": "gateway",
+      "name": "Invoke, AuthorizeHTTP",
+      "state": "changed",
+      "w": 240,
+      "x": 300,
+      "y": 60
+    },
+    {
+      "detail": "ask for each request, not once at the start",
+      "h": 64,
+      "id": "parts",
+      "kind": "web",
+      "name": "Page, tool list, other surfaces",
+      "state": "changed",
+      "w": 240,
+      "x": 300,
+      "y": 190
+    },
+    {
+      "detail": "all ten checks, never changed, one pointer",
+      "h": 64,
+      "id": "value",
+      "kind": "key",
+      "name": "Identity",
+      "state": "new",
+      "w": 230,
+      "x": 640,
+      "y": 120
+    },
+    {
+      "detail": "rechecked by the value it began with",
+      "h": 64,
+      "id": "stream",
+      "kind": "queue",
+      "name": "Open stream",
+      "state": "changed",
+      "w": 240,
+      "x": 300,
+      "y": 320
+    },
+    {
+      "detail": "decides, as before",
+      "h": 64,
+      "id": "service",
+      "kind": "agent",
+      "name": "Sign-in service",
+      "w": 200,
+      "x": 960,
+      "y": 120
+    },
+    {
+      "detail": "next: about 20 places ask at the start",
+      "h": 64,
+      "id": "cli",
+      "kind": "app",
+      "name": "The program's own readers",
+      "state": "asked",
+      "w": 230,
+      "x": 640,
+      "y": 320
+    }
+  ],
+  "text": "A call (REST, gRPC, MCP, WebSocket, MQTT)\nInvoke, AuthorizeHTTP (take the value once, keep it to the end) (changed)\nPage, tool list, other surfaces (ask for each request, not once at the start) (changed)\nIdentity (all ten checks, never changed, one pointer) (new)\nOpen stream (rechecked by the value it began with) (changed)\nSign-in service (decides, as before)\nThe program's own readers (next: about 20 places ask at the start) (asked)\nA call → Invoke, AuthorizeHTTP: runs through\nA call → Page, tool list, other surfaces: or\nInvoke, AuthorizeHTTP → Identity: one load (new)\nPage, tool list, other surfaces → Identity: one load (new)\nInvoke, AuthorizeHTTP → Open stream: hands its value on (new)\nIdentity → Sign-in service: asks\nThe program's own readers → Identity: next step (asked)",
+  "title": "One value holds every sign-in check",
+  "width": 1176
+}

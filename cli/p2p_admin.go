@@ -8,12 +8,14 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // adminAddr is where the admin gateway listens (protocol.admin_listen), or "" when it is
@@ -37,9 +39,9 @@ func adminWriteToken(cfg Settings) string {
 // serveAdmin runs the admin gateway beside the main one: loopback only, P2PService only.
 // A port that is taken only costs the admin listener, never the gateway, so it logs and
 // goes on. The returned func waits for it to stop.
-func serveAdmin(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server) func() {
+func serveAdmin(ctx context.Context, cmd *ucli.Command, who *signIn, net *p2p.Server) func() {
 	cfg, _ := config.FromContext[Settings](ctx)
-	addr := adminAddr(cfg, m != nil)
+	addr := adminAddr(cfg, who.on())
 	if addr == "" {
 		return func() {}
 	}
@@ -47,9 +49,17 @@ func serveAdmin(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Serv
 	if err == nil {
 		var g *protocol.Gateway
 		if g, err = protocol.NewAdmin(ctx, addr, cmd.Root().Version, adminWriteToken(cfg), log.Logger, local); err == nil {
+			ctx, cancel := context.WithCancel(ctx)
 			done := make(chan struct{})
+			who.left = append(who.left, func() { // with sign-in on, the main port answers for it
+				// The server waits for open requests, the one that turned sign-in on among them, so what
+				// comes until it is closed is refused here.
+				g.SwitchIdentity(ctx, protocol.Identity{Authorize: refuseSignInOn})
+				cancel()
+			})
 			go func() {
 				defer close(done)
+				defer cancel()
 				defer g.Close()
 				if err := protocol.Serve(ctx, g); err != nil {
 					log.Warn().Err(err).Str("addr", addr).Msg("the admin listener stopped; `ahto p2p status` falls back to the main port")
@@ -60,6 +70,11 @@ func serveAdmin(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Serv
 	}
 	log.Warn().Err(err).Str("addr", addr).Msg("the admin listener is off; `ahto p2p status` falls back to the main port")
 	return func() {}
+}
+
+// refuseSignInOn is the answer of the admin gateway once sign-in is on: it has none itself.
+func refuseSignInOn(*protocol.Caller, *transcode.Rpc, proto.Message) (string, error) {
+	return "", protocol.ReasonStatus(codes.Unauthenticated, protocol.ReasonIdentitySwitched, "sign-in is on at this gateway: sign in at its main port", nil)
 }
 
 // withP2PGateway is withGateway for P2PService. Without --listen and with

@@ -29,7 +29,6 @@ import (
 
 	"github.com/inorbithr/ahto/sdk/go"
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
-	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/protocol/record"
@@ -77,15 +76,9 @@ type Options struct {
 	// (buildhealth.Log.Builds and SpillCapHits). Nil reports none.
 	Builds    func() []*basev1.BuildHealth
 	SpillHits func() (total, lastHour int)
-	// NamesVisible says whether the caller of ctx may see repository names in the build record,
-	// as it may list repositories (identity.Service.MayListRepositories). Nil shows them (identity
-	// off); a caller it refuses sees kinds, counts, times and outcomes only.
-	NamesVisible func(ctx context.Context) bool
-	// SessionError says why the session a request carries cannot make a call, nil when it
-	// can or the request carries none (identity.Service.SessionError). The MCP transports
-	// answer an error with HTTP 401, so a client that fetches its headers from a command
-	// fetches them again. Nil checks nothing.
-	SessionError func(c *Caller) error
+	// Identity is how sign-in decides, the zero value with sign-in off. It is one value and has a name,
+	// so no part of it can be read from Options past the gateway's own (Gateway.identity).
+	Identity Identity
 	// Features names the optional things the settings switch on, for GetInfo capabilities
 	// (base.Service.Features). Nil means none.
 	Features func() []string
@@ -103,48 +96,13 @@ type Options struct {
 	// and returns the text to send and the parts to send beside it. It runs only for the
 	// rpcs of the program that set it, and must return raw as it was for any other.
 	MCPResult func(ctx context.Context, rpc *transcode.Rpc, raw []byte) ([]byte, []mcp.Content)
-	// Authorize, when set, decides every call before Invoke forwards it (principal.go).
-	// Nil lets every call through, as the gateway did before sign-in.
-	Authorize Authorize
-	// Hide, when set, says whether MCP's tools/list leaves rpc out for the caller c, because
-	// c may not call it (atlas/rfc/0047, D6). It only hides: Authorize still decides a call.
-	// Nil lists every tool.
-	Hide func(c *Caller, rpc *transcode.Rpc) bool
-	// Holds, when set, says whether MCP's tools/list adds rpc, a tool the view does not
-	// list, for the caller c: c holds the write grant rpc needs, so it may call it. Without
-	// it a core list never shows task_add_task to a credential with tasks.write, and a client
-	// that calls only listed tools cannot call it. Nil adds nothing.
-	Holds func(c *Caller, rpc *transcode.Rpc) bool
-	// Recheck, when set, asks again whether the caller of a stream that is still open may
-	// still call its rpc, with the request Authorize let through. It runs on every message
-	// the stream sends and at least every RecheckEvery while it is idle, and a refusal ends
-	// the stream with that status (atlas/rfc/0047, P4). It decides as Authorize does and
-	// journals nothing. Nil leaves a stream as Authorize found it when it opened.
-	Recheck func(c *Caller, rpc *transcode.Rpc, req proto.Message) error
-	// Tester, when set, names the person a signed-in caller is limited as: the id of a person
-	// who may only read, "" for every other caller. Such a caller is counted by person against
-	// protocol.limits.tester and not by address against the client limits. It is ignored unless protocol.limits.tester is set. It only raises a
-	// rate; Authorize still decides every call, and a caller it names no one for is limited as
-	// before (atlas/prd/0017).
-	Tester func(c *Caller) string
-	// Redact, when set, is asked once for each call Authorize let through and may return a
-	// function that edits each answer of the call before any surface sends it, for the records the
-	// caller may not see (identity.Service.Redact, the never_share list). An error it returns takes
-	// the answer's place: it is the status of a call with one answer, and a stream goes on with its
-	// next answer. Nil, or a nil return, leaves the answers as the backend sent them.
-	Redact func(c *Caller, rpc *transcode.Rpc) func(proto.Message) error
 	// RecheckEvery is the longest an idle stream goes between rechecks. 0 is
 	// DefaultRecheckEvery.
 	RecheckEvery time.Duration
-	// Authority is the network authority the base service's WatchStatus reports
-	// (identity.Service.AuthorityStatus). Nil leaves it out.
-	Authority func() *identityv1.GetAuthorityStatusResponse
 	// IdentityOff, when set, says why this gateway has no identity service (ReasonIdentityOff,
 	// ReasonRestartRequired) and what to do; a call to an identity rpc then answers
 	// FAILED_PRECONDITION with that reason, not a bare "no route". Unused while identity is on.
 	IdentityOff func(ctx context.Context) (reason, message string)
-	// Grants names the grants the caller of a GetInfo holds (identity.Service.Grants).
-	Grants func(ctx context.Context) []string
 	// UI is the built web app, answered at "/" with the gateway also below /api (ui.go).
 	// Nil serves the gateway alone.
 	UI fs.FS
@@ -200,6 +158,9 @@ type Local struct {
 	// sign-in off they send the write token on every call, reads too) and out of MCP and
 	// GraphQL: data that no one else may read and no tool may carry (history).
 	ThisMachineOnly bool
+	// WithSignIn mounts the service from the start and serves it only while sign-in is on
+	// (Gateway.SwitchIdentity): before that its rpcs are not in the catalog.
+	WithSignIn bool
 }
 
 // Gateway holds the backends and the table of what they offer.
@@ -207,7 +168,8 @@ type Gateway struct {
 	streams      holds       // the open streams of each person
 	open         openStreams // the rechecked streams of each person, for Kick
 	settings     Settings
-	opts         Options
+	opts         Options                  // without Identity: that is signIn
+	signIn       atomic.Pointer[Identity] // identity reads it
 	started      time.Time
 	claimLimit   time.Duration  // bounds the record write of a key, and the Outcome call of a stale one
 	trusted      []netip.Prefix // protocol.trusted_proxies, parsed
@@ -245,6 +207,7 @@ type backend struct {
 	local                      []protoreflect.ServiceDescriptor // set for a Local
 	here                       bool                             // Local.ThisMachineOnly
 	noTools                    []string                         // Local.NoTools
+	signIn                     bool                             // Local.WithSignIn
 
 	services []protoreflect.ServiceDescriptor
 	err      error
@@ -291,9 +254,8 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global),
 		wrongTokens:    newLimiter(settings.Limits.WrongToken),
 		testerRequests: newLimiter(settings.Limits.Tester.Requests), testerCalls: newLimiter(settings.Limits.Tester.Calls)}
-	if !settings.Limits.Tester.On() {
-		g.opts.Tester = nil // no tester tier unless the gateway sets protocol.limits.tester
-	}
+	g.setIdentity(opts.Identity)
+	g.opts.Identity = Identity{}
 	var linkErr error
 	if g.testerLink, linkErr = newTesterLink(settings.Limits.TesterProxy); linkErr != nil {
 		return nil, linkErr
@@ -324,10 +286,10 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			Version: opts.Version, Environment: opts.Environment, Backends: g.Backends,
 			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
-			Denied: g.Denied, Authority: opts.Authority, Grants: opts.Grants, Parsed: opts.Parsed,
+			Denied: g.Denied, Authority: g.authority, Grants: g.grants, Parsed: opts.Parsed,
 			RestartsRecent: opts.RestartsRecent, LastUncleanStop: opts.LastUncleanStop,
 			WritesNeedToken: g.WritesNeedToken, KeepsRecord: g.KeepsRecord, Features: opts.Features, Sandbox: opts.Sandbox, Person: func(ctx context.Context) bool { return FromGateway(ctx, MDPerson) != "" }, NodeCredential: opts.NodeCredential,
-			Builds: opts.Builds, SpillHits: opts.SpillHits, NamesVisible: opts.NamesVisible,
+			Builds: opts.Builds, SpillHits: opts.SpillHits, NamesVisible: g.mayName,
 		},
 		Files: files,
 	}}, opts.Local...)
@@ -341,6 +303,9 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		b, err := l.backend(pipe)
 		_, configured := settings.Services[l.Name]
 		taken := configured || (i > 0 && slices.ContainsFunc(g.backends, func(o *backend) bool { return o.name == l.Name }))
+		if l.WithSignIn && configured && !g.identity().on() {
+			continue // a backend of that name in the settings, as before: nothing to switch to
+		}
 		if err == nil && taken {
 			err = errors.New("the name is taken by another backend")
 		}
@@ -395,7 +360,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 // at call time too; New refuses to start so the setting is fixed rather than every write
 // failing (atlas/adr/0071).
 func (g *Gateway) openWrites() []string {
-	if !g.settings.AllowRemote || g.opts.Authorize != nil || g.writeToken != "" {
+	if !g.settings.AllowRemote || g.identity().on() || g.writeToken != "" {
 		return nil
 	}
 	var open []string
@@ -484,7 +449,12 @@ func (g *Gateway) load(ctx context.Context) {
 	t := &table{names: map[string]*transcode.Rpc{}, methods: map[string]*transcode.Rpc{}}
 	byName := t.names
 	var all []*transcode.Rpc
+	id := g.identity()
+	state := Policy{Deny: id.Deny}
 	for _, b := range g.backends {
+		if b.signIn && !id.on() {
+			continue // mounted, and not served before sign-in is on: a call answers Options.IdentityOff
+		}
 		st := backendStatus{backend: b, loaded: b.loaded}
 		if b.err != nil {
 			st.err = b.err.Error()
@@ -533,7 +503,7 @@ func (g *Gateway) load(ctx context.Context) {
 		if short[rpc.Short] > 1 {
 			rpc.Short = ""
 		}
-		if !g.settings.Rpcs.Allows(rpc.Name, rpc.Short, rpc.Tool) {
+		if !g.settings.Rpcs.Allows(rpc.Name, rpc.Short, rpc.Tool) || !state.Allows(rpc.Name, rpc.Short, rpc.Tool) {
 			delete(byName, rpc.Tool)
 			delete(byName, rpc.Name)
 			t.denied = append(t.denied, string(rpc.Method.FullName()))
@@ -631,7 +601,7 @@ func (l Local) backend(pipe *inproc.Pipe) (*backend, error) {
 			return nil, fmt.Errorf("the time %s of %s: it takes a unary method of %s and a time above 0", t, name, l.Desc.ServiceName)
 		}
 	}
-	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, times: l.Times, conn: pipe.Conn, unary: pipe.Direct, local: []protoreflect.ServiceDescriptor{sd}, here: l.ThisMachineOnly, noTools: l.NoTools}
+	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, times: l.Times, conn: pipe.Conn, unary: pipe.Direct, local: []protoreflect.ServiceDescriptor{sd}, here: l.ThisMachineOnly, noTools: l.NoTools, signIn: l.WithSignIn}
 	if b.timeout <= 0 {
 		b.timeout = DefaultTimeout
 	}

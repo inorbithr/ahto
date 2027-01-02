@@ -1,0 +1,97 @@
+{
+  "artifact": "art-1d02999c2b2f190f8e36",
+  "groups": [
+    {
+      "first": 1,
+      "label": "The switch",
+      "last": 6
+    },
+    {
+      "first": 7,
+      "label": "When the start fails, in place of steps 3 to 6",
+      "last": 8
+    }
+  ],
+  "kind": "sequence",
+  "participants": [
+    {
+      "icon": "mac",
+      "id": "app",
+      "label": "Terminal app"
+    },
+    {
+      "icon": "app",
+      "id": "net",
+      "label": "Network runtime"
+    },
+    {
+      "icon": "key",
+      "id": "mem",
+      "label": "Sign-in service"
+    },
+    {
+      "icon": "gateway",
+      "id": "gw",
+      "label": "Gateway"
+    },
+    {
+      "icon": "agent",
+      "id": "old",
+      "label": "Open streams"
+    }
+  ],
+  "steps": [
+    {
+      "from": "app",
+      "mark": "asked",
+      "text": "first key: comes next, nothing calls it yet",
+      "to": "net"
+    },
+    {
+      "from": "net",
+      "mark": "new",
+      "text": "start it beside the running node",
+      "to": "mem"
+    },
+    {
+      "from": "mem",
+      "mark": "new",
+      "reply": true,
+      "text": "leads, and has its genesis",
+      "to": "net"
+    },
+    {
+      "from": "net",
+      "mark": "new",
+      "text": "all sign-in checks go in with one store",
+      "to": "gw"
+    },
+    {
+      "from": "gw",
+      "mark": "new",
+      "text": "the end of the old value ends them",
+      "to": "old"
+    },
+    {
+      "from": "gw",
+      "mark": "new",
+      "text": "make the catalog again, identity in it",
+      "to": "gw"
+    },
+    {
+      "from": "net",
+      "mark": "error",
+      "text": "not ready in 10 s: close it, unfollow its log",
+      "to": "mem"
+    },
+    {
+      "from": "net",
+      "mark": "asked",
+      "reply": true,
+      "text": "the gateway goes on as it was",
+      "to": "app"
+    }
+  ],
+  "text": "1. Terminal app → Network runtime: first key: comes next, nothing calls it yet (asked)\n2. Network runtime → Sign-in service: start it beside the running node (new)\n3. Sign-in service → Network runtime (reply): leads, and has its genesis (new)\n4. Network runtime → Gateway: all sign-in checks go in with one store (new)\n5. Gateway → Open streams: the end of the old value ends them (new)\n6. Gateway → Gateway: make the catalog again, identity in it (new)\n7. Network runtime → Sign-in service: not ready in 10 s: close it, unfollow its log (error)\n8. Network runtime → Terminal app (reply): the gateway goes on as it was (asked)\n1–6: The switch\n7–8: When the start fails, in place of steps 3 to 6",
+  "title": "Sign-in goes on without a restart"
+}

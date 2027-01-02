@@ -21,6 +21,21 @@ class P2PServiceStub:
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkRequest.SerializeToString,
                 response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkResponse.FromString,
                 _registered_method=True)
+        self.BeginFirstKey = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/BeginFirstKey',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.BeginFirstKeyRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.BeginFirstKeyResponse.FromString,
+                _registered_method=True)
+        self.FinishFirstKey = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/FinishFirstKey',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishFirstKeyRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishFirstKeyResponse.FromString,
+                _registered_method=True)
+        self.DiscardFirstKey = channel.unary_unary(
+                '/ahto.p2p.v1.P2PService/DiscardFirstKey',
+                request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DiscardFirstKeyRequest.SerializeToString,
+                response_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DiscardFirstKeyResponse.FromString,
+                _registered_method=True)
         self.CreateInvite = channel.unary_unary(
                 '/ahto.p2p.v1.P2PService/CreateInvite',
                 request_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateInviteRequest.SerializeToString,
@@ -146,6 +161,43 @@ class P2PServiceServicer:
         port can be found for a second network (the message names the ports tried). INTERNAL
         when the key, the CA, the log or the settings file cannot be written; the message says
         when the node key was kept and will be reused.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def BeginFirstKey(self, request, context):
+        """The first half of `ahto identity first-key`: what a person's own key signs to turn sign-in on
+        for a network of this node that takes invites, and how far that network is. The nonce works
+        once, for five minutes, and ends the one before; with sign-in on there is none. Nothing is
+        written. Only for a program on this machine: a web page is refused. Errors:
+        PERMISSION_DENIED with reason not_this_machine; FAILED_PRECONDITION with reason
+        no_first_key_network when no network here takes invites, or several do and none is named,
+        and sign_in_on when sign-in is on with another network.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def FinishFirstKey(self, request, context):
+        """The second half: turns sign-in on with the key as the owner's, while the gateway runs. Both
+        signatures are over the text of BeginFirstKey; the node key's shows that the caller can read
+        that key. From the answer on every caller needs a session. Errors: PERMISSION_DENIED with
+        reason not_this_machine or first_key_signature; FAILED_PRECONDITION with reason
+        first_key_nonce (used, replaced or too old: begin again), other_first_key (a start that did
+        not finish left another key) or start_failed (the gateway goes on without sign-in, and the
+        same key may try again); INTERNAL with reason saved_not_on when the setting could not be
+        taken back after a failure: the next start of the gateway takes it back.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DiscardFirstKey(self, request, context):
+        """Sets the founding of a first key that did not finish aside, for a key that is gone: the next
+        BeginFirstKey begins anew. The files stay on this node under another name. Errors:
+        PERMISSION_DENIED with reason not_this_machine or first_key_signature; FAILED_PRECONDITION
+        with reason first_key_nonce, or sign_in_on when sign-in was ever on with it.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -430,6 +482,21 @@ def add_P2PServiceServicer_to_server(servicer, server):
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkRequest.FromString,
                     response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkResponse.SerializeToString,
             ),
+            'BeginFirstKey': grpc.unary_unary_rpc_method_handler(
+                    servicer.BeginFirstKey,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.BeginFirstKeyRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.BeginFirstKeyResponse.SerializeToString,
+            ),
+            'FinishFirstKey': grpc.unary_unary_rpc_method_handler(
+                    servicer.FinishFirstKey,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishFirstKeyRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishFirstKeyResponse.SerializeToString,
+            ),
+            'DiscardFirstKey': grpc.unary_unary_rpc_method_handler(
+                    servicer.DiscardFirstKey,
+                    request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DiscardFirstKeyRequest.FromString,
+                    response_serializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.DiscardFirstKeyResponse.SerializeToString,
+            ),
             'CreateInvite': grpc.unary_unary_rpc_method_handler(
                     servicer.CreateInvite,
                     request_deserializer=ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateInviteRequest.FromString,
@@ -560,6 +627,87 @@ class P2PService:
             '/ahto.p2p.v1.P2PService/CreateNetwork',
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkRequest.SerializeToString,
             ahto_dot_p2p_dot_v1_dot_p2p__pb2.CreateNetworkResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def BeginFirstKey(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/BeginFirstKey',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.BeginFirstKeyRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.BeginFirstKeyResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def FinishFirstKey(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/FinishFirstKey',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishFirstKeyRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.FinishFirstKeyResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DiscardFirstKey(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.p2p.v1.P2PService/DiscardFirstKey',
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.DiscardFirstKeyRequest.SerializeToString,
+            ahto_dot_p2p_dot_v1_dot_p2p__pb2.DiscardFirstKeyResponse.FromString,
             options,
             channel_credentials,
             insecure,

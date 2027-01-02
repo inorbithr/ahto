@@ -13,6 +13,13 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
 
+class FirstKeyState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    FIRST_KEY_STATE_UNSPECIFIED: _ClassVar[FirstKeyState]
+    FIRST_KEY_STATE_NONE: _ClassVar[FirstKeyState]
+    FIRST_KEY_STATE_WAITING: _ClassVar[FirstKeyState]
+    FIRST_KEY_STATE_ON: _ClassVar[FirstKeyState]
+
 class DeviceKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     DEVICE_KIND_UNSPECIFIED: _ClassVar[DeviceKind]
@@ -29,6 +36,10 @@ class JoinState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     JOIN_STATE_ADMITTED: _ClassVar[JoinState]
     JOIN_STATE_DECLINED: _ClassVar[JoinState]
     JOIN_STATE_EXPIRED: _ClassVar[JoinState]
+FIRST_KEY_STATE_UNSPECIFIED: FirstKeyState
+FIRST_KEY_STATE_NONE: FirstKeyState
+FIRST_KEY_STATE_WAITING: FirstKeyState
+FIRST_KEY_STATE_ON: FirstKeyState
 DEVICE_KIND_UNSPECIFIED: DeviceKind
 DEVICE_KIND_PHONE: DeviceKind
 DEVICE_KIND_TABLET: DeviceKind
@@ -296,6 +307,68 @@ class JoinNetworkResponse(_message.Message):
     moved_announce_to: str
     also_started: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, network: _Optional[str] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., invite_id: _Optional[str] = ..., settings: _Optional[str] = ..., restart_required: _Optional[bool] = ..., grant_key: _Optional[str] = ..., moved_announce_to: _Optional[str] = ..., also_started: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class BeginFirstKeyRequest(_message.Message):
+    __slots__ = ("network",)
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    def __init__(self, network: _Optional[str] = ...) -> None: ...
+
+class BeginFirstKeyResponse(_message.Message):
+    __slots__ = ("network", "peer_id", "fingerprint", "state", "nonce", "expires_at", "keys", "founding_sha256")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    NONCE_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    KEYS_FIELD_NUMBER: _ClassVar[int]
+    FOUNDING_SHA256_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    peer_id: str
+    fingerprint: str
+    state: FirstKeyState
+    nonce: bytes
+    expires_at: _timestamp_pb2.Timestamp
+    keys: _containers.RepeatedScalarFieldContainer[bytes]
+    founding_sha256: str
+    def __init__(self, network: _Optional[str] = ..., peer_id: _Optional[str] = ..., fingerprint: _Optional[str] = ..., state: _Optional[_Union[FirstKeyState, str]] = ..., nonce: _Optional[bytes] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., keys: _Optional[_Iterable[bytes]] = ..., founding_sha256: _Optional[str] = ...) -> None: ...
+
+class DiscardFirstKeyRequest(_message.Message):
+    __slots__ = ("nonce", "node_signature")
+    NONCE_FIELD_NUMBER: _ClassVar[int]
+    NODE_SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    nonce: bytes
+    node_signature: bytes
+    def __init__(self, nonce: _Optional[bytes] = ..., node_signature: _Optional[bytes] = ...) -> None: ...
+
+class DiscardFirstKeyResponse(_message.Message):
+    __slots__ = ("set_aside",)
+    SET_ASIDE_FIELD_NUMBER: _ClassVar[int]
+    set_aside: str
+    def __init__(self, set_aside: _Optional[str] = ...) -> None: ...
+
+class FinishFirstKeyRequest(_message.Message):
+    __slots__ = ("nonce", "key", "signature", "node_signature")
+    NONCE_FIELD_NUMBER: _ClassVar[int]
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    NODE_SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    nonce: bytes
+    key: bytes
+    signature: bytes
+    node_signature: bytes
+    def __init__(self, nonce: _Optional[bytes] = ..., key: _Optional[bytes] = ..., signature: _Optional[bytes] = ..., node_signature: _Optional[bytes] = ...) -> None: ...
+
+class FinishFirstKeyResponse(_message.Message):
+    __slots__ = ("network", "sign_in_fingerprint", "keys")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    SIGN_IN_FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    KEYS_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    sign_in_fingerprint: str
+    keys: _containers.RepeatedScalarFieldContainer[bytes]
+    def __init__(self, network: _Optional[str] = ..., sign_in_fingerprint: _Optional[str] = ..., keys: _Optional[_Iterable[bytes]] = ...) -> None: ...
 
 class CreateNetworkRequest(_message.Message):
     __slots__ = ("network", "listen", "takes_invites", "move_announce", "identity_authority")

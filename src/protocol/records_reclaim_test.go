@@ -59,7 +59,7 @@ func oldRow(t *testing.T, g *Gateway, key string) func() (*idemClaim, proto.Mess
 	t.Helper()
 	rpc := mustRpc(t, g)
 	call := func() (*idemClaim, proto.Message, error) {
-		return g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+		return g.claim(t.Context(), g.identity(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 	}
 	c, _, err := call()
 	if c == nil || err != nil {
@@ -161,7 +161,7 @@ func TestRecordFullPrunesOncePerMinute(t *testing.T) {
 			g.rec.clock = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 			g.rec.mu.Unlock()
 			claim := func(key string) (*idemClaim, error) {
-				c, _, err := g.claim(t.Context(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+				c, _, err := g.claim(t.Context(), g.identity(), &visit{client: "c", key: key}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 				return c, err
 			}
 			for _, k := range []string{"a", "b"} {
@@ -214,14 +214,14 @@ func TestRecordFullForever(t *testing.T) {
 	}
 	rpc := mustRpc(t, g)
 	tune(g, func(s *Idempotency) { s.MaxKeys, s.MaxKeysPerCaller = 1, 1 })
-	c, _, _ := g.claim(t.Context(), &visit{client: "c", key: "a"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+	c, _, _ := g.claim(t.Context(), g.identity(), &visit{client: "c", key: "a"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 	c.finish(sayMsg(rpc, "echo: a"))
-	_, _, err = g.claim(t.Context(), &visit{client: "c", key: "b"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+	_, _, err = g.claim(t.Context(), g.identity(), &visit{client: "c", key: "b"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 	if status.Code(err) != codes.ResourceExhausted || !strings.Contains(err.Error(), "never clears") || !strings.Contains(err.Error(), "max_keys") || strings.Contains(err.Error(), "age out") {
 		t.Errorf("full record, key_ttl forever: %v", err)
 	}
 	tune(g, func(s *Idempotency) { s.MaxKeys = 10 })
-	_, _, err = g.claim(t.Context(), &visit{client: "c", key: "b"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+	_, _, err = g.claim(t.Context(), g.identity(), &visit{client: "c", key: "b"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 	if status.Code(err) != codes.ResourceExhausted || !strings.Contains(err.Error(), "never clears") || !strings.Contains(err.Error(), "max_keys_per_caller") {
 		t.Errorf("full share, key_ttl forever: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestRecordFinishLosesRowOnSettleError(t *testing.T) {
 				g, _ := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}, Records: spy})
 				rpc := mustRpc(t, g)
 				call := func() (*idemClaim, proto.Message, error) {
-					return g.claim(t.Context(), &visit{client: "c", key: "k"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
+					return g.claim(t.Context(), g.identity(), &visit{client: "c", key: "k"}, SurfaceREST, "", "", rpc, sayMsg(rpc, "a"))
 				}
 				c, _, err := call()
 				if c == nil || err != nil {

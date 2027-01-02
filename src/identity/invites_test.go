@@ -220,7 +220,7 @@ func TestP2PJoinCallsAdminOnly(t *testing.T) {
 	}
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
 		Version: "test", Environment: "development", Logger: f.logger,
-		Local: []protocol.Local{f.svc.Local(), pl}, Authorize: f.svc.Authorize,
+		Local: []protocol.Local{f.svc.Local(), pl}, Identity: protocol.Identity{Authorize: f.svc.Authorize},
 	})
 	if err != nil {
 		t.Fatal(err)

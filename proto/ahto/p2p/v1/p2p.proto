@@ -46,6 +46,49 @@ service P2PService {
       body: "*"
     };
   }
+  // The first half of `ahto identity first-key`: what a person's own key signs to turn sign-in on
+  // for a network of this node that takes invites, and how far that network is. The nonce works
+  // once, for five minutes, and ends the one before; with sign-in on there is none. Nothing is
+  // written. Only for a program on this machine: a web page is refused. Errors:
+  // PERMISSION_DENIED with reason not_this_machine; FAILED_PRECONDITION with reason
+  // no_first_key_network when no network here takes invites, or several do and none is named,
+  // and sign_in_on when sign-in is on with another network.
+  rpc BeginFirstKey(BeginFirstKeyRequest) returns (BeginFirstKeyResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/first-key:begin"
+      body: "*"
+    };
+  }
+  // The second half: turns sign-in on with the key as the owner's, while the gateway runs. Both
+  // signatures are over the text of BeginFirstKey; the node key's shows that the caller can read
+  // that key. From the answer on every caller needs a session. Errors: PERMISSION_DENIED with
+  // reason not_this_machine or first_key_signature; FAILED_PRECONDITION with reason
+  // first_key_nonce (used, replaced or too old: begin again), other_first_key (a start that did
+  // not finish left another key) or start_failed (the gateway goes on without sign-in, and the
+  // same key may try again); INTERNAL with reason saved_not_on when the setting could not be
+  // taken back after a failure: the next start of the gateway takes it back.
+  rpc FinishFirstKey(FinishFirstKeyRequest) returns (FinishFirstKeyResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/first-key:finish"
+      body: "*"
+    };
+  }
+  // Sets the founding of a first key that did not finish aside, for a key that is gone: the next
+  // BeginFirstKey begins anew. The files stay on this node under another name. Errors:
+  // PERMISSION_DENIED with reason not_this_machine or first_key_signature; FAILED_PRECONDITION
+  // with reason first_key_nonce, or sign_in_on when sign-in was ever on with it.
+  rpc DiscardFirstKey(DiscardFirstKeyRequest) returns (DiscardFirstKeyResponse) {
+    option (ahto.options.v1.needs) = NEED_ADMIN;
+    option (ahto.base.v1.tool) = {secret: true};
+    option (google.api.http) = {
+      post: "/v1/p2p/first-key:discard"
+      body: "*"
+    };
+  }
   // Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
   // invite` does. The response carries the invite, the fingerprint (send it apart from the
   // invite) and whether the network has a pre-shared key (the invite never carries it).
@@ -612,6 +655,87 @@ message JoinNetworkResponse {
   // The other saved networks this call started, by id: networking was off, and one switch
   // turns every saved network on.
   repeated string also_started = 9;
+}
+
+// FirstKeyState is how far a network is on the way to sign-in.
+enum FirstKeyState {
+  // Not said.
+  FIRST_KEY_STATE_UNSPECIFIED = 0;
+  // Sign-in is off and no key waits.
+  FIRST_KEY_STATE_NONE = 1;
+  // A start that did not finish left a founding with the keys named: the same key may try again.
+  FIRST_KEY_STATE_WAITING = 2;
+  // Sign-in is on.
+  FIRST_KEY_STATE_ON = 3;
+}
+
+// BeginFirstKeyRequest is the input of BeginFirstKey.
+message BeginFirstKeyRequest {
+  // The network's id. Empty takes the one network of this node that takes invites.
+  string network = 1;
+}
+
+// BeginFirstKeyResponse is the output of BeginFirstKey. The text to sign is six lines with one line
+// feed between them and none at the end: ahto/first-key/v1, network, peer_id, fingerprint, the nonce
+// in lower-case hex, and the key as the log keeps it (its type byte, then the raw public key) in
+// lower-case hex.
+message BeginFirstKeyResponse {
+  // The network's id.
+  string network = 1;
+  // This node's peer ID in it.
+  string peer_id = 2;
+  // The membership log's fingerprint, as CreateNetwork answered it.
+  string fingerprint = 3;
+  // How far the network is.
+  FirstKeyState state = 4;
+  // 32 bytes, empty when sign-in is on.
+  bytes nonce = 5;
+  // When the nonce ends.
+  google.protobuf.Timestamp expires_at = 6;
+  // The owner's keys that wait or, with sign-in on, are in the identity log, without the node's
+  // own: each its type byte, then the raw public key.
+  repeated bytes keys = 7;
+  // The SHA-256 of the founding file, as sha256:<hex>, with the state waiting: what
+  // DiscardFirstKey signs.
+  string founding_sha256 = 8;
+}
+
+// DiscardFirstKeyRequest is the input of DiscardFirstKey.
+message DiscardFirstKeyRequest {
+  // The nonce of BeginFirstKey.
+  bytes nonce = 1;
+  // The node key's Ed25519 signature of the SHA-256 of five lines, joined as the text of a first
+  // key is: ahto/first-key-discard/v1, network, peer_id, founding_sha256 and the nonce in
+  // lower-case hex.
+  bytes node_signature = 2;
+}
+
+// DiscardFirstKeyResponse is the output of DiscardFirstKey.
+message DiscardFirstKeyResponse {
+  // Where the founding is now, on this node.
+  string set_aside = 1;
+}
+
+// FinishFirstKeyRequest is the input of FinishFirstKey.
+message FinishFirstKeyRequest {
+  // The nonce of BeginFirstKey.
+  bytes nonce = 1;
+  // The new key: its type byte (1 Ed25519, 2 P-256, 3 ML-DSA-65), then the raw public key.
+  bytes key = 2;
+  // The new key's signature of the text (P-256 as r and s, 64 bytes, ECDSA with SHA-256).
+  bytes signature = 3;
+  // The node key's Ed25519 signature of the text's SHA-256.
+  bytes node_signature = 4;
+}
+
+// FinishFirstKeyResponse is the output of FinishFirstKey.
+message FinishFirstKeyResponse {
+  // The network's id.
+  string network = 1;
+  // The identity log's fingerprint: the network fingerprint of a sign-in challenge.
+  string sign_in_fingerprint = 2;
+  // The owner's keys in the identity log, without the node's own.
+  repeated bytes keys = 3;
 }
 
 // CreateNetworkRequest is the input of CreateNetwork.

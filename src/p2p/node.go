@@ -668,6 +668,21 @@ func (nd *Node) Follow(l *LogV2) {
 	nd.enforce()
 }
 
+// Unfollow ends Follow, for a sign-in that did not start: the node lets in whom its own log and its
+// peer list name, as before.
+func (nd *Node) Unfollow() {
+	nd.mu.Lock()
+	nd.v2 = nil
+	nd.g.policy.Store(nd.policy(nd.n))
+	unhook := nd.unhook
+	nd.unhook = nil
+	nd.mu.Unlock()
+	if unhook != nil {
+		unhook()
+	}
+	nd.enforce()
+}
+
 // policy is the policy of network n with the logs the node holds. The caller holds mu.
 func (nd *Node) policy(n Network) *Policy {
 	p := NewPolicy(nd.h.ID(), n, nd.log)

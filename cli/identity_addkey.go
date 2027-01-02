@@ -59,7 +59,7 @@ func IdentityCommand() *ucli.Command {
 				&ucli.StringFlag{Name: "label", Usage: "a name for the credential, at most 64 bytes (not kept)"},
 			},
 			Action: identityAddKey,
-		}},
+		}, identityFirstKeyCommand()},
 	}
 }
 
@@ -106,7 +106,7 @@ func addKeyInputs(cmd *ucli.Command) (func(name string) string, error) {
 			b, err = os.ReadFile(from)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("identity add-key: --from: %w", err)
+			return nil, fmt.Errorf("identity %s: --from: %w", cmd.Name, err)
 		}
 		for line := range strings.SplitSeq(string(b), "\n") {
 			if k, v, ok := strings.Cut(line, ":"); ok {
@@ -122,32 +122,43 @@ func addKeyInputs(cmd *ucli.Command) (func(name string) string, error) {
 	}, nil
 }
 
+// newKey is a key made in an app, as the owner of this machine hands it to --finish.
+type newKey struct{ key, sig, nonce []byte }
+
+// newKeyOf reads the key, its signature and the nonce, prints the key's fingerprint, and
+// refuses a code that is not the one of this key and nonce.
+func newKeyOf(cmd *ucli.Command, in func(string) string) (k newKey, err error) {
+	name := "identity " + cmd.Name
+	if k.key, err = hex.DecodeString(in("key")); err != nil || len(k.key) < 2 {
+		return k, errors.New(name + ": --key is the key id in hex: the type byte, then the raw public key")
+	}
+	if k.sig, err = hex.DecodeString(in("signature")); err != nil || len(k.sig) == 0 {
+		return k, errors.New(name + ": --signature is the signature in hex")
+	}
+	if k.nonce, err = hex.DecodeString(in("nonce")); err != nil || len(k.nonce) == 0 {
+		return k, errors.New(name + ": --nonce is the nonce --begin printed, in hex")
+	}
+	// The key's fingerprint is shown so the owner can compare it with the app. The code is never
+	// printed, not even on a mismatch: whoever swapped the pasted key would read the code of the
+	// swapped key and type it.
+	fp := identity.KeyFingerprint(k.key)
+	_, _ = fmt.Fprintf(cmd.Writer, "key: %s\n", fp)
+	if !strings.EqualFold(strings.TrimSpace(in("code")), identity.AddKeyCode(k.nonce, k.key)) {
+		return k, fmt.Errorf("%s: code does not match for key %s: it is not the key the app shows, or not this challenge; nothing was added", name, fp)
+	}
+	return k, nil
+}
+
 func identityAddKeyFinish(ctx context.Context, cmd *ucli.Command, base string) (err error) {
 	in, err := addKeyInputs(cmd)
 	if err != nil {
 		return err
 	}
-	key, err := hex.DecodeString(in("key"))
-	if err != nil || len(key) < 2 {
-		return errors.New("identity add-key: --key is the key id in hex: the type byte, then the raw public key")
+	k, err := newKeyOf(cmd, in)
+	if err != nil {
+		return err
 	}
-	sig, err := hex.DecodeString(in("signature"))
-	if err != nil || len(sig) == 0 {
-		return errors.New("identity add-key: --signature is the signature in hex")
-	}
-	nonce, err := hex.DecodeString(in("nonce"))
-	if err != nil || len(nonce) == 0 {
-		return errors.New("identity add-key: --nonce is the nonce --begin printed, in hex")
-	}
-	w := cmd.Writer
-	// The key's fingerprint is shown so the owner can compare it with the app. The code is never
-	// printed, not even on a mismatch: whoever swapped the pasted key would read the code of the
-	// swapped key and type it.
-	fp := identity.KeyFingerprint(key)
-	_, _ = fmt.Fprintf(w, "key: %s\n", fp)
-	if !strings.EqualFold(strings.TrimSpace(in("code")), identity.AddKeyCode(nonce, key)) {
-		return fmt.Errorf("identity add-key: code does not match for key %s: it is not the key the app shows, or not this challenge; nothing was added", fp)
-	}
+	w, key, sig, nonce, fp := cmd.Writer, k.key, k.sig, k.nonce, identity.KeyFingerprint(k.key)
 	// The same trust as `ahto ui`: the node key, read by this OS user, signs in over loopback,
 	// fresh each time (AddCredential wants a sign-in from the last five minutes).
 	session, err := ownerSession(ctx, base)

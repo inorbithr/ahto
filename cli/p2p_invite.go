@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"io"
 	"io/fs"
@@ -985,7 +986,7 @@ func beginChange(ctx context.Context, e *settings.Edit) p2p.Undo {
 
 // p2pOps is the network, invite and join the gateway serves on P2PService, over the same functions as
 // the commands. ctx is the serve context, which holds the settings and the saved file.
-func p2pOps(ctx context.Context) p2p.Ops {
+func p2pOps(ctx context.Context, who *signIn) p2p.Ops {
 	// Every call works on the settings as they are saved now: networks start, stop and are
 	// left while the gateway runs, so the ones of the start are soon wrong. Settings that do
 	// not load leave the start's; a call that saves is refused then (settings_invalid).
@@ -1064,7 +1065,14 @@ func p2pOps(ctx context.Context) p2p.Ops {
 			if err != nil {
 				return 0, err
 			}
-			res, err := signEntry(s, n, caKeyOr("", s, n), id, p2p.Entry{Action: p2p.ActRevoke}, nil)
+			// Asked again under the log's lock, as RevokeMember asked before it: sign-in may have gone on meanwhile.
+			check := func(crypto.PrivKey, p2p.Settings, p2p.Network, peer.ID) (func(p2p.Entry, string) (string, error), error) {
+				if live, _ := who.snapshot().Admits(id); live && who.member().network == network {
+					return nil, p2p.CodedReason(codes.FailedPrecondition, p2p.ReasonIdentityMember, errors.New("sign-in went on meanwhile and the identity log admits this peer: revoke it there"))
+				}
+				return nil, nil
+			}
+			res, err := signEntry(s, n, caKeyOr("", s, n), id, p2p.Entry{Action: p2p.ActRevoke}, check)
 			return int64(res.Added.Index), err //nolint:gosec // a log index
 		},
 		Publish: func(c context.Context, r *p2pv1.PublishLogRequest) (*p2pv1.PublishLogResponse, error) {

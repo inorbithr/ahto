@@ -44,7 +44,7 @@ func asksShort(req proto.Message) bool {
 }
 
 // shorten cuts an answer to its short form and marks it in its field "short". It runs after
-// Options.Redact, which judges a task by fields the short form leaves out. An answer about one
+// Identity.Redact, which judges a task by fields the short form leaves out. An answer about one
 // task (a field "task", as a write gives) keeps its version: the next write passes it as
 // expected_version.
 func shorten(answer proto.Message) {

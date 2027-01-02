@@ -29,32 +29,34 @@ import (
 
 // Stream is one forwarded call. A unary call is a stream of one message.
 type Stream struct {
-	gateway *Gateway
-	surface string
-	rpc     *transcode.Rpc
-	caller  *Caller
-	ctx     context.Context // the surface's, where a session answer is set
-	person  string          // whom Options.Authorize let the call run as
-	call    grpc.ClientStream
-	answer  proto.Message // a direct unary call's answer, for Recv
-	header  metadata.MD   // a direct unary call's header metadata
-	cancel  context.CancelFunc
-	start   time.Time
-	items   int
-	done    bool
-	err     error
-	ownErr  bool // err came from the recheck, not from the backend's answer
-	unsent  bool // the call failed before anything reached the backend
-	once    sync.Once
-	mu      sync.Mutex                // guards items, err and ownErr, which Recv writes and Close reads from another goroutine
-	req     proto.Message             // what Authorize let through, for Options.Recheck
-	revoked atomic.Pointer[error]     // why the recheck ended an open stream
-	claim   *idemClaim                // a keyed write that runs (atlas/rfc/0032)
-	replay  proto.Message             // the kept answer of a keyed write sent again
-	holdKey string                    // whose open-stream slot this call holds, "" for none
-	redact  func(proto.Message) error // edits each answer and error detail (Options.Redact), nil for none
-	short   bool                      // the request asked for a short answer (short.go)
-	kicked  bool                      // the stream is in Gateway.open, until Close
+	gateway  *Gateway
+	identity *Identity // the one the call began with
+	surface  string
+	rpc      *transcode.Rpc
+	caller   *Caller
+	ctx      context.Context // the surface's, where a session answer is set
+	person   string          // whom Options.Authorize let the call run as
+	call     grpc.ClientStream
+	answer   proto.Message // a direct unary call's answer, for Recv
+	header   metadata.MD   // a direct unary call's header metadata
+	cancel   context.CancelFunc
+	start    time.Time
+	items    int
+	done     bool
+	err      error
+	ownErr   bool // err came from the recheck, not from the backend's answer
+	unsent   bool // the call failed before anything reached the backend
+	once     sync.Once
+	mu       sync.Mutex                // guards items, err and ownErr, which Recv writes and Close reads from another goroutine
+	req      proto.Message             // what Authorize let through, for Options.Recheck
+	revoked  atomic.Pointer[error]     // why the recheck ended an open stream
+	unhook   func() bool               // of the hook that ends an open stream with the sign-in it began with
+	claim    *idemClaim                // a keyed write that runs (atlas/rfc/0032)
+	replay   proto.Message             // the kept answer of a keyed write sent again
+	holdKey  string                    // whose open-stream slot this call holds, "" for none
+	redact   func(proto.Message) error // edits each answer and error detail (Options.Redact), nil for none
+	short    bool                      // the request asked for a short answer (short.go)
+	kicked   bool                      // the stream is in Gateway.open, until Close
 }
 
 // noCancel is the cancel of a unary call that has no context of its own yet.
@@ -62,12 +64,12 @@ func noCancel() {}
 
 // Invoke forwards one call to the backend of the rpc. Every surface goes through here.
 // The caller reads the answers with Recv and must call Close. A unary call is bounded by
-// the backend's timeout; a stream lives until ctx ends. With Options.Authorize set, the
+// the backend's timeout; a stream lives until ctx ends. With Identity.Authorize set, the
 // call runs only when it passes. Either way the backend reads its caller (the browser's
 // Origin, the client, and the person when sign-in is on) from the metadata in
 // principal.go.
 // allowWrite gates one write (a non-read-only rpc) when the gateway has no identity to
-// authorize it. With Options.Authorize set, identity has already decided every call, so
+// authorize it. With Identity.Authorize set, identity has already decided every call, so
 // the gate is off. Without it, a loopback gateway still carries a write token (the CLI
 // mints one): the write must present it in the Ahto-Write header, which a cross-site page
 // or a DNS-rebinding attacker can neither set nor read. A call with no Caller is the
@@ -86,8 +88,8 @@ func noCancel() {}
 // A write token that was sent and is not the gateway's is refused as write_token_invalid
 // and counts against the client's wrong-token limit (Limits.WrongToken); none sent keeps
 // remote_write or write_token_required.
-func (g *Gateway) allowWrite(ctx context.Context, surface string, c *Caller) error {
-	if g.opts.Authorize != nil || c == nil {
+func (g *Gateway) allowWrite(ctx context.Context, id *Identity, surface string, c *Caller) error {
+	if id.on() || c == nil {
 		return nil
 	}
 	if g.writeToken != "" && c.WriteToken != "" {
@@ -106,11 +108,11 @@ func (g *Gateway) allowWrite(ctx context.Context, surface string, c *Caller) err
 // machine, and with sign-in off it sends the gateway's write token, reads too, because a
 // loopback or published-port address alone proves nothing behind a proxy or in a container.
 // A call with no Caller is refused.
-func (g *Gateway) allowHere(ctx context.Context, surface string, c *Caller) error {
+func (g *Gateway) allowHere(ctx context.Context, id *Identity, surface string, c *Caller) error {
 	switch {
 	case !c.ThisMachine():
 		return errNotThisMachine
-	case g.opts.Authorize != nil:
+	case id.on():
 		return nil
 	case g.writeToken == "" || c.WriteToken == "":
 		return errHereToken
@@ -126,13 +128,13 @@ var (
 // gate holds a call to the write gate (allowWrite) when it changes something. On a gateway
 // that accepts remote callers two kinds of read are held to it as well: one that runs the
 // caller's code (RunsCallerCode), and one that asks for what is private to somebody else
-// (AsksPrivate). With sign-in on Options.Authorize decides, and the gate is off.
-func (g *Gateway) gate(ctx context.Context, surface string, c *Caller, rpc *transcode.Rpc, req proto.Message) error {
+// (AsksPrivate). With sign-in on Identity.Authorize decides, and the gate is off.
+func (g *Gateway) gate(ctx context.Context, id *Identity, surface string, c *Caller, rpc *transcode.Rpc, req proto.Message) error {
 	private := g.settings.AllowRemote && AsksPrivate(req)
 	if ChangesNothing(rpc, req, g.opts.Builtin) && !private && (!g.settings.AllowRemote || !RunsCallerCode(rpc)) {
 		return nil
 	}
-	err := g.allowWrite(ctx, surface, c)
+	err := g.allowWrite(ctx, id, surface, c)
 	if private && errors.Is(err, errRemoteWrite) {
 		return errRemotePrivate
 	}
@@ -186,7 +188,7 @@ var errWriteTokenInvalid = ReasonStatus(codes.PermissionDenied, ReasonWriteToken
 // remote callers (protocol.allow_remote), sign-in is off and a write token is set. It is the
 // condition allowWrite enforces, and GetInfo.writes_need_token says it to the page.
 func (g *Gateway) WritesNeedToken() bool {
-	return g.opts.Authorize == nil && g.settings.AllowRemote && g.writeToken != ""
+	return !g.identity().on() && g.settings.AllowRemote && g.writeToken != ""
 }
 
 // KeepsRecord reports whether the request record is stored on disk (record.Stored), so a key
@@ -240,20 +242,21 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if b == nil {
 		return nil, status.Errorf(codes.Unavailable, "backend %q is not registered", rpc.Backend)
 	}
-	v := visitOf(ctx)
+	v, id := visitOf(ctx), g.identity()
+	v.decidedBy(id)
 	if err := g.admitCall(v, surface); err != nil {
 		return nil, err
 	}
-	if err := g.gate(ctx, surface, CallerOf(ctx), rpc, req); err != nil {
+	if err := g.gate(ctx, id, surface, CallerOf(ctx), rpc, req); err != nil {
 		return nil, err
 	}
 	// After the write gate, so a remote write is refused with the same answer everywhere.
 	if b.here {
-		if err := g.allowHere(ctx, surface, CallerOf(ctx)); err != nil {
+		if err := g.allowHere(ctx, id, surface, CallerOf(ctx)); err != nil {
 			return nil, err
 		}
 	}
-	s := &Stream{gateway: g, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now(), short: asksShort(req)}
+	s := &Stream{gateway: g, identity: id, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now(), short: asksShort(req)}
 	if rpc.Streaming() {
 		ctx, s.cancel = context.WithCancel(ctx)
 	} else {
@@ -263,11 +266,11 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if n, _ := ctx.Value(noteKey{}).(*CallNote); n != nil && s.caller != nil {
 		s.caller = s.caller.WithNote(n)
 	}
-	if g.opts.Authorize != nil {
-		s.person, err = g.opts.Authorize(s.caller, rpc, req)
+	if id.on() {
+		s.person, err = id.Authorize(s.caller, rpc, req)
 	}
-	if err == nil && g.opts.Redact != nil {
-		s.redact = g.opts.Redact(s.caller, rpc)
+	if err == nil && id.Redact != nil {
+		s.redact = id.Redact(s.caller, rpc)
 	}
 	noFiles := g.noFiles(surface)
 	if filtered := s.redact != nil && !rpc.Streaming(); err == nil && (s.caller != nil || filtered || noFiles != "") {
@@ -301,7 +304,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		if v != nil && v.key != "" {
 			cctx, stop = context.WithTimeout(ctx, g.claimLimit)
 		}
-		s.claim, s.replay, err = g.claim(cctx, v, surface, s.person, writeTokenOf(s.caller), rpc, req)
+		s.claim, s.replay, err = g.claim(cctx, id, v, surface, s.person, writeTokenOf(s.caller), rpc, req)
 		if stop != nil {
 			stop()
 		}
@@ -349,7 +352,10 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 		return nil, err
 	}
 	s.call = call
-	if rpc.Streaming() && g.opts.Recheck != nil && s.caller != nil {
+	if rpc.Streaming() {
+		s.unhook = context.AfterFunc(id.over, s.switched)
+	}
+	if rpc.Streaming() && id.Recheck != nil && s.caller != nil {
 		s.req = req
 		if s.person != "" {
 			g.open.add(s.person, s)
@@ -364,10 +370,16 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 // grants: the bound within which a revoke or an ungrant that reached this node ends it.
 const DefaultRecheckEvery = 30 * time.Second
 
-// recheck asks Options.Recheck whether the caller may still hold the stream. A refusal is
+// switched ends the stream because the sign-in it began with is no longer in force.
+func (s *Stream) switched() {
+	s.revoked.CompareAndSwap(nil, &errIdentitySwitched)
+	s.cancel()
+}
+
+// recheck asks Identity.Recheck whether the caller may still hold the stream. A refusal is
 // kept as the reason the stream ends, once.
 func (s *Stream) recheck() error {
-	err := s.gateway.opts.Recheck(s.caller, s.rpc, s.req)
+	err := s.identity.Recheck(s.caller, s.rpc, s.req)
 	if err != nil {
 		s.revoked.CompareAndSwap(nil, &err)
 	}
@@ -426,6 +438,9 @@ func (s *Stream) Recv() (proto.Message, error) {
 	for {
 		out := dynamicpb.NewMessage(s.rpc.Method.Output())
 		err := s.call.RecvMsg(out)
+		if err == nil && s.rpc.Streaming() && s.identity.over.Err() != nil {
+			s.switched() // before its own hook ran: nothing goes out after the switch
+		}
 		if r := s.revoked.Load(); r != nil {
 			err = *r // the recheck ended the stream: that is its status, not the cancel's
 			s.setOwn()
@@ -504,7 +519,7 @@ func (s *Stream) setOwn() {
 	s.mu.Unlock()
 }
 
-// edit gives one answer to Options.Redact's function for the call, when it has one.
+// edit gives one answer to Identity.Redact's function for the call, when it has one.
 func (s *Stream) edit(m proto.Message) error {
 	if s.redact == nil {
 		return nil
@@ -512,7 +527,7 @@ func (s *Stream) edit(m proto.Message) error {
 	return s.redact(m)
 }
 
-// errorCut is the message of an error that lost something to Options.Redact's function: the one
+// errorCut is the message of an error that lost something to Identity.Redact's function: the one
 // it had may name what was taken out, so it is replaced whole.
 const errorCut = "the call was refused; part of what the error names is not shown to you"
 
@@ -636,6 +651,9 @@ func refusedBeforeEffect(err error) bool {
 // the arguments or the answers.
 func (s *Stream) Close() {
 	s.once.Do(func() {
+		if s.unhook != nil {
+			s.unhook()
+		}
 		s.cancel()
 		if s.kicked {
 			s.gateway.open.del(s.person, s)

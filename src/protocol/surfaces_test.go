@@ -590,7 +590,7 @@ func TestMQTTStreamLimit(t *testing.T) {
 	}
 }
 
-// TestMQTTAuthorize proves MQTT takes the gateway's one path through Options.Authorize:
+// TestMQTTAuthorize proves MQTT takes the gateway's one path through Identity.Authorize:
 // a call, unary or stream, is decided with no Caller, as a remote one without a session,
 // and a refusal is the error answer and never reaches the backend.
 func TestMQTTAuthorize(t *testing.T) {
@@ -598,12 +598,12 @@ func TestMQTTAuthorize(t *testing.T) {
 		mu    sync.Mutex
 		calls []string
 	)
-	_, url := serveWith(t, Settings{}, Options{Authorize: func(c *Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
+	_, url := serveWith(t, Settings{}, Options{Identity: Identity{Authorize: func(c *Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, fmt.Sprintf("%s %t", rpc.Short, c != nil))
 		return "", status.Error(codes.Unauthenticated, "no session")
-	}})
+	}}})
 	write, read := mqttClient(t, url, "remote")
 	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "#"}}})
 	read(packets.Suback)
@@ -713,7 +713,7 @@ func TestOpenAPIValid(t *testing.T) {
 	}
 }
 
-// With Options.Authorize set, a surface that does not say how it authorizes is not served: it
+// With Identity.Authorize set, a surface that does not say how it authorizes is not served: it
 // answers 403 for everyone, while the same surface is served when sign-in is off.
 func TestMountRefusesUnauthorizedSurface(t *testing.T) {
 	plain := NewSurface("plain", "/plain/", func(*Gateway) http.Handler {
@@ -725,7 +725,7 @@ func TestMountRefusesUnauthorizedSurface(t *testing.T) {
 	if code, body := do(t, "GET", off+"/plain/x", ""); code != http.StatusOK || body != "plain-answer" {
 		t.Errorf("sign-in off: %d %s", code, body)
 	}
-	_, on := serveWith(t, Settings{}, Options{Surfaces: []Surface{plain}, Authorize: allow})
+	_, on := serveWith(t, Settings{}, Options{Surfaces: []Surface{plain}, Identity: Identity{Authorize: allow}})
 	if code, body := do(t, "GET", on+"/plain/x", ""); code != http.StatusForbidden || strings.Contains(body, "plain-answer") {
 		t.Errorf("sign-in on: %d %s", code, body)
 	}

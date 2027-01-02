@@ -77,9 +77,7 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 			return next(ctx, method, req)
 		}
 	})
-	if g.opts.Hide != nil || g.opts.Holds != nil {
-		s.AddReceivingMiddleware(g.shapeList(v))
-	}
+	s.AddReceivingMiddleware(g.shapeList(v))
 	if g.opts.Calls != nil {
 		s.AddReceivingMiddleware(g.opts.Calls.middleware)
 	}
@@ -104,11 +102,11 @@ const NeedsMeta = "ahto/needs"
 func NeedName(n optionsv1.Need) string { return grants.NeedName(n) }
 
 // shapeList makes tools/list fit the caller (atlas/rfc/0047, D6): it leaves out the tools
-// Options.Hide says the caller may not call, so an agent does not try what it would be
-// refused, and adds the tools the view does not list that Options.Holds says the caller
+// Identity.Hide says the caller may not call, so an agent does not try what it would be
+// refused, and adds the tools the view does not list that Identity.Holds says the caller
 // holds the grant for (task_add_task for a credential with tasks.write), so a client that
 // calls only listed tools can call what it may. A call by name still reaches
-// Options.Authorize, which decides it.
+// Identity.Authorize, which decides it.
 func (g *Gateway) shapeList(v view) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -117,6 +115,10 @@ func (g *Gateway) shapeList(v view) mcp.Middleware {
 			if method != "tools/list" || err != nil || !ok {
 				return res, err
 			}
+			id := g.identity()
+			if id.Hide == nil && id.Holds == nil {
+				return res, nil
+			}
 			c := CallerOf(ctx)
 			hide := map[string]bool{}
 			var add []*mcp.Tool
@@ -124,9 +126,9 @@ func (g *Gateway) shapeList(v view) mcp.Middleware {
 			for _, e := range g.entries {
 				switch {
 				case e.rpc == nil:
-				case g.opts.Hide != nil && g.opts.Hide(c, e.rpc):
+				case id.Hide != nil && id.Hide(c, e.rpc):
 					hide[e.full.Name] = true
-				case g.opts.Holds != nil && !v.has(e.full.Name) && g.opts.Holds(c, e.rpc):
+				case id.Holds != nil && !v.has(e.full.Name) && id.Holds(c, e.rpc):
 					t, _ := v.form(e)
 					add = append(add, t)
 				}

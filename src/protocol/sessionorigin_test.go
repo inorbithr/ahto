@@ -51,7 +51,7 @@ func allowAll(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "
 func TestWebSocketSessionCookieOrigin(t *testing.T) {
 	secret := strings.Repeat("ab", 32)
 	for _, remote := range []bool{false, true} {
-		_, url := serveWith(t, Settings{AllowRemote: remote, WriteToken: "t"}, Options{Authorize: allowAll})
+		_, url := serveWith(t, Settings{AllowRemote: remote, WriteToken: "t"}, Options{Identity: Identity{Authorize: allowAll}})
 		page := func(h ...string) []string { return append(asPage(url, secret), h...) }
 		for _, path := range []string{"/ws", "/mqtt"} {
 			for _, tc := range []struct {
@@ -96,7 +96,7 @@ func TestWebSocketSessionCookieOrigin(t *testing.T) {
 // PUT, PATCH and DELETE with the session cookie from a foreign origin are refused by the guard before
 // routing, like POST; from the gateway's own origin they pass the guard (the route then answers).
 func TestSessionWriteOtherMethods(t *testing.T) {
-	_, url := serveWith(t, Settings{AllowRemote: true, WriteToken: "t"}, Options{Authorize: allowAll})
+	_, url := serveWith(t, Settings{AllowRemote: true, WriteToken: "t"}, Options{Identity: Identity{Authorize: allowAll}})
 	secret := strings.Repeat("ab", 32)
 	cookie := append(asPage(url, secret), "Ahto-Write", "t")
 	for _, m := range []string{"PUT", "PATCH", "DELETE"} {
@@ -115,7 +115,7 @@ func TestSessionWriteOtherMethods(t *testing.T) {
 // origin rule does not apply: callerOf reads the header first, and sessionWriteRefused lets a header
 // session through. The cookie alone is held to the rule.
 func TestSessionHeaderWinsOverCookie(t *testing.T) {
-	_, url := serveWith(t, Settings{}, Options{Authorize: allowAll})
+	_, url := serveWith(t, Settings{}, Options{Identity: Identity{Authorize: allowAll}})
 	secret := strings.Repeat("ab", 32)
 	other := strings.Repeat("cd", 32)
 	body := `{"count":1,"interval_ms":1}`
@@ -131,7 +131,7 @@ func TestSessionHeaderWinsOverCookie(t *testing.T) {
 // Behind a trusted proxy (allow_remote) the proxy sets X-Forwarded-Host to the public host and the
 // browser's Origin is that host: the write passes the guard and reaches the backend.
 func TestSessionWriteForwardedHostAllowed(t *testing.T) {
-	_, url := serveWith(t, Settings{AllowRemote: true, WriteToken: "t", TrustedProxies: AddressList{"127.0.0.1"}}, Options{Authorize: allowAll})
+	_, url := serveWith(t, Settings{AllowRemote: true, WriteToken: "t", TrustedProxies: AddressList{"127.0.0.1"}}, Options{Identity: Identity{Authorize: allowAll}})
 	secret := strings.Repeat("ab", 32)
 	h := func(origin, xfh string) []string {
 		return append(asPage(url, secret), "Origin", origin, "X-Forwarded-Host", xfh, "X-Forwarded-For", "203.0.113.9", "Ahto-Write", "t")
@@ -256,7 +256,7 @@ func getWriteBackend(t *testing.T) Local {
 // A GET to an rpc declared a write is held to the origin rule like a write: the cookie from a foreign
 // origin is refused, the gateway's own origin and a session in the header pass. A read stays exempt.
 func TestSessionGetToDeclaredWrite(t *testing.T) {
-	_, url := serveWith(t, Settings{AllowRemote: true, WriteToken: "t"}, Options{Local: []Local{getWriteBackend(t)}, Authorize: allowAll})
+	_, url := serveWith(t, Settings{AllowRemote: true, WriteToken: "t"}, Options{Local: []Local{getWriteBackend(t)}, Identity: Identity{Authorize: allowAll}})
 	secret := strings.Repeat("ab", 32)
 	cookie := append(asPage(url, secret), "Ahto-Write", "t")
 	with := func(h ...string) []string { return append(append([]string{}, cookie...), h...) }

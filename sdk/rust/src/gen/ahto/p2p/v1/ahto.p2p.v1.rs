@@ -367,6 +367,94 @@ pub struct JoinNetworkResponse {
     #[prost(string, repeated, tag="9")]
     pub also_started: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
+/// BeginFirstKeyRequest is the input of BeginFirstKey.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BeginFirstKeyRequest {
+    /// The network's id. Empty takes the one network of this node that takes invites.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+}
+/// BeginFirstKeyResponse is the output of BeginFirstKey. The text to sign is six lines with one line
+/// feed between them and none at the end: ahto/first-key/v1, network, peer_id, fingerprint, the nonce
+/// in lower-case hex, and the key as the log keeps it (its type byte, then the raw public key) in
+/// lower-case hex.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BeginFirstKeyResponse {
+    /// The network's id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// This node's peer ID in it.
+    #[prost(string, tag="2")]
+    pub peer_id: ::prost::alloc::string::String,
+    /// The membership log's fingerprint, as CreateNetwork answered it.
+    #[prost(string, tag="3")]
+    pub fingerprint: ::prost::alloc::string::String,
+    /// How far the network is.
+    #[prost(enumeration="FirstKeyState", tag="4")]
+    pub state: i32,
+    /// 32 bytes, empty when sign-in is on.
+    #[prost(bytes="vec", tag="5")]
+    pub nonce: ::prost::alloc::vec::Vec<u8>,
+    /// When the nonce ends.
+    #[prost(message, optional, tag="6")]
+    pub expires_at: ::core::option::Option<::pbjson_types::Timestamp>,
+    /// The owner's keys that wait or, with sign-in on, are in the identity log, without the node's
+    /// own: each its type byte, then the raw public key.
+    #[prost(bytes="vec", repeated, tag="7")]
+    pub keys: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
+    /// The SHA-256 of the founding file, as sha256:<hex>, with the state waiting: what
+    /// DiscardFirstKey signs.
+    #[prost(string, tag="8")]
+    pub founding_sha256: ::prost::alloc::string::String,
+}
+/// DiscardFirstKeyRequest is the input of DiscardFirstKey.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DiscardFirstKeyRequest {
+    /// The nonce of BeginFirstKey.
+    #[prost(bytes="vec", tag="1")]
+    pub nonce: ::prost::alloc::vec::Vec<u8>,
+    /// The node key's Ed25519 signature of the SHA-256 of five lines, joined as the text of a first
+    /// key is: ahto/first-key-discard/v1, network, peer_id, founding_sha256 and the nonce in
+    /// lower-case hex.
+    #[prost(bytes="vec", tag="2")]
+    pub node_signature: ::prost::alloc::vec::Vec<u8>,
+}
+/// DiscardFirstKeyResponse is the output of DiscardFirstKey.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DiscardFirstKeyResponse {
+    /// Where the founding is now, on this node.
+    #[prost(string, tag="1")]
+    pub set_aside: ::prost::alloc::string::String,
+}
+/// FinishFirstKeyRequest is the input of FinishFirstKey.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FinishFirstKeyRequest {
+    /// The nonce of BeginFirstKey.
+    #[prost(bytes="vec", tag="1")]
+    pub nonce: ::prost::alloc::vec::Vec<u8>,
+    /// The new key: its type byte (1 Ed25519, 2 P-256, 3 ML-DSA-65), then the raw public key.
+    #[prost(bytes="vec", tag="2")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+    /// The new key's signature of the text (P-256 as r and s, 64 bytes, ECDSA with SHA-256).
+    #[prost(bytes="vec", tag="3")]
+    pub signature: ::prost::alloc::vec::Vec<u8>,
+    /// The node key's Ed25519 signature of the text's SHA-256.
+    #[prost(bytes="vec", tag="4")]
+    pub node_signature: ::prost::alloc::vec::Vec<u8>,
+}
+/// FinishFirstKeyResponse is the output of FinishFirstKey.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FinishFirstKeyResponse {
+    /// The network's id.
+    #[prost(string, tag="1")]
+    pub network: ::prost::alloc::string::String,
+    /// The identity log's fingerprint: the network fingerprint of a sign-in challenge.
+    #[prost(string, tag="2")]
+    pub sign_in_fingerprint: ::prost::alloc::string::String,
+    /// The owner's keys in the identity log, without the node's own.
+    #[prost(bytes="vec", repeated, tag="3")]
+    pub keys: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
+}
 /// CreateNetworkRequest is the input of CreateNetwork.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CreateNetworkRequest {
@@ -792,6 +880,43 @@ pub struct WatchJoinRequestsResponse {
     /// The waiting requests, oldest first. A client replaces what it has.
     #[prost(message, repeated, tag="1")]
     pub requests: ::prost::alloc::vec::Vec<JoinRequest>,
+}
+/// FirstKeyState is how far a network is on the way to sign-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum FirstKeyState {
+    /// Not said.
+    Unspecified = 0,
+    /// Sign-in is off and no key waits.
+    None = 1,
+    /// A start that did not finish left a founding with the keys named: the same key may try again.
+    Waiting = 2,
+    /// Sign-in is on.
+    On = 3,
+}
+impl FirstKeyState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "FIRST_KEY_STATE_UNSPECIFIED",
+            Self::None => "FIRST_KEY_STATE_NONE",
+            Self::Waiting => "FIRST_KEY_STATE_WAITING",
+            Self::On => "FIRST_KEY_STATE_ON",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "FIRST_KEY_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "FIRST_KEY_STATE_NONE" => Some(Self::None),
+            "FIRST_KEY_STATE_WAITING" => Some(Self::Waiting),
+            "FIRST_KEY_STATE_ON" => Some(Self::On),
+            _ => None,
+        }
+    }
 }
 /// DeviceKind is what a joining device says it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

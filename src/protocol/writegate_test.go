@@ -16,7 +16,7 @@ import (
 // TestWriteGate: with identity off and a write token set, a write (a non-read-only rpc)
 // is refused on every surface unless it presents the token in the Ahto-Write header, a
 // read is never gated, a call the program makes itself (no Caller) passes, and with
-// identity on (Options.Authorize set) the gate is off because identity decides each call.
+// identity on (Identity.Authorize set) the gate is off because identity decides each call.
 func TestWriteGate(t *testing.T) {
 	const token = "s3cret-write-token"
 	ctx := t.Context()
@@ -93,7 +93,7 @@ func TestWriteGate(t *testing.T) {
 
 	// Identity on: the gate is off, so a write without a token passes.
 	auth := func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
-	ident, err := New(ctx, Settings{WriteToken: token}, Options{Logger: zerolog.Nop(), Authorize: auth, Local: []Local{echo(t, "echo")}})
+	ident, err := New(ctx, Settings{WriteToken: token}, Options{Logger: zerolog.Nop(), Identity: Identity{Authorize: auth}, Local: []Local{echo(t, "echo")}})
 	if err != nil {
 		t.Fatal(err)
 	}

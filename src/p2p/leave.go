@@ -80,7 +80,7 @@ func (s *Server) LeaveNetwork(ctx context.Context, req *p2pv1.LeaveNetworkReques
 	if err := s.confirmLeave(saved, n, plan, req, inSettings); err != nil {
 		return nil, err
 	}
-	if id == s.signIn { // before the save: the settings and what runs stay one state
+	if on, _ := s.signIn.Load().(string); id == on { // before the save: the settings and what runs stay one state
 		return nil, protocol.ReasonStatus(codes.FailedPrecondition, ReasonSignInNetwork,
 			"p2p: network "+id+" carries this gateway's sign-in, which stops only with the gateway: save p2p.enabled false, restart, then leave", map[string]string{"network": id})
 	}

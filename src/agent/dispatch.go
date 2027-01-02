@@ -78,7 +78,10 @@ type DispatchOptions struct {
 }
 
 // SetDispatch sets how runs go to other peers and come from them. Call it before serving.
-func (s *Server) SetDispatch(o DispatchOptions) { s.dispatch = o }
+func (s *Server) SetDispatch(o DispatchOptions) { s.dispatchOpts.Store(&o) }
+
+// dispatch are the options in force: turning sign-in on sets them while the gateway runs.
+func (s *Server) dispatch() *DispatchOptions { return s.dispatchOpts.Load() }
 
 // dialPeer reaches the gateway at p.URL: TLS for https, trusting p.CAFile or the system
 // roots, and plain gRPC for http, which peerURL allows to a loopback host only.
@@ -196,7 +199,7 @@ func (s *Server) dispatchTo(ctx context.Context, h *hold, req task, job string, 
 	if onState != nil {
 		onState(rec.ID(), stateEvent(rec, runs.Assigned, &State{Phase: PhaseStarting, Peer: on, Model: req.GetModel()}))
 	}
-	dial := s.dispatch.Dial
+	dial := s.dispatch().Dial
 	if dial == nil {
 		dial = dialPeer
 	}
@@ -208,8 +211,8 @@ func (s *Server) dispatchTo(ctx context.Context, h *hold, req task, job string, 
 	}
 	sctx, cancel := context.WithCancel(ctx)
 	stop := func() { cancel(); _ = closeConn() }
-	if s.dispatch.SignIn != nil {
-		sess, err := s.dispatch.SignIn(sctx, cc, peer.PeerID)
+	if s.dispatch().SignIn != nil {
+		sess, err := s.dispatch().SignIn(sctx, cc, peer.PeerID)
 		if err != nil {
 			stop()
 			err = peerErr(on, "signing in", err)
@@ -360,7 +363,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return status.Error(codes.PermissionDenied, "this gateway is public and runs no agents")
 	case !d.Accept:
 		return status.Error(codes.PermissionDenied, "this peer takes no dispatched runs (agents.dispatch.accept)")
-	case len(s.dispatch.Providers) == 0:
+	case len(s.dispatch().Providers) == 0:
 		return status.Error(codes.FailedPrecondition, "no sandbox provider is configured on this peer (agents.dispatch.accept is on)")
 	case protocol.FromGateway(ctx, protocol.MDPerson) == "":
 		return status.Error(codes.PermissionDenied, "Dispatch needs a signed-in admin of the network; turn identity on")
@@ -405,7 +408,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if pname == "" {
 		pname = DefaultProvider
 	}
-	prov := s.dispatch.Providers[pname]
+	prov := s.dispatch().Providers[pname]
 	if prov == nil {
 		return status.Errorf(codes.FailedPrecondition, "this peer has no sandbox provider %q", pname)
 	}
@@ -443,7 +446,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return status.Error(codes.FailedPrecondition, "the peer does not allow ahto MCP for sandboxed runs (agents.claude.sandbox_mcp is off)")
 	}
 	wantMCP := run.GetMcp() && ca.cfg.SandboxMCP
-	if wantMCP && s.dispatch.MCPBase == "" {
+	if wantMCP && s.dispatch().MCPBase == "" {
 		return status.Error(codes.FailedPrecondition, "this peer cannot give a run ahto's MCP: its gateway is not on a loopback http address")
 	}
 	person := protocol.FromGateway(ctx, protocol.MDPerson)
@@ -477,7 +480,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return err
 	}
 	t := Task{Prompt: run.GetPrompt(), Model: model, Job: job, System: run.GetSystem(), MaxTurns: int(run.GetMaxTurns()), EditPaths: run.GetEditPaths()}
-	fetch := s.dispatch.Fetch
+	fetch := s.dispatch().Fetch
 	if fetch == nil {
 		fetch = fetchTree
 	}
@@ -497,7 +500,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		hosts: run.GetEgressHosts(), task: t, stop: stopCtx,
 	}
 	if wantMCP {
-		sr.mcpBase, sr.mcpCred = s.dispatch.MCPBase, s.dispatch.MCPCredential
+		sr.mcpBase, sr.mcpCred = s.dispatch().MCPBase, s.dispatch().MCPCredential
 	}
 	rec.noDiff = true // the caller's row keeps the diff
 	ch := rec.follow(ctx, t, Claude, sandboxed(ctx, sr))
@@ -514,7 +517,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		if revoked.Load() != nil {
 			return false
 		}
-		if rc := s.dispatch.Recheck; rc != nil {
+		if rc := s.dispatch().Recheck; rc != nil {
 			if err := rc(ctx); err != nil {
 				err = status.Errorf(codes.PermissionDenied, "the caller may no longer run agents here, so the run was stopped: %s", status.Convert(err).Message())
 				revoked.Store(&err)
@@ -558,13 +561,13 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 // shareErr is nil when this node shares repo (an identity key) with the dispatch network
 // for run access. Dispatch asks it before the run starts and the fetch asks it again.
 func (s *Server) shareErr(repo string) error {
-	if s.dispatch.Shares.Barred(repo) {
+	if s.dispatch().Shares.Barred(repo) {
 		return status.Errorf(codes.PermissionDenied, "repository %s is private to this node (never_share)", repo)
 	}
-	if s.dispatch.Shares.Allows(s.dispatch.Network, repo, p2p.AccessRun) {
+	if s.dispatch().Shares.Allows(s.dispatch().Network, repo, p2p.AccessRun) {
 		return nil
 	}
-	return status.Errorf(codes.PermissionDenied, "repository %s is not shared with network %q for run access (p2p.networks share)", repo, s.dispatch.Network)
+	return status.Errorf(codes.PermissionDenied, "repository %s is not shared with network %q for run access (p2p.networks share)", repo, s.dispatch().Network)
 }
 
 // maxCallerRunID is the longest caller_run_id a peer takes.

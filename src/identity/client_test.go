@@ -64,7 +64,7 @@ func (f *fixture) serve(t *testing.T) *grpc.ClientConn {
 	ctx, cancel := context.WithCancel(context.Background())
 	g, err := protocol.New(ctx, protocol.Settings{}, protocol.Options{
 		Version: "test", Environment: "development", Logger: zerolog.Nop(),
-		Local: []protocol.Local{f.svc.Local()}, Authorize: f.svc.Authorize,
+		Local: []protocol.Local{f.svc.Local()}, Identity: protocol.Identity{Authorize: f.svc.Authorize},
 	})
 	if err != nil {
 		cancel()

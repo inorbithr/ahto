@@ -480,9 +480,23 @@ func p2pRevokeCommand(network ucli.Flag) *ucli.Command {
 		ArgsUsage:   "<peer id>",
 		Flags:       []ucli.Flag{network, caKeyFlag},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			return p2pSign(ctx, cmd, p2p.Entry{Action: p2p.ActRevoke}, nil)
+			return p2pSign(ctx, cmd, p2p.Entry{Action: p2p.ActRevoke}, notWithSignIn)
 		},
 	}
+}
+
+// notWithSignIn refuses a revoke by the command once sign-in ran here for the network. The identity log
+// is the gateway's, so the command cannot tell whether that log admits the peer; RevokeMember can.
+func notWithSignIn(_ crypto.PrivKey, s p2p.Settings, n p2p.Network, id peer.ID) (func(p2p.Entry, string) (string, error), error) {
+	if !n.Authority.Member {
+		return nil, nil
+	}
+	// Its files decide, not the mark: with the setting on, the group runs whatever a mark that could
+	// not be written says.
+	if ran, err := groupRan(s, n); err != nil || !ran {
+		return nil, err
+	}
+	return nil, p2p.CodedReason(codes.FailedPrecondition, p2p.ReasonIdentityMember, fmt.Errorf("sign-in runs on this machine for network %[1]s, and only the running gateway can read its identity log; nothing was signed. As an admin call `POST /v1/p2p/networks/%[1]s/members/%[2]s:revoke`. When that answers %[3]s, call `POST /v1/identity/revoke` with the body {\"workload_id\": %[2]q}", n.ID, id.String(), p2p.ReasonIdentityMember))
 }
 
 func p2pNetworkCommand(network ucli.Flag) *ucli.Command {
@@ -537,7 +551,7 @@ func p2pCAInit(ctx context.Context, cmd *ucli.Command) error {
 	key, ca, l, keyPath, logPath := made.Key, made.CA, made.Log, made.KeyPath, made.LogPath
 	founded, next := "", ""
 	if n.Authority.Member {
-		if err := foundNetwork(s, n, key, l); err != nil {
+		if err := foundNetwork(s, n, key, l, nil); err != nil {
 			return err
 		}
 		founded = "genesis: " + s.GenesisPath(n) + " (the authority group starts from it)\n"
@@ -597,7 +611,7 @@ func foundNetworkMade(s p2p.Settings, n p2p.Network, made *madeCA) error {
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		made.authorityDir = dir
 	}
-	if err := foundNetwork(s, n, made.Key, made.Log); err != nil {
+	if err := foundNetwork(s, n, made.Key, made.Log, nil); err != nil {
 		if made.authorityDir != "" {
 			_ = os.RemoveAll(made.authorityDir)
 			made.authorityDir = ""
@@ -665,15 +679,18 @@ ahto p2p guardian list shows the recovery line; ahto p2p ca init --wait waits fo
 // genesis with this node as its one guardian, the node key delegated as admin, the v1 log's
 // live members as workloads, the owner, a person whose credential is the node key and who
 // holds the admin role, the personal session policy, and the first certificate for the
-// authority voters. A founding already there is kept as it is; one by another CA is refused.
-func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log) error {
+// authority voters. first is a person's own key, a second credential of the owner, nil when
+// there is none. A founding already there is kept, when its keys are this node's and first
+// (foundingKeys); with first it gets what it lacks (authority.Carry). One by another CA is
+// refused.
+func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log, first []byte) error {
 	path := s.GenesisPath(n)
 	caKey, err := p2p.Ed25519(ca)
 	if err != nil {
 		return err
 	}
 	f, err := p2p.LoadLogV2(path, n.ID, p2p.TagEd25519(caKey[ed25519.SeedSize:]))
-	if err != nil || f.Len() > 0 {
+	if err != nil {
 		return err
 	}
 	nk, self, err := p2p.LoadKey(s.KeyPath(n), true)
@@ -684,15 +701,36 @@ func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log)
 	if err != nil {
 		return err
 	}
+	cred, err := p2p.KeyV2(node)
+	if err != nil {
+		return err
+	}
+	creds := [][]byte{cred}
+	if first != nil {
+		creds = append(creds, first)
+	}
+	if f.Len() > 0 {
+		if err := foundingKeys(s, n, f, first != nil, creds...); err != nil || first == nil {
+			return err
+		}
+		if mark, err := began(s, n); err != nil {
+			return err
+		} else if mark == "" { // before the key is in it
+			if err := markBegan(s, n, beganPending); err != nil {
+				return err
+			}
+		}
+		was := f.Len()
+		if err := authority.Carry(f, node, v1.Members(), foundingPerson, first, time.Now()); err != nil || f.Len() == was {
+			return err
+		}
+		return f.Save(path)
+	}
 	boot, err := authorityVoters(n, self)
 	if err != nil {
 		return err
 	}
 	voters, err := groupKeys(boot)
-	if err != nil {
-		return err
-	}
-	cred, err := p2p.KeyV2(node)
 	if err != nil {
 		return err
 	}
@@ -704,10 +742,18 @@ func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log)
 	err = authority.Found(f, authority.Founding{
 		CA: caKey, Guardians: node[ed25519.SeedSize:], K: 1,
 		Admin: node, Workloads: v1.Members(),
-		Person: "owner", Credential: cred, Roles: identity.RoleAdmin,
+		Person: foundingPerson, Credentials: creds, Roles: identity.RoleAdmin,
 		Profile:  p2p.ProfilePersonal,
 		Guardian: guardian, Voters: voters,
 	})
+	if err != nil {
+		return err
+	}
+	if first != nil {
+		err = markBegan(s, n, beganPending)
+	} else if err = os.Remove(signInBegan(s, n)); errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
 	if err != nil {
 		return err
 	}
@@ -718,8 +764,11 @@ func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log)
 // the first time, so the two logs agree. A member log that is not there, or is another CA's, says
 // nothing about anybody.
 func freshFounding(s p2p.Settings, n p2p.Network) error {
-	if _, err := os.Stat(filepath.Join(s.AuthorityDir(n), "raft")); err == nil { // its group ran
-		return nil
+	if mark, err := began(s, n); err != nil || mark != "" { // a first key brings it up to date
+		return err
+	}
+	if ran, err := signInWasOn(s, n); err != nil || ran {
+		return err
 	}
 	path := s.GenesisPath(n)
 	f, err := p2p.LoadLogV2(path, n.ID, nil)
@@ -755,7 +804,7 @@ func freshFounding(s p2p.Settings, n p2p.Network) error {
 			return nil
 		}
 		was := f.Len()
-		if err := authority.Carry(f, node, v1.Members(), "owner", cred, time.Now()); err != nil || f.Len() == was {
+		if err := authority.Carry(f, node, v1.Members(), foundingPerson, cred, time.Now()); err != nil || f.Len() == was {
 			return err
 		}
 		if e, err := p2p.ParseV2(f.Since(f.Len() - 1)[0]); err == nil && p2p.TimeAhead(e.Time) {

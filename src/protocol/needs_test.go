@@ -71,14 +71,14 @@ func (h sessionHeader) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// tools/list leaves out what Options.Hide says the caller may not call, on every view,
+// tools/list leaves out what Identity.Hide says the caller may not call, on every view,
 // and only for that caller; a call of a hidden tool by name still reaches Authorize.
 func TestMCPHideTools(t *testing.T) {
 	var hidden atomic.Int32
-	_, url := serveWith(t, Settings{}, Options{Hide: func(c *Caller, rpc *transcode.Rpc) bool {
+	_, url := serveWith(t, Settings{}, Options{Identity: Identity{Hide: func(c *Caller, rpc *transcode.Rpc) bool {
 		hidden.Add(1)
 		return c != nil && c.HasSession && rpc.Tool == "base_ping"
-	}})
+	}}})
 	signedIn := &http.Client{Transport: sessionHeader{strings.Repeat("ab", 32)}}
 	for _, view := range []string{"/mcp?tools=full", "/mcp?tools=brief"} {
 		anon := toolNames(t, connectTo(t, url+view))
@@ -97,12 +97,12 @@ func TestMCPHideTools(t *testing.T) {
 }
 
 // A caller that holds the grant of a tool the view does not list sees it: the core list
-// adds the write tools Options.Holds says the caller may call, briefly, once, and a caller
+// adds the write tools Identity.Holds says the caller may call, briefly, once, and a caller
 // without the grant (or without a session) sees the plain core list.
 func TestMCPListsHeldTools(t *testing.T) {
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}, Holds: func(c *Caller, rpc *transcode.Rpc) bool {
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}, Identity: Identity{Holds: func(c *Caller, rpc *transcode.Rpc) bool {
 		return c != nil && c.HasSession && rpc.Tool == "echo_say"
-	}})
+	}}})
 	signedIn := &http.Client{Transport: sessionHeader{strings.Repeat("ab", 32)}}
 	for _, view := range []string{"/mcp", "/mcp?tools=core+echo", "/mcp?tools=all"} {
 		anon := toolNames(t, connectTo(t, url+view))

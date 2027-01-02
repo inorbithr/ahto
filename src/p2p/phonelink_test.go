@@ -949,7 +949,7 @@ func TestPhoneLinkNonAdminRefused(t *testing.T) {
 		return "member", nil
 	}
 	g, err := protocol.New(t.Context(), protocol.Settings{AllowRemote: true, Listen: "127.0.0.1:8080"},
-		protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}, Authorize: auth})
+		protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}, Identity: protocol.Identity{Authorize: auth}})
 	if err != nil {
 		t.Fatal(err)
 	}

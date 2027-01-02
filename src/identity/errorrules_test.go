@@ -27,7 +27,7 @@ func TestErrorFollowsTheRulesOfAnAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Environment: "development", Logger: f.logger,
-		Local: []protocol.Local{f.svc.Local(), local}, Authorize: f.svc.Authorize, Redact: f.svc.Redact})
+		Local: []protocol.Local{f.svc.Local(), local}, Identity: protocol.Identity{Authorize: f.svc.Authorize, Redact: f.svc.Redact}})
 	if err != nil {
 		t.Fatal(err)
 	}

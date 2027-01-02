@@ -27,6 +27,7 @@ import (
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -81,15 +82,16 @@ p2p:
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			m, net, stop, err := serveP2P(ctx)
+			who, net, stop, err := serveP2P(ctx)
 			if err != nil {
 				return err
 			}
 			defer stop()
+			m := who.member()
 			if m == nil {
 				return fmt.Errorf("authority.member set, identity off")
 			}
-			g, _, closeAll, err := gateway(ctx, cmd, m, net)
+			g, _, closeAll, err := gateway(ctx, cmd, who, net)
 			if err != nil {
 				return err
 			}
@@ -359,7 +361,8 @@ func TestDispatchShareGate(t *testing.T) {
 	serveIdentity(t, false, false, func(ctx context.Context, m *member, _ http.Handler) {
 		shares := p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
 		net := p2p.NewServer(nil, shares)
-		o := dispatchOptions(ctx, &ucli.Command{Name: "serve"}, Settings{}, m, net, nil)
+		serve := &ucli.Command{Name: "serve"}
+		o := withMember(serve, dispatchOptions(ctx, serve, Settings{}, nil), m, net)
 		if o.Network != "acme" || o.Shares != shares {
 			t.Errorf("serve: Network = %q, Shares set = %v; want %q and the reloadable list", o.Network, o.Shares == shares, "acme")
 		}
@@ -369,14 +372,15 @@ func TestDispatchShareGate(t *testing.T) {
 		if o.SignIn == nil || o.Recheck == nil {
 			t.Error("the member's sign-in and recheck are not set")
 		}
-		if o := dispatchOptions(ctx, &ucli.Command{Name: "agent"}, Settings{}, m, net, nil); o.Network != "" || o.Shares != nil {
+		other := &ucli.Command{Name: "agent"}
+		if o := withMember(other, dispatchOptions(ctx, other, Settings{}, nil), m, net); o.Network != "" || o.Shares != nil {
 			t.Errorf("not serve: Network %q, Shares %v; want empty", o.Network, o.Shares)
 		}
-		if o := memberDispatch(m, nil); o.Network != "" || o.Shares != nil {
+		if o := withMember(serve, agent.DispatchOptions{}, m, nil); o.Network != "" || o.Shares != nil {
 			t.Errorf("without a p2p server: Network %q, Shares %v; want empty", o.Network, o.Shares)
 		}
 	})
-	if o := memberDispatch(nil, nil); o.Network != "" || o.Shares != nil || o.SignIn != nil {
+	if o := withMember(&ucli.Command{Name: "serve"}, agent.DispatchOptions{}, nil, nil); o.Network != "" || o.Shares != nil || o.SignIn != nil {
 		t.Errorf("without identity the options are not empty: %+v", o)
 	}
 }

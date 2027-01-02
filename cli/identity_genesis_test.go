@@ -30,7 +30,7 @@ func genesisNet(t testing.TB) (log *p2p.LogV2, ca []byte, guardian ed25519.Priva
 	log = p2p.NewLogV2("acme", nil)
 	err := authority.Found(log, authority.Founding{
 		CA: caKey, Guardians: guardian[ed25519.SeedSize:], K: 1, Admin: admin,
-		Person: "owner", Credential: mustKeyV2(t, admin), Time: time.Now(),
+		Person: "owner", Credentials: [][]byte{mustKeyV2(t, admin)}, Time: time.Now(),
 	})
 	if err != nil {
 		t.Fatal(err)

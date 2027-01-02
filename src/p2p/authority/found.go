@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ed25519"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -23,9 +24,9 @@ type Founding struct {
 	Admin     crypto.Signer // delegated by the CA; signs every entry after the delegation
 	Workloads []p2p.Member  // a v1 log's members, admitted as workloads while live at Time
 
-	Person     string      // the first person's id, also its name
-	Credential []byte      // that person's tagged device key
-	Roles      p2p.RoleSet // that person's roles over the whole network
+	Person      string      // the first person's id, also its name
+	Credentials [][]byte    // that person's tagged device keys
+	Roles       p2p.RoleSet // that person's roles over the whole network
 
 	Profile string // the session profile of the policy entry, written when set
 	Outage  byte   // that entry's outage minutes
@@ -37,7 +38,7 @@ type Founding struct {
 }
 
 // Found appends f to l, an empty log, in the order the log checks them: genesis,
-// delegation, workloads, person, credential, grant, policy, first certificate.
+// delegation, workloads, person, credentials, grant, policy, first certificate.
 func Found(l *p2p.LogV2, f Founding) error {
 	if f.Time.IsZero() {
 		f.Time = time.Now()
@@ -72,10 +73,11 @@ func Found(l *p2p.LogV2, f Founding) error {
 	}
 	if f.Person != "" {
 		id := []byte(f.Person)
-		ds = append(ds,
-			p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{id, id}},
-			p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{id, f.Credential, nil, nil}},
-			p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(f.Roles), F: [][]byte{id, nil}})
+		ds = append(ds, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{id, id}})
+		for _, k := range f.Credentials {
+			ds = append(ds, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{id, k, nil, nil}})
+		}
+		ds = append(ds, p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(f.Roles), F: [][]byte{id, nil}})
 	}
 	if f.Profile != "" {
 		ds = append(ds, p2p.Draft{Kind: p2p.KindPolicy, F: [][]byte{[]byte(f.Profile), {f.Outage}}})
@@ -104,7 +106,7 @@ func Found(l *p2p.LogV2, f Founding) error {
 // was lost, or begun again, says nothing about it. It only adds entries, each stamped by the log, so never
 // before the last one there.
 func Carry(l *p2p.LogV2, admin crypto.Signer, members []p2p.Member, person string, key []byte, at time.Time) error {
-	ds, err := missing(l, members, person, key, at)
+	ds, _, err := missing(l, members, person, key, at)
 	if err != nil {
 		return err
 	}
@@ -116,8 +118,27 @@ func Carry(l *p2p.LogV2, admin crypto.Signer, members []p2p.Member, person strin
 	return nil
 }
 
-// missing is what Carry adds to l.
-func missing(l *p2p.LogV2, members []p2p.Member, person string, key []byte, at time.Time) ([]p2p.Draft, error) {
+// Carries is an error unless l has exactly the live members as workloads and key as a credential
+// of person: what Carry leaves.
+func Carries(l *p2p.LogV2, members []p2p.Member, person string, key []byte, at time.Time) error {
+	ds, unnamed, err := missing(l, members, person, key, at)
+	if err != nil {
+		return err
+	}
+	if g, ok := l.Snapshot().Credential(key); !ok || g.Person != person {
+		return errors.New("authority: the log does not name the key as one of " + person)
+	}
+	if len(ds) > 0 {
+		return fmt.Errorf("authority: %d entries of the log are not as the members are", len(ds))
+	}
+	if unnamed > 0 {
+		return fmt.Errorf("authority: the member log does not name %d devices of the log: it may have been lost or begun again", unnamed)
+	}
+	return nil
+}
+
+// missing is what Carry adds to l. unnamed counts the workloads in l that members does not name.
+func missing(l *p2p.LogV2, members []p2p.Member, person string, key []byte, at time.Time) (add []p2p.Draft, unnamed int, err error) {
 	type admission struct {
 		entry p2p.EntryV2
 		hash  [32]byte
@@ -126,7 +147,7 @@ func missing(l *p2p.LogV2, members []p2p.Member, person string, key []byte, at t
 	for i, raw := range l.Since(0) {
 		e, err := p2p.ParseV2(raw)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		switch e.Kind {
 		case p2p.KindAdmit:
@@ -152,6 +173,7 @@ func missing(l *p2p.LogV2, members []p2p.Member, person string, key []byte, at t
 	}
 	for _, id := range slices.Sorted(maps.Keys(in)) {
 		if !named[id] {
+			unnamed++
 			continue
 		}
 		h := in[id].hash
@@ -161,7 +183,7 @@ func missing(l *p2p.LogV2, members []p2p.Member, person string, key []byte, at t
 	if _, ok := l.Snapshot().Credential(key); !ok {
 		ds = append(ds, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte(person), key, nil, nil}})
 	}
-	return ds, nil
+	return ds, unnamed, nil
 }
 
 // admit is the v2 admission of a v1 member: a workload, its own principal, with its v1
