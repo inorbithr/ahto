@@ -569,3 +569,30 @@ So the 0.12.23 pin protected nobody: it worked only where that uv was already in
 **Decided.** The job limit goes from 40 to 60 minutes: one and a half times the longest run that passed. It is a net for a job that hangs. A test that hangs still ends at the 20 minutes of `go test -timeout`. A higher limit does not make the check faster; that stays open.
 
 **Built.** `.github/workflows/ci.yml` (`check-full` `timeout-minutes: 60`). Diagram: none, one value changes.
+
+### Two packages met go test's 20 minutes (2027-01-02, issue #2186)
+
+**Asked.** Main's `check-full` on 58f07c844 was red because `cli` ran for 1,202 s and `go test` stops a package after 20 minutes. The day after, a pull request's run was green with `cli` at 1,172 s. Find a repair that lasts.
+
+**Found.** The 27 runs of `check-full` of 1 and 2 January that ran the two slowest packages:
+
+| Package | Shortest | Middle | Longest | Over 1,000 s |
+|---|---|---|---|---|
+| `cli` | 525 s | 753 s | 1,202 s (stopped) | 4 |
+| `src/outside` | 531 s | 665 s | 1,199.9 s | 1 |
+
+Both were at the limit in the same run, and that commit's code had passed in its pull request. So this is not one slow package. `cli` took 322 s in the run the 20 minutes were chosen from on 11 December. Its six slowest tests, which are being shortened, are a fifth of its time on a Mac: without them 1,172 s would still be about 930 s.
+
+**Decided.** The task `test` gives a package 30 minutes: one and a half times the run that was stopped, as the job's 60 minutes were chosen. The price:
+
+- A test that hangs is stopped 10 minutes later. In the run with `cli` at 1,172 s the last long package, `src/source`, began by minute 27 of the job, so a hang there would end by minute 57, close under the job's 60.
+- Go counts the limit into the key of its test cache, so every package runs again once: in the pull request, and on main if its cache is not taken over. The runs with 71 to 73 of 119 packages run anew took 26 to 36 minutes for all checks. A run of all 119 was not among them.
+- A change of `mise.toml` on main builds the CI image again.
+
+Not chosen: `cli` in two parts, because `src/outside` keeps its risk and both parts share the same four processors. Two jobs on GitHub would add processors, and is a piece of work of its own. Raising the limit inside the tests of `cli` would go around the guard on `mise.toml`.
+
+The other tasks keep their 20 minutes. The next one to watch is `test:noir`: `src/parse` takes up to 812 s there.
+
+This makes nothing faster. `test` and `test:noir` compete for the same processors; shortening the check stays open.
+
+**Built.** `mise.toml` (task `test`, `-timeout 30m`). Diagram: none, one value changes.
