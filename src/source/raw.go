@@ -178,16 +178,23 @@ const (
 	wholeBytes = 128 << 20
 )
 
+// mostWhole is the largest file that a caller reads whole (Server.mostWhole). It is held in memory till the caller has it, so a
+// larger one could end a gateway with little memory.
+const mostWhole = 1 << 30
+
 // sendTime is how long a client may take for n bytes of /raw: 30 s and what a line of 256 KB a second needs.
 func sendTime(n int) time.Duration { return 30*time.Second + time.Duration(n>>18)*time.Second }
 
 // wholeFile is blob for a caller, within budget: it waits at most wait for its turn, then it is refused with errFileBusy.
-// done gives the turn back, once the caller no longer holds the bytes.
+// done gives the turn back, once the caller no longer holds the bytes. A file over s.mostWhole is refused before it waits.
 func (s *Server) wholeFile(ctx context.Context, repo string, oid git.OID, budget *semaphore.Weighted, wait time.Duration) (data []byte, done func(), err error) {
 	data, err = s.blobUpTo(ctx, repo, oid, freeRead)
 	var large *git.TooLargeError
 	if !errors.As(err, &large) {
 		return data, func() {}, err
+	}
+	if large.Size > s.mostWhole {
+		return nil, nil, status.Errorf(codes.FailedPrecondition, "the file has %d bytes; ahto reads files of at most %d bytes whole. Read it from a clone with git", large.Size, s.mostWhole)
 	}
 	n := min(large.Size, wholeBytes)
 	if !budget.TryAcquire(n) {

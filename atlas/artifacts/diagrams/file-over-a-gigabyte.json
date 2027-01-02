@@ -1,0 +1,88 @@
+{
+  "artifact": "art-f69801dee88ce2187ed0",
+  "edges": [
+    {
+      "from": "getfile",
+      "label": "read whole",
+      "style": "call",
+      "to": "whole"
+    },
+    {
+      "from": "readblob",
+      "label": "read whole",
+      "style": "call",
+      "to": "whole"
+    },
+    {
+      "from": "raw",
+      "label": "read whole",
+      "style": "call",
+      "to": "whole"
+    },
+    {
+      "from": "whole",
+      "label": "bytes up to 1 GB",
+      "state": "changed",
+      "style": "data",
+      "to": "git"
+    }
+  ],
+  "height": 300,
+  "kind": "diagram",
+  "nodes": [
+    {
+      "detail": "text, lines, match",
+      "h": 60,
+      "id": "getfile",
+      "kind": "app",
+      "name": "GetFile",
+      "w": 200,
+      "x": 20,
+      "y": 30
+    },
+    {
+      "detail": "functions",
+      "h": 60,
+      "id": "readblob",
+      "kind": "app",
+      "name": "read_blob",
+      "w": 200,
+      "x": 20,
+      "y": 120
+    },
+    {
+      "detail": "download",
+      "h": 60,
+      "id": "raw",
+      "kind": "web",
+      "name": "/raw",
+      "w": 200,
+      "x": 20,
+      "y": 210
+    },
+    {
+      "detail": "over 1 GB: refused, with the size",
+      "h": 60,
+      "id": "whole",
+      "kind": "app",
+      "name": "wholeFile",
+      "state": "changed",
+      "w": 260,
+      "x": 320,
+      "y": 120
+    },
+    {
+      "detail": "cat-file: size first, then bytes",
+      "h": 60,
+      "id": "git",
+      "kind": "db",
+      "name": "git mirror",
+      "w": 220,
+      "x": 660,
+      "y": 120
+    }
+  ],
+  "text": "GetFile (text, lines, match)\nread_blob (functions)\n/raw (download)\nwholeFile (over 1 GB: refused, with the size) (changed)\ngit mirror (cat-file: size first, then bytes)\nGetFile → wholeFile: read whole\nread_blob → wholeFile: read whole\n/raw → wholeFile: read whole\nwholeFile → git mirror: bytes up to 1 GB (changed)",
+  "title": "A file over 1 GB is not read whole",
+  "width": 900
+}
