@@ -44,7 +44,7 @@ func BenchmarkRawBlob(b *testing.B) {
 	}{{"signin_off", nil}, {"signin_on", allow}} {
 		b.Run(mode.name, func(b *testing.B) {
 			g, err := protocol.New(b.Context(), protocol.Settings{}, protocol.Options{Version: "bench", Logger: zerolog.Nop(),
-				Local: []protocol.Local{local}, Surfaces: srv.Surfaces(), Authorize: mode.auth})
+				Local: []protocol.Local{local}, Surfaces: srv.Surfaces(), Identity: protocol.Identity{Authorize: mode.auth}})
 			if err != nil {
 				b.Fatal(err)
 			}

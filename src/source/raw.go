@@ -84,7 +84,7 @@ func (s *Server) raw(g *protocol.Gateway, w http.ResponseWriter, r *http.Request
 	etag := `"` + string(oid) + `"`
 	if matchETag(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
-		g.SetImmutable(w.Header())
+		g.SetImmutable(r.Context(), w.Header())
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -101,7 +101,7 @@ func (s *Server) raw(g *protocol.Gateway, w http.ResponseWriter, r *http.Request
 	h.Set("Content-Type", contentType(r.URL.Query().Get("path"), data))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	g.SetImmutable(h)
+	g.SetImmutable(r.Context(), h)
 	h.Set("ETag", etag)
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }

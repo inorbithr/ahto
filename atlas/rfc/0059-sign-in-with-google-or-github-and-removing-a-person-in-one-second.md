@@ -1398,6 +1398,187 @@ Diagram: art-424d95042e61ccb4ea0e (artifacts/diagrams/page-session-two-parts.jso
 
 **Proof.** `TestPageSessionTakesBothParts` (each part alone, on every way in, gRPC and a socket included), `TestNoGetOpensASession`, `TestImmutableVariesByTheSession`, `TestServeHoldsBothLoopbacks`, `TestServeRefusesATakenLoopback`, `TestOnePartSessionsOfBrowsersEnd`, `TestAuthorizeCaller`, `ui/app/test/page-part.test.ts`, and a run in Chrome against a gateway: sign-in, reload, a second tab, both sockets, a picture in a README, downloads, a refused download, sign-out; the sign-in, sockets and picture also in WebKit, by name and by number; the update from 0.2.14 and back. Hot path, `callerOf` on every request, M4 Pro, main then this change: no session 210 to 198 ns, a program 310 to 305 ns, a page 437 to 465 ns, with one or two allocations fewer.
 
+## 2026-12-27: founding a network turns sign-in on without a restart (design)
+
+Diagram: art-1d02999c2b2f190f8e36 (artifacts/diagrams/founding-a-network-turns-sign-in-on-without-a-restart.json)
+
+Design only. No code until the terminal app has named what it needs.
+
+**Asked.** `CreateNetwork` with `identity_authority` saves a network with sign-in, and the gateway then asks for a restart. A first network should work at once.
+
+**Found** (main `679c8be2`, read, not run).
+
+- `p2pRuntime.apply` (`cli/p2p.go`) starts any other new network live. It refuses one with `authority.member` after the start.
+- `gateway()` (`cli/settings.go`) takes the sign-in service once. About 25 places there ask whether it exists. They decide the checks of a call (`Options.Authorize`, `Hide`, `Holds`, `Recheck`, `Redact`, `SessionError`, `Tester`, `Grants`), which rpcs a remote gateway serves (`denyP2P`, `debugDeny`), whether a write token is made, and whether `/signin/` and `IdentityService` are mounted.
+- `src/protocol` asks `opts.Authorize != nil` in about 12 places, some of them twice within one call.
+- A stream opened without sign-in has no recheck running (`Stream.watch` starts only when `Options.Recheck` is set), so nothing would end it later.
+- The scope of an `Idempotency-Key` holds the write token without sign-in and the person with it (`records.go`).
+
+**Proposed.**
+
+1. **One value for all checks.** The hooks move from `Options` into one immutable value, `*Identity`, behind an `atomic.Pointer` in the gateway. A call loads it once at its start and uses that value to its end, so no call is judged half by the old rules and half by the new ones. The services in `cli` (`SetStanding`, `WithRoleView`, `SetAudit`, pull states) read the same holder. This replaces the `m != nil` tests; it is no second copy of them.
+2. **Start first, switch second.** `apply` starts the service beside the running gateway, waits until it is leader and `NotReady()` is empty, then stores the value once. From that store on, every new call meets default deny.
+3. **What is open ends.** After the store, every stream and WebSocket session opened under the old value is cancelled with `unauthenticated` and a reason that names sign-in. A stream registers first and loads the value again after that; when it changed, the stream ends itself. Without this order a stream that loaded the old value before the store and registered after the sweep would stay open with nobody to end it. A unary call in flight ends under the rules it began with.
+4. **A failed start leaves a gateway that works, now and after a restart.** The wait for the leader ends after 10 seconds. Then the new service is closed and the old value stays. Today a saved `authority.member` whose service does not start is fatal at the next start (`serveP2P`), so leaving it saved could leave the owner without a gateway. So the call takes back what it made for sign-in, the setting and the founding files, with the undo `createNetwork` has. The network stays, with invites and without sign-in. The answer says so in the fields it has: `identity_authority` false and a reason, `authority_start_failed`. Asking again is safe.
+5. **Mounted from the start.** `IdentityService` and `/signin/` are always mounted and answer `identity_off` until the switch, as an identity call does now. The catalog of rpcs is rebuilt at the switch, with the same function the start uses.
+6. **The founder brings a key, in a step of its own.** Not in `CreateNetwork`: whoever holds only the write token could then leave a lasting key of an admin. See "The first key turns sign-in on" below.
+
+**What a caller sees.** After the switch a call gets exactly the answer it would get after a restart with the same settings. So everybody who wrote without sign-in needs a credential from then on:
+
+| Caller | Holds after the switch | Who gives it | Until then |
+|---|---|---|---|
+| The terminal app | a session by the founder's key, and its own agent credential with `phone.link` | the founder, with the first sign-in | the phone link and tasks are refused; it says "sign in" |
+| `ahto` on this machine | the node's key, as today | nobody, it is there | works |
+| The MCP connection of each agent | the agent credential of this machine, by `ahto mcp-headers` or `ahto mcp-proxy` | one run of `ahto setup`, for all agents together | every call is refused with the reason and that one step |
+| The web page | a session | the founder's key or the one-time code of `ahto ui` | the sign-in page |
+| A paired phone | what it had: its admission in the network and its signing key | founding carries live members over as workloads | the link pauses until the terminal app has signed in |
+
+The terminal app says this before the click, with the names of the clients that called lately. The call log keeps the names of MCP clients since the last start, in memory; that it is enough is to be shown.
+
+**Work that goes on.**
+
+| Work begun without sign-in | After the switch |
+|---|---|
+| A crawl or an index build | goes on; it is the gateway's own work and asks no caller |
+| A unary call | ends under its old rules, within its limit of 30 seconds |
+| An agent run | the run itself goes on and its record names no person; what its program asks the gateway needs a credential and is refused without one. So the app asks before founding while a run is open |
+| A subscription over MQTT or a WebSocket | ends, and the client connects again with a credential |
+| A tool list a client keeps | the gateway sends `tools/list_changed` where the connection stays; a refused tool answers with the reason in any case |
+
+**Cost.** One atomic load for each call and one for each stream. To be measured with the invoke benchmark against main; more than 5 ns or any new allocation is a reason to stop.
+
+**Tests before code is called done.**
+
+| Case | Must hold |
+|---|---|
+| From founding to the first sign-in | no caller but the founder gets in, on REST, gRPC, MCP, WebSocket and MQTT |
+| Calls during the switch, with `-race` | each is judged by one value from start to end |
+| A stream opened before the switch | ends at the switch and gives nothing after it |
+| The service does not start (no leader in time, a file that cannot be written, a taken port) | the same calls get the same answers as before, and a real restart comes up |
+| Many streams open during the switch | none of them is alive after it |
+| Founding with a key | only that key becomes the founder; a wrong or missing proof founds nothing |
+| The same create asked again after a cut connection | tells the true state and founds nothing twice |
+| Two creates at once | one becomes the authority, the other answers `authority_exists` |
+| Switch, then a real restart | a table of calls gets the same answers in both |
+| A retry with the same `Idempotency-Key` across the switch | it is not answered with what another caller stored |
+
+**Agreed with the terminal app.** One answer, when sign-in is ready, and no event. Aim: 2 seconds; limit: 10.
+
+**A smaller first step, to be decided first.** A first network may need no sign-in at all. With invites only (`takes_invites`), a phone joins with an invite and an admit, and the asks and answers work: the service serves this machine only while sign-in is off, and serves only the phones the terminal app names. The phone signs each answer with its own key, which the terminal app kept at the admit. What is weaker than with sign-in:
+
+- Any program of the same user on this Mac that reads the write token can make an invite, admit, revoke, or put an item before the phone. It cannot answer in the phone's name.
+- Records name no person, and a removal gives no receipt.
+- All callers have the same rights. That is right for one person and wrong for two.
+
+So sign-in is due before a second person joins. An existing network is made an authority today only by `ahto p2p ca init` with the setting and a restart; live members are carried over. If the first step is taken, the switch of this section belongs to that moment, and `CreateNetwork` needs it only for a network that starts with several people.
+
+**Also to correct:** the comments in `p2p.proto` say `restart_required` is always true for `CreateNetwork` and `JoinNetwork`. The server sets it by the result of the reload.
+
+## 2026-12-29: the first key turns sign-in on (design)
+
+Diagram: art-0c9317aa537bf82cc6bf (artifacts/diagrams/the-first-key-turns-sign-in-on.json)
+
+Design only. The red team has read it; their points are in it. It uses points 1 to 5 of the section before (one value for all checks, start first and
+switch second, open streams end, mounted from the start) and says who starts it and what is written.
+
+**Asked.** Whoever sets up a first network in the terminal app is signed in at ahto for good: no code, no invite, no restart.
+
+**Found.** A network made by the setup takes invites and has sign-in off. `ahto identity add-key --begin` answers there "identity is
+off on this node", as it adds a key to a sign-in log that does not exist yet. The founding log can be written only with a restart after it,
+and with the node's key alone, so the first sign-in is open until a person takes it.
+
+**Proposed: one pair of commands on the gateway's machine.**
+
+1. `ahto identity first-key --begin` asks the gateway for a nonce. It works once, for five minutes, and is kept in memory; a second `--begin`
+   ends the one before. It is refused when no network takes invites, and when more than one does and none is named. It prints the network id,
+   the node's peer ID, the fingerprint of the member log, the nonce and the state: `none`; `waiting`, a beginning from a failed start is there; or
+   `on`. With `waiting` and `on` it names the owner's keys that are in it, and `on` gives no nonce. Nothing is written.
+2. The app builds the text from what `CreateNetwork` answered, not from what was printed: `ahto/first-key/v1`, the network id, the peer ID, the
+   member log's fingerprint, the nonce and the new key's id, one on each line. One finger signs one
+   text, and the text fits no other step. The exact bytes are below.
+3. `ahto identity first-key --finish` takes the key, its signature and the nonce through `--from`, checks the short code as `add-key` does, signs the same text with the
+   node's key, which it reads on that machine, and sends both to the gateway (`IdentityService.StartWithKey`, this machine only). The write
+   token alone is refused. That is the right `add-key` has today, no wider one.
+4. The gateway checks the nonce, the three values against its own, and both signatures. Then, under the lock of the member log, it writes the whole beginning in one file,
+   starts the sign-in service beside the running gateway, saves the setting and switches.
+5. The answer has the fingerprint of the sign-in log and the ids of the owner's keys. The app compares both with `ahto p2p network` and
+   its own key, and only then says that the person is signed in for good.
+
+**The exact bytes.** Six lines of UTF-8 with one `\n` between them and none at the end. The nonce is 64 lower-case hex characters. The key id is the key as the log
+keeps it and `add-key` takes it (`KeyV2`): the type byte, then the public key; for P-256 `02` and the 65 bytes of the uncompressed point, 132 characters. The
+signature is what `VerifyKey` checks: for P-256 ECDSA with SHA-256 over these bytes, not a hash of a hash, as r and s of 32 bytes each, 64 bytes and no DER; either
+form of s. The node's Ed25519 key signs the 32 bytes of the SHA-256.
+Test vector: network `home`, peer `12D3KooWExamplePeer`, fingerprint `sha256:example`, the nonce of the bytes `00` to `1f`, and as the key the base point of P-256
+(the public key of the private key 1): `02046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296`
+`4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5`, one line in the text. 255 bytes, SHA-256 `0e639df88fd374b202a3499ed65b2bdf3435753c9374600504ecb42e33bbbd89`.
+A signature of it by that key, with the nonce of RFC 6979 and the low s, so it is the same each time: `2b70e72fd9739bd64941ba3acec1693f679f6f54dabe86799a920c34692647c2`
+`6a44542501dbdb4ea7f16f6a2089d0abb97fea77bbef941d0e34ebe100495414`, r and then s. `VerifyKey` accepts it, and refuses it with its last bit changed.
+
+**What is written.** `authority.Found` as today, with one more credential for the first person: `Founding.Credential` becomes a list, the node's
+key and the person's. It is one file, written whole and renamed, so there is no state with an owner and without their key.
+
+**The app's signature is only a proof.** It is checked once and never written into the log. Every entry after the delegation is signed by the node's key (`Founding.Admin`), as `add-key` does today. That
+matters because `VerifyKey` takes either form of s and an entry of the log must have the low one (`domainV2.verify`): a signature from an app would need that check before it
+could ever be one of an entry.
+
+**Devices admitted meanwhile.** Founding carries the live members of the member log over. A device admitted or removed between the founding and the
+switch would be missing, or still there. So admitting, removing and joining wait for the member log's lock until the
+switch or its undo, ten seconds at most.
+
+**When something goes wrong.**
+
+| When | What is left | The next try |
+|---|---|---|
+| The finger is cancelled, or the nonce runs out | nothing was written; invites work, no restart | `--begin` again |
+| Cut before the file is renamed | nothing | `--begin` again |
+| Cut, or the service does not start, after the file is there | the file with both keys; the setting is not saved, so the gateway works without sign-in, also after a restart. The answer says `start_failed` | the same key, with a new nonce and both signatures: the device list is brought up to date and the start is tried again. Another key: refused with the reason `other_first_key` and the short fingerprint of the key that is there |
+| Cut after the setting is saved | sign-in is on, now or at the next start, with the person's key in it | `--begin` says `on` and names the key |
+
+The order is: the file, the service with a leader, the saved setting `authority.member`, the switch. So sign-in is never on without the person's key, a saved setting never
+names a service that has not run once, and no caller ever meets sign-in on a gateway that would come up without it.
+
+**How an app knows.** ahto names `identity.first_key` among its capabilities, as the program itself says them. The program the app runs and the gateway that answers can be of
+two versions, so each says it for itself and both have to. An app that misses one offers no finger in
+the setup and does not turn sign-in on. An error is never read as the answer.
+
+**What changes for other callers** is the table in the section before: from the switch on every caller needs a credential. The app therefore
+signs in with the new key at once and runs `ahto setup` for the agents of that machine in the same step.
+
+**Agents that are connected at the switch.** Tried on 29 December with a restart in the place of the switch. An agent behind `ahto mcp-proxy` goes on by itself: with
+`--headers-helper` already today, as the helper starts anew for each sign-in; with this machine's own key since the proxy reads the settings again (ADR 0062, 29 December). One with a plain HTTP entry is refused until setup has run and it has connected again. So
+`ahto setup` writes the proxy, or the headers helper, from the start, also while sign-in is off: both work there and send the write token. Then nobody
+has to be connected again at the switch. To be proven with a real agent of each kind that was connected before; what a client that runs the headers helper itself, without the proxy, does in a
+connection that is open is not known yet.
+
+**To decide by the owner.** A founder with a key of their own needs no open first sign-in, so the rule that lets the first Google or GitHub sign-in
+become the owner is off from the start. Whoever has a key or passkey of their own can then not connect Google or GitHub to themselves, until that is built.
+
+**After the review of this design (29 December).** Five points were added, and the open questions are answered.
+
+1. *One beginning for every way to begin.* Today `foundNetwork` (`cli/p2p_members.go`) is content with any founding that is already there. So the file of a failed first key would decide the owner of a
+   network that is begun later by `ahto p2p ca init`, by `CreateNetwork` with `identity_authority`, or by setting `authority.member` by hand. Each of these ways names the keys in a founding it finds and
+   refuses to go on, unless it brings the same key.
+2. *A second try is a whole new try.* It needs a new nonce and both signatures again, also with the same key. It only adds entries to the founding that is there and never makes a second genesis. Nothing of
+   that log leaves the machine before the switch.
+3. *A switch that fails after the setting is saved.* The setting is taken back, and the answer is `start_failed`. If it cannot be taken back, the answer is `saved_not_on`: sign-in will be on after the next
+   start. The app says that the person is signed in only after a call without a credential was refused.
+4. *The member log may move by itself.* Entries come from the network too, not only from calls. The head of the member log at the founding is kept and compared at the switch; what came between is carried
+   over first. A removal that had to wait is done before the answer, or the answer names it as failed. The lock is taken only after both signatures were good, so nobody can hold it with a wrong one.
+5. *`first-key --discard`* exists for a founding whose key is gone. "Sign-in was never on" is a mark beside the log, written before the first switch, and not the setting, which the write token can change. The
+   file is set aside under another name, not deleted. The node's key signs a text of its own, `ahto/first-key-discard/v1`, with a nonce and the fingerprint of the file.
+
+- The answer of `--finish` holds no session: it would be a secret that passes through `docker exec`, and the signature was given for another text. If that is wanted later, the app makes the secret and its hash
+  stands in the signed text.
+- A failed start keeps the file, with points 1 and 2.
+- In a container both commands run by `docker exec`, as `add-key` does.
+- `--begin` is refused to a call with a browser's `Origin` and to one from another machine. With the state `on` there is no nonce, so "answers as done" in the table is the answer of `--begin`.
+
+**Tests before it may merge**, each on a running gateway: the three values wrong, one at a time; a nonce used twice and one after five minutes; the write token
+without the node's key; the text of `add-key` and of a sign-in in the place of this one; a cut before and after each write; a device admitted during the
+switch; an invite after a cancelled finger without a restart; a signature with the high s, which is accepted and leaves no trace in the log; the second try with the same and with another key; streams open at the switch; an invite made before the switch and used after it; the mapped port of a container; each other way to begin with a founding of another key there; an entry of the member log that comes from the network between the founding and the switch; a switch that fails after the setting is saved; `--discard` after sign-in was on once; a restart after each of them.
+
+**Smallest first part.** Points 1 and 2 of the section before (one value, a live start) are the larger work and change no behaviour alone. They come first, as their own pull request.
+
 ## 2026-12-29: older programs sign in at a newer gateway
 
 Diagram: art-5933905251f0ba6fa5c8 (artifacts/diagrams/older-programs-sign-in-at-a-newer-gateway.json)
@@ -1422,3 +1603,113 @@ out. The test names this field as the one exception.
 **Tried** with the released programs 0.2.12, 0.2.13, 0.2.14, 0.2.15 and 0.2.16, each with its own folder: join with an
 invite, login, `mcp-headers`. At a gateway of 0.2.17 the first four fail; at the repaired one all five work, and a
 new program too.
+
+## 2026-12-29: one value holds every sign-in check (built)
+
+Diagram: art-9a2d4cf8a0728120a0ac (artifacts/diagrams/one-value-holds-every-sign-in-check.json)
+
+**Asked.** Sign-in is to go on while the gateway runs, so that a first network works at once. This is the first part of that. It changes no behaviour.
+
+**Found** (main `18ab7532`). The gateway kept ten checks as separate fields of `protocol.Options`: `Authorize`, `Hide`, `Holds`, `Recheck`, `Redact`, `SessionError`, `Tester`, `NamesVisible`, `Authority` and `Grants`. A call read them one after the other. Four parts read them once, when the gateway started: a surface that does not authorize, the write token in the web page, the tool list of MCP, and the base service.
+
+**Built.**
+
+- `protocol.Identity` (`src/protocol/identity.go`) holds the ten checks. It never changes once it is made. The gateway holds one behind an `atomic.Pointer`. The zero value is sign-in off.
+- `Invoke` and `AuthorizeHTTP` load it once and hand it to every check of the call: the write gate, the gate for this machine, the decision, the filter of the answer, and the scope of an `Idempotency-Key`. A stream keeps it for its rechecks.
+- The four parts that asked at the start now ask for each request.
+
+Outside a call the value in force is read again where a request asks something else of it: the rate of a tester, a session that has ended (MCP), what the page, the tool list and the guide show, and whether a surface that does not authorize is served. None of these lets a call through; `Invoke` and `AuthorizeHTTP` decide after them, with one value.
+
+Three rules came from the Red Team's reading of the first version:
+
+- `Options` holds the value under a name (`Options.Identity`). As an embedded field its checks could still be read one by one from the options, which the gateway empties at the start, so a reader would have found sign-in off.
+- The cache headers of an answer that never changes follow the value that let the request in (`Gateway.admittedBy`), not the one in force when the answer is written. An answer that was authorized for a person is never marked for shared caches.
+- One function, `Gateway.setIdentity`, puts a value in force, at the start and later. It drops the tester check when `protocol.limits.tester` is off.
+
+**Not in it.** Nothing replaces the value yet, except the tests. The next section has the rest.
+
+**Measured** on an M4 Pro, four alternate runs of each, middle: `BenchmarkInvoke/unkeyed` 3,300 ns before and 3,100 ns after, 80 allocations in both; `keyed` 6,790 and 6,514 ns, 125 in both; `BenchmarkOpenStream/serial` 44,593 and 43,812 ns, 514 in both. The differences are within the noise: no slower.
+
+**Tests.** `TestImmutableFollowsTheSignInOfTheRequest`: the cache headers of an answer whose sign-in changed on the way. `TestACallKeepsItsIdentity`: a value that takes the place of another while a call is decided counts for the next call only. `TestEveryPartReadsTheIdentityInForce`: the page, the tool list, a surface that does not authorize and a call all say the same before and after.
+
+## 2026-12-29: sign-in goes on while the gateway runs (built, nothing calls it yet)
+
+Diagram: art-1d02999c2b2f190f8e36 (artifacts/diagrams/founding-a-network-turns-sign-in-on-without-a-restart.json)
+
+**Asked.** Points 1 to 5 of the design of 2026-12-27, so that the first key of a person can turn sign-in on without a restart.
+
+**Built.**
+
+- **One holder in the command line.** `signIn` (`cli/signin.go`) holds the sign-in service, none while it is off. The settings, the runs, the tasks, the pull requests, the debugger, the monitors, the intake of telemetry and `GetInfo` ask it at each call. Before, about 25 places asked once, when the gateway was built. With sign-in on, a caller who came in without it has no person and is refused as anybody else who is not signed in.
+- **`Gateway.SwitchIdentity`** (`src/protocol/identity.go`) puts another value in force and makes the catalog of rpcs again. Every value carries its own end. A stream, a WebSocket, an MQTT connection and an event stream of MCP hang on the end of the value they read, with `context.AfterFunc`. That call runs at once when the end is there already. So a stream that read the old value before the switch and hangs itself on it after the switch ends as well, and no list has to be compared. `Recv` looks at the end before it hands an answer on. The status is `unauthenticated` with the reason `identity_switched`. A call with one answer ends as it began.
+- **The rpcs left out follow the value** (`Identity.Deny`): the debugger, the network and the pictures on a gateway that takes remote callers are left out by other rules with sign-in than without.
+- **Mounted from the start.** `IdentityService` is mounted when the gateway starts (`identity.LocalWhen`), as its in-process server takes no service later. It is in the catalog only while sign-in is on (`Local.WithSignIn`). `/signin/` answers `identity_off` until then.
+- **The admin listener ends with the switch.** With `allow_remote` a second gateway on loopback serves `P2PService` without sign-in. Its server waits up to five seconds for open requests, the one that turned
+  sign-in on among them, so from the switch on it refuses every call and its open connections end (`TestAdminListenerEndsWithTheSwitch`).
+- **Start first, switch second.** `p2pRuntime.turnOn` (`cli/p2p.go`) starts the sign-in service of a network that runs here, waits up to 10 seconds until it leads and has its genesis, and then switches. The node keeps its connections. After an error the service is closed, the node follows its own log alone again (`Node.Unfollow`), and the gateway goes on as it was. The admin listener ends just before the switch, as it answers without a session.
+
+**Not in it.** No rpc and no command calls it. A saved `authority.member` still waits for a restart at a reload, so nothing turns sign-in on by the way. The commands of the first key come next; they also take back the setting and the founding files when the start fails.
+
+**One difference to a restart.** A gateway that takes remote callers and starts without sign-in does not open the debugger's store. After the switch its rpcs answer as closed until the next start.
+
+**Measured** on 2027-01-02 against main `681dce57`, an M4 Pro, six runs each in turns, middle. A call costs the same time: `BenchmarkInvoke/unkeyed` 2,827 ns before and 2,825 ns after, `keyed` 6,216 and 6,178 ns, with the same allocations and 32 to 51 bytes more. Opening a stream costs more: `BenchmarkOpenStream/serial` 38,642 ns before and 39,764 ns after, 514 and 517 allocations. The three are the hook on the end of the value. The design named any new allocation as a reason to stop and look, so this was looked at: the hook is what ends every stream without a list to compare, it is paid once for each stream and not for a message or a call, and it stays.
+
+**Tests.** `TestSignInGoesOnWhileTheGatewayRuns`, with and without `protocol.allow_remote`: a start without a founding fails and changes nothing; after the founding a read without a session is refused, the first step of a sign-in is not, and the node is the same one. Then the gateway is started again with the same settings: the OpenAPI document, the rpcs left out, the surfaces, the tools and the answers to eleven calls are the same as after the switch. `TestSwitchIdentityEndsWhatIsOpen`: a stream over REST, a WebSocket, MQTT and an event stream of MCP end. `TestSwitchIdentityMissesNoStream`: 64 callers open streams one after the other during the switch, with `-race`; all end with the reason, and one held open gives nothing after it. `TestServicesFollowSignIn`: what the services were handed before the switch follows it.
+
+## 2026-12-29: the first key turns sign-in on (built)
+
+Diagram: art-0c9317aa537bf82cc6bf (artifacts/diagrams/the-first-key-turns-sign-in-on.json)
+
+What the design above asks for, on top of the live switch. New: `ahto identity first-key --begin`, `--finish` and `--discard`, the three calls behind them, and the
+capability `identity.first_key`, which the program and the gateway each say of themselves.
+
+**Where it differs from the design.**
+
+- *The calls are in `P2PService`*, beside `CreateNetwork`: `BeginFirstKey`, `FinishFirstKey` and `DiscardFirstKey`. The design named `IdentityService`, but that is not served while sign-in is off. The
+  command reaches them as `ahto p2p status` does, so in a container through the listener that only the container itself can reach.
+- *The mark has three words.* It is the file `began` in the network's authority folder: `pending`, a first key wrote the founding and sign-in was never on with it; `starting`, the setting is about to
+  be saved; `on`. One mark that only says "sign-in was on" is not enough: cut between the mark and the setting, it would later speak for a key whose sign-in never began.
+- *No mark means as before.* A founding from an older version has none, and nothing is refused because of it. A first draft refused every founding with a key it did not know. A network whose node key
+  was replaced after its founding would then not have started its sign-in again after an update. `TestMemberRestartKeepsGenesisAndFoundsNothing` found it.
+- *A network whose sign-in was on takes no first key*, also when the setting is off again and also from before there was a mark (then the authority group's files say so). The setting can be
+  changed with the write token, and a first key would add an owner.
+
+**The order of writes, and what a cut leaves.**
+
+| Cut after | Mark | At the next start |
+|---|---|---|
+| the mark, before the founding | `pending` | no founding: any way to begin works |
+| the founding | `pending` | sign-in off; the same key tries again, another is refused, `--discard` sets the folder aside |
+| the second mark, before the setting | `starting` | back to `pending`, as the line above |
+| the setting | `starting` | the setting is taken out, sign-in is off, and the mark goes back to `pending`: the same key tries again |
+
+**Who may call.** The gateway's own mark that a call comes from this machine, no page and no origin. A published port of a container and a proxy are not this machine. With sign-in off the write token is
+needed as for every write, and `--finish` and `--discard` need the node key's signature besides.
+
+**A failed switch takes the setting out**; it does not put the file back to what it was. A try before may have left the setting on (`saved_not_on`), and putting that back with the mark at `pending`
+would leave a gateway that does not start: the setting asks for sign-in, and the mark refuses the key. Every failure of a start goes this way, also one before the setting is saved.
+
+**A gateway that is cut in the middle, or could not take the setting out, starts without sign-in** (this changes point 3 of the review above). Its next start takes the setting out and says so in the log, and the
+same key begins again, which brings the founding up to date with the member log. The mark says `on` before the switch, so a gateway
+whose sign-in was on never takes this way (`settleFirstKeys`, `TestFirstKeyCut`).
+
+**A second try after the group went on by itself.** The founding only grows at its end. When the group of the first try wrote an entry of its own after it, a certificate or a checkpoint, it takes no more of the
+founding, and sign-in would go on with the devices of that first try. So before anything is saved the group's log has to hold the founding; when it went another way, the answer
+is `start_failed` and names `--discard` (`TestFirstKeySecondTryCarriesARemoval`). Besides, the result itself is checked before
+the setting is saved, whatever way it came (`authority.Carries`): each live member of the member log is in the group's log, nobody else is, and the key is one of the owner.
+
+**No agent is offered the three calls** (`Local.NoTools`): an agent's `BeginFirstKey` would end the nonce the person is just signing.
+
+**A removal that waited** for the member log's lock asks the identity log again once it has the lock, and is refused with `identity_member`
+when the peer is admitted there now, as every `RevokeMember` with sign-in on.
+
+**Tests**, on a gateway built as `ahto serve` builds it (`cli/firstkey_test.go`): each of the four values wrong, one at a time; each signature in the other's place; a nonce used twice, replaced, and after five minutes;
+the signature of `add-key`; a device that comes by the network between founding and switch; a service that is not ready in time; a switch that fails; a setting that cannot be taken back; the second try with the same
+and with another key; the cuts of the table; `--discard` with nothing there, with a wrong signature, and after sign-in was on; a call without the write token, from a page, from another machine
+and through a proxy; an invite made before the switch and used after it; a restart after it.
+
+The way of a container, `--begin` and `--finish` by the admin listener that ends at the switch, is tested without a container.
+
+**Not tested yet**: a real container, and a real key of the terminal app.
+
+**Hot path.** None of a call's own: the three calls run once in the life of a network.

@@ -13,7 +13,7 @@
 //
 // There is no authentication of its own. The gateway is meant to run on the machine of the
 // person using it, listens on loopback unless told otherwise, and forwards calls as they
-// come, unless Options.Authorize asks each caller for a session (RFC 0014).
+// come, unless Identity.Authorize asks each caller for a session (RFC 0014).
 package protocol
 
 import (
@@ -59,7 +59,7 @@ type Settings struct {
 	// takes the other too.
 	Listen string `yaml:"listen"`
 	// AllowRemote lets Listen be a non-loopback address and turns off the Host and
-	// Origin checks. Without Options.Authorize (identity off) the gateway has no
+	// Origin checks. Without Identity.Authorize (identity off) the gateway has no
 	// authentication: anyone who can reach it can call every read. Every write then needs
 	// WriteToken, whatever Listen is (allowWrite), and New refuses to start such a gateway
 	// with no WriteToken while a write rpc is listed (atlas/adr/0071).
@@ -73,7 +73,7 @@ type Settings struct {
 	// non-read-only rpc) while identity is off, so a loopback gateway without sign-in is
 	// not open to any local process or cross-site page that can reach its port. The CLI
 	// mints one for a gateway without identity, and for any gateway with AllowRemote, and
-	// keeps it under the data dir; set it here to pin a known value. With Options.Authorize
+	// keeps it under the data dir; set it here to pin a known value. With Identity.Authorize
 	// set (identity on) the write gate is off: identity authorizes each call. With AllowRemote
 	// a write without sign-in passes only with it, a loopback caller counts as on this machine
 	// only with it, and the web app is not handed it. New refuses to start a gateway with

@@ -47,7 +47,7 @@ func serveWithStop(t *testing.T, cfgPath string, fn func(ctx context.Context, sv
 				return err
 			}
 			defer stop()
-			fn(ctx, svc.WithOps(p2pOps(ctx)), stop)
+			fn(ctx, svc.WithOps(p2pOps(ctx, nil)), stop)
 			return nil
 		},
 	}

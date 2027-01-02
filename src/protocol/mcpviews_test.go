@@ -563,14 +563,13 @@ func TestMCPUnknownSessionIs401(t *testing.T) {
 func mcpUnknownSession401(t *testing.T, public bool) {
 	live, dead := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
 	_, url := serveWith(t, Settings{}, Options{
-		Public:    public,
-		Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil },
-		SessionError: func(c *Caller) error {
+		Public: public,
+		Identity: Identity{Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil }, SessionError: func(c *Caller) error {
 			if c.Session == sha256.Sum256(must(hex.DecodeString(live))) {
 				return nil
 			}
 			return status.Error(codes.Unauthenticated, "sign in first")
-		},
+		}},
 	})
 	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
 	post := func(header ...string) (int, string) {

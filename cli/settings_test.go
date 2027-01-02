@@ -616,11 +616,11 @@ func TestDebugReadsUnderAllowRemoteNeedSignIn(t *testing.T) {
 			cfg.Debug = debug.Settings{Path: filepath.Join(t.TempDir(), "d.duckdb"), RetentionDays: 7}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve", Flags: []ucli.Flag{&ucli.StringFlag{Name: "otlp-listen", Value: "off"}}}, cfg, nil, func() func() *p2p.Snapshot {
+			srv, stop, err := debugService(ctx, &ucli.Command{Name: "serve", Flags: []ucli.Flag{&ucli.StringFlag{Name: "otlp-listen", Value: "off"}}}, cfg, nil, func() *signIn {
 				if !tc.signIn {
 					return nil
 				}
-				return func() *p2p.Snapshot { return nil }
+				return signInOf(&member{})
 			}())
 			if err != nil {
 				t.Fatal(err)
@@ -689,8 +689,8 @@ func TestSettingsAdminIsNetworkWideOnly(t *testing.T) {
 			}
 		})
 	}
-	if adminOf(nil) != nil {
-		t.Error("without sign-in the check must be nil")
+	if signInOf(nil).admin(t.Context()) {
+		t.Error("without sign-in nobody is an admin")
 	}
 }
 

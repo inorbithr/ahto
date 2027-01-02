@@ -46,7 +46,7 @@ func TestRemoteWriteRule(t *testing.T) {
 		{"empty host binds every address", Settings{AllowRemote: true, Listen: ":8080", WriteToken: token}, Options{}, &Caller{}, "echo_say", ReasonRemoteWrite},
 		{"self-call passes", remote, Options{}, nil, "echo_say", ""},
 		{"read passes", remote, Options{}, &Caller{}, "find_find", ""},
-		{"signed-in gateway passes without a token", Settings{AllowRemote: true, Listen: "127.0.0.1:8080"}, Options{Authorize: auth}, &Caller{}, "echo_say", ""},
+		{"signed-in gateway passes without a token", Settings{AllowRemote: true, Listen: "127.0.0.1:8080"}, Options{Identity: Identity{Authorize: auth}}, &Caller{}, "echo_say", ""},
 		{"loopback gateway: the token is missing", Settings{WriteToken: token}, Options{}, &Caller{Loopback: true}, "echo_say", ReasonWriteToken},
 		{"loopback gateway: the token is sent", Settings{WriteToken: token}, Options{}, &Caller{Loopback: true, WriteToken: token}, "echo_say", ""},
 		{"loopback gateway without a token is unchanged", Settings{}, Options{}, &Caller{Loopback: true}, "echo_say", ""},
@@ -245,7 +245,7 @@ func TestLoopbackDecisionsNeedTheToken(t *testing.T) {
 		seen = append(seen, c.Loopback)
 		return "", nil
 	}
-	g, err := New(t.Context(), Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{Logger: zerolog.Nop(), Authorize: auth})
+	g, err := New(t.Context(), Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{Logger: zerolog.Nop(), Identity: Identity{Authorize: auth}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestOpenWritesRefuseStart(t *testing.T) {
 	}{
 		"every write denied (the read-only demo)": {Settings{AllowRemote: true, Listen: "127.0.0.1:8080", Rpcs: Policy{Deny: []string{"echo.Say"}}}, Options{}},
 		"a write token":   {Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: "t"}, Options{}},
-		"sign-in on":      {Settings{AllowRemote: true, Listen: "0.0.0.0:8080"}, Options{Authorize: auth}},
+		"sign-in on":      {Settings{AllowRemote: true, Listen: "0.0.0.0:8080"}, Options{Identity: Identity{Authorize: auth}}},
 		"no allow_remote": {Settings{}, Options{}},
 	} {
 		tc.opts.Logger, tc.opts.Local = zerolog.Nop(), locals()
@@ -365,11 +365,11 @@ func TestGuardConsole(t *testing.T) {
 		{"allow_remote, token sent", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{}, map[string]string{WriteHeader: tok}, true},
 		{"no allow_remote, token sent", Settings{WriteToken: tok}, Options{}, map[string]string{WriteHeader: tok}, true},
 		// sign-in on, no allow_remote: no write token is required; the kept console token proves the console
-		{"sign-in on, console token sent", Settings{}, Options{ConsoleToken: tok, Authorize: allowAll}, map[string]string{WriteHeader: tok}, true},
-		{"sign-in on, no token sent", Settings{}, Options{ConsoleToken: tok, Authorize: allowAll}, nil, false},
-		{"sign-in on, no console token kept", Settings{}, Options{Authorize: allowAll}, map[string]string{WriteHeader: tok}, false},
-		{"sign-in on with allow_remote, no token", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{Authorize: allowAll}, nil, false},
-		{"sign-in on with allow_remote, token sent", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{Authorize: allowAll}, map[string]string{WriteHeader: tok}, true},
+		{"sign-in on, console token sent", Settings{}, Options{ConsoleToken: tok, Identity: Identity{Authorize: allowAll}}, map[string]string{WriteHeader: tok}, true},
+		{"sign-in on, no token sent", Settings{}, Options{ConsoleToken: tok, Identity: Identity{Authorize: allowAll}}, nil, false},
+		{"sign-in on, no console token kept", Settings{}, Options{Identity: Identity{Authorize: allowAll}}, map[string]string{WriteHeader: tok}, false},
+		{"sign-in on with allow_remote, no token", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{Identity: Identity{Authorize: allowAll}}, nil, false},
+		{"sign-in on with allow_remote, token sent", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: tok}, Options{Identity: Identity{Authorize: allowAll}}, map[string]string{WriteHeader: tok}, true},
 	} {
 		tc.o.Logger = zerolog.Nop()
 		g, err := New(t.Context(), tc.s, tc.o)
@@ -396,15 +396,15 @@ func TestGuardConsole(t *testing.T) {
 // The console token never gates a write: with sign-in on and no allow_remote, or with no write
 // token at all, a write passes with or without the Ahto-Write header, as before it existed.
 func TestConsoleTokenGatesNoWrite(t *testing.T) {
-	for _, o := range []Options{{ConsoleToken: "kept", Authorize: allowAll}, {ConsoleToken: "kept"}} {
+	for _, o := range []Options{{ConsoleToken: "kept", Identity: Identity{Authorize: allowAll}}, {ConsoleToken: "kept"}} {
 		o.Logger = zerolog.Nop()
 		g, err := New(t.Context(), Settings{}, o)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, c := range []*Caller{{}, {WriteToken: "kept"}, {WriteToken: "other"}} {
-			if err := g.allowWrite(t.Context(), "rest", c); err != nil {
-				t.Errorf("authorize %v, token %q: %v", o.Authorize != nil, c.WriteToken, err)
+			if err := g.allowWrite(t.Context(), g.identity(), "rest", c); err != nil {
+				t.Errorf("authorize %v, token %q: %v", o.Identity.Authorize != nil, c.WriteToken, err)
 			}
 		}
 		g.Close()

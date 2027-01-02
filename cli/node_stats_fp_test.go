@@ -54,11 +54,12 @@ func TestNodeStatsNameTheNetworkByTheListNetworksFingerprint(t *testing.T) {
 		Name: "ahto", Flags: Flags(o), Before: Before[Settings](o), Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, c *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
-			m, svc, stop, err := serveP2P(ctx)
+			who, svc, stop, err := serveP2P(ctx)
 			if err != nil {
 				return err
 			}
 			defer stop()
+			m := who.member()
 			if m == nil {
 				t.Fatal("no identity on an authority.member network")
 			}

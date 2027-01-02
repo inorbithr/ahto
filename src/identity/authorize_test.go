@@ -46,9 +46,9 @@ func (f *fixture) gateway(t testing.TB) (*protocol.Gateway, string) {
 	t.Helper()
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
 		Version: "test", Environment: "development", Logger: f.logger,
-		Local:     []protocol.Local{f.svc.Local()},
-		Authorize: f.svc.Authorize, NamesVisible: f.svc.MayListRepositories,
-		Builds: f.builds.Builds, SpillHits: f.builds.SpillCapHits,
+		Local:    []protocol.Local{f.svc.Local()},
+		Identity: protocol.Identity{Authorize: f.svc.Authorize, NamesVisible: f.svc.MayListRepositories},
+		Builds:   f.builds.Builds, SpillHits: f.builds.SpillCapHits,
 	})
 	if err != nil {
 		t.Fatal(err)

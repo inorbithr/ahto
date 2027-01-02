@@ -35,7 +35,7 @@ func (o *openStreams) del(person string, s *Stream) {
 	}
 }
 
-// Kick runs, now, the recheck (Options.Recheck) of every open stream of person, and ends each
+// Kick runs, now, the recheck (Identity.Recheck) of every open stream of person, and ends each
 // one it refuses with that refusal, as the recheck on a message or the idle one would. It
 // asks nothing new: the decision is the one Authorize gives the stream's next message, taken
 // at the moment the log changed instead of the next message or the next tick. It returns how

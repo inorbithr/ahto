@@ -70,7 +70,7 @@ type Limits struct {
 	// the limit a wrong token is refused with when to retry; a correct token is never limited
 	// and takes nothing from it. Default 5 at once, then one every 12 seconds.
 	WrongToken Rate `yaml:"wrong_token"`
-	// Tester bounds the requests and calls of one signed-in tester (Options.Tester): a person who
+	// Tester bounds the requests and calls of one signed-in tester (Identity.Tester): a person who
 	// may only read, counted by person (all their keys together) and never by address. The global
 	// limit still caps the calls of all limited clients together. Off until a gateway sets it; a
 	// field left out of a set tester is ten times the client's.
@@ -86,7 +86,7 @@ type Limits struct {
 	Streams int `yaml:"streams"`
 }
 
-// Tester is the rates of a signed-in person Options.Tester names (atlas/prd/0017): the same
+// Tester is the rates of a signed-in person Identity.Tester names (atlas/prd/0017): the same
 // two limits as a client's, at a higher rate. It is off until a gateway sets any of it: unset, a
 // read-only person is limited as a client is. Set, a field left out is ten times the client's.
 type Tester struct {
@@ -283,13 +283,14 @@ func (l Limits) validate() []error {
 
 // visit is what the guard learned of one HTTP request, for the calls it makes.
 type visit struct {
-	client string      // the limited client; "" for one that is not limited
-	tester string      // the person Options.Tester named, "" for none: limited as that person, not as the client
-	link   bool        // tester is a client address a proxy vouched for (TesterProxy), not a person
-	header http.Header // the response's, for the surfaces whose status comes from a call
-	key    string      // the Idempotency-Key
-	keyed  atomic.Bool // a call took the key
-	mu     sync.Mutex  // guards header
+	client string                   // the limited client; "" for one that is not limited
+	tester string                   // the person Options.Tester named, "" for none: limited as that person, not as the client
+	link   bool                     // tester is a client address a proxy vouched for (TesterProxy), not a person
+	header http.Header              // the response's, for the surfaces whose status comes from a call
+	key    string                   // the Idempotency-Key
+	keyed  atomic.Bool              // a call took the key
+	mu     sync.Mutex               // guards header
+	by     atomic.Pointer[Identity] // the value that decided the latest call (admittedBy)
 }
 
 type visitKey struct{}
@@ -301,6 +302,13 @@ func withVisit(ctx context.Context, v *visit) context.Context {
 func visitOf(ctx context.Context) *visit {
 	v, _ := ctx.Value(visitKey{}).(*visit)
 	return v
+}
+
+// decidedBy keeps the value that decides a call of the visit.
+func (v *visit) decidedBy(id *Identity) {
+	if v != nil {
+		v.by.Store(id)
+	}
 }
 
 // setHeader sets a response header where one call answers the request with its status:

@@ -87,8 +87,8 @@ func TestDispatchStateEvents(t *testing.T) {
 	release := make(chan struct{})
 	caller, _ := newCaller(t, acceptPeer{release: release}, 0)
 	dialed := make(chan struct{}) // the dial waits until the client has the first message
-	inner := caller.dispatch.Dial
-	caller.dispatch.Dial = func(ctx context.Context, p DispatchPeer) (grpc.ClientConnInterface, func() error, error) {
+	inner := caller.dispatch().Dial
+	caller.dispatch().Dial = func(ctx context.Context, p DispatchPeer) (grpc.ClientConnInterface, func() error, error) {
 		<-dialed
 		return inner(ctx, p)
 	}
@@ -175,7 +175,7 @@ func TestDispatchFailsAfterState(t *testing.T) {
 	}
 	t.Run("dial", func(t *testing.T) {
 		caller, _ := newCaller(t, acceptPeer{}, 0)
-		caller.dispatch.Dial = noRoute
+		caller.dispatch().Dial = noRoute
 		stream, err := dial(t, caller).Run(ctx, req)
 		if err != nil {
 			t.Fatal(err)
@@ -184,7 +184,7 @@ func TestDispatchFailsAfterState(t *testing.T) {
 	})
 	t.Run("sign in", func(t *testing.T) {
 		caller, _ := newCaller(t, acceptPeer{}, 0)
-		caller.dispatch.SignIn = func(context.Context, grpc.ClientConnInterface, string) (string, error) {
+		caller.dispatch().SignIn = func(context.Context, grpc.ClientConnInterface, string) (string, error) {
 			return "", status.Error(codes.PermissionDenied, "no")
 		}
 		stream, err := dial(t, caller).Run(ctx, req)

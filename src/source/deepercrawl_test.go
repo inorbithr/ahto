@@ -5,11 +5,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/protobuf/proto"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
@@ -18,6 +21,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/laketest"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -251,6 +255,110 @@ func TestBrowserAsksAgainForACutHistory(t *testing.T) {
 	for _, r := range routes(never, whole) {
 		if now := look(r, immutable); now != before[r] {
 			t.Errorf("%s of the repository that was never cut: %v, before %v", r, now, before[r])
+		}
+	}
+}
+
+// Sign-in can be turned on or off between the moment a request is let in and its answer. How long the answer is kept, and by
+// whom, goes by the sign-in that let it in: for a cut history and a whole one, for an answer and for a 304.
+func TestCacheOfACutHistoryFollowsTheSignInOfTheRequest(t *testing.T) {
+	t.Parallel()
+	duckdbtest.NeedArrow(t)
+	w, whole := gittest.Init(t), gittest.Init(t)
+	for i := range 4 {
+		gittest.Commit(t, w, "a.go", fmt.Sprintf("package a\n\nconst N = %d\n", i), fmt.Sprint("change ", i))
+	}
+	gittest.Commit(t, whole, "b.go", "package b\n", "one")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	cut, never := crawlDepth(t, s, w, 2), crawlDepth(t, s, whole, 0)
+	srv, _ := startWith(t, s, (*Server).StartReader)
+	on := protocol.Identity{Authorize: func(*protocol.Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil }}
+	session := []string{"Cookie", "Authorization", protocol.SessionHeader, protocol.PageHeader}
+	for _, c := range []struct {
+		name, repo, cache string
+		first, then       protocol.Identity
+		vary              []string
+	}{
+		{"cut, on then off", cut, "private, no-cache", on, protocol.Identity{}, session},
+		{"whole, on then off", never, "private, max-age=31536000, immutable", on, protocol.Identity{}, session},
+		{"cut, off then on", cut, "no-cache", protocol.Identity{}, on, nil},
+		{"whole, off then on", never, immutable, protocol.Identity{}, on, nil},
+	} {
+		for _, code := range []int{http.StatusOK, http.StatusNotModified} {
+			t.Run(fmt.Sprint(c.name, " ", code), func(t *testing.T) {
+				kept := protocol.NewRoutedSurface("kept", "/kept", func(*http.Request) (string, proto.Message, error) {
+					return "base.Ping", &basev1.PingRequest{}, nil
+				}, func(g *protocol.Gateway) http.Handler {
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						etag, cache := srv.etag(g, r, c.repo)
+						g.SwitchIdentity(r.Context(), c.then)
+						if code == http.StatusNotModified { // as restSurface and arrow answer one
+							cache(w.Header())
+							w.WriteHeader(code)
+							return
+						}
+						_, _ = (&cacheWriter{ResponseWriter: w, cache: cache, etag: etag}).Write([]byte("x"))
+					})
+				})
+				f := &fixtureServer{srv: srv, url: gatewayWith(t, protocol.Settings{}, protocol.Options{Version: "test", Surfaces: []protocol.Surface{kept}, Identity: c.first})}
+				resp, _ := f.get(t, "/kept")
+				if got := resp.Header.Get("Cache-Control"); resp.StatusCode != code || got != c.cache {
+					t.Errorf("%d, Cache-Control %q, want %d and %q", resp.StatusCode, got, code, c.cache)
+				}
+				for _, v := range session {
+					if slices.Contains(resp.Header.Values("Vary"), v) != slices.Contains(c.vary, v) {
+						t.Errorf("Vary %v, want of the session %v", resp.Header.Values("Vary"), c.vary)
+					}
+				}
+			})
+		}
+	}
+}
+
+// With sign-in on, what the real routes answer about a cut history and about a whole one is the caller's alone: private, and
+// varied by what carries the session. REST answers in full whatever ETag it is asked with, as the call decides who may
+// read; an Arrow route answers a 304 after the same decision.
+func TestRoutesKeepACutHistoryForTheCallerAlone(t *testing.T) {
+	t.Parallel()
+	duckdbtest.NeedArrow(t)
+	w, whole := gittest.Init(t), gittest.Init(t)
+	for i := range 4 {
+		gittest.Commit(t, w, "a.go", fmt.Sprintf("package a\n\nconst N = %d\n", i), fmt.Sprint("change ", i))
+	}
+	gittest.Commit(t, whole, "b.go", "package b\n", "one")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	cut, never := crawlDepth(t, s, w, 2), crawlDepth(t, s, whole, 0)
+	srv, local := startWith(t, s, (*Server).StartReader)
+	allow := func(*protocol.Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil }
+	f := &fixtureServer{srv: srv, url: gatewayWith(t, protocol.Settings{}, protocol.Options{
+		Version: "test", Local: []protocol.Local{local}, Surfaces: srv.Surfaces(), Identity: protocol.Identity{Authorize: allow}})}
+	for _, c := range []struct{ repo, dir, cache string }{
+		{cut, w, "private, no-cache"}, {never, whole, "private, max-age=31536000, immutable"},
+	} {
+		q := "commit=" + strings.TrimSpace(gittest.Git(t, c.dir, "rev-parse", "HEAD"))
+		for route, again := range map[string]int{
+			"/v1/source/history?repo=" + c.repo + "&" + q: http.StatusOK,
+			"/arrow/v1/" + c.repo + "/activity?" + q:      http.StatusNotModified,
+		} {
+			etag := ""
+			for _, want := range []int{http.StatusOK, again} {
+				resp, _ := f.get(t, route, "If-None-Match", etag)
+				if got := resp.Header.Get("Cache-Control"); resp.StatusCode != want || got != c.cache {
+					t.Errorf("%s with the ETag %q: %d, Cache-Control %q, want %d and %q", route, etag, resp.StatusCode, got, want, c.cache)
+				}
+				for _, v := range []string{"Cookie", "Authorization", protocol.SessionHeader, protocol.PageHeader} {
+					if !slices.Contains(resp.Header.Values("Vary"), v) {
+						t.Errorf("%s with the ETag %q: Vary %v lacks %s", route, etag, resp.Header.Values("Vary"), v)
+					}
+				}
+				if etag = resp.Header.Get("ETag"); etag == "" {
+					t.Errorf("%s: no ETag", route)
+				}
+			}
 		}
 	}
 }

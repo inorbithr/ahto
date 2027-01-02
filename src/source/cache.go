@@ -152,14 +152,14 @@ func fixedCommit(q url.Values) bool {
 //
 // So are those of a repository this state does not name: the call may find it by the commit (repoOf), or in a newer
 // state. Their name has the state's position, and without a state they have none. cache looks when the answer is
-// written, so at the state that answered or a later one.
+// written, so at the state that answered or a later one, and at the sign-in that let r in.
 func (s *Server) etag(g *protocol.Gateway, r *http.Request, repo string) (etag string, cache func(http.Header)) {
 	cache = func(h http.Header) {
 		if q := s.peek().known(repo); q != nil && !q.MayGrow() {
-			g.SetImmutable(h)
+			g.SetImmutable(r.Context(), h)
 			return
 		}
-		g.SetRevalidate(h)
+		g.SetRevalidate(r.Context(), h)
 	}
 	st := s.peek()
 	if st == nil || st.engine == nil { // no lake yet, one that cannot be read, or closing: the call says so

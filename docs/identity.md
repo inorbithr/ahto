@@ -246,6 +246,30 @@ revoked.** It signs in as the owner and carries every grant the owner has, with 
 back, revoke the credential as an admin: `POST /v1/identity/revoke` with the credential's id (the key
 id in hex; `GET /v1/identity/credentials` lists them), which signs out its sessions and stops it
 signing in.
+
+### Turn sign-in on with your own key
+
+`ahto identity first-key` turns sign-in on for a network that takes invites, with your key as the owner's, while the gateway
+runs. It is for an app that keeps your key, such as the terminal app, and runs where the gateway and its key are, as `add-key` does.
+
+```
+ahto identity first-key --begin
+# network, peer, fingerprint, state: none, nonce: <64 hex>, expires: <time>
+ahto identity first-key --finish --from <file>
+# key: <fingerprint>, state: on, sign_in_fingerprint, keys
+```
+
+The app signs six lines with one line feed between them and none at the end: `ahto/first-key/v1`, the network, the peer ID, the
+fingerprint, the nonce and the key id, both in lower-case hex. The key id and the forms of a signature are those of `add-key`, and
+so are the file's lines `key`, `signature`, `nonce` and `code`. The nonce lives five minutes and works once; a second `--begin`
+ends the one before. `--network` names the network when more than one takes invites.
+
+**From then on every call needs a session.** Run `ahto setup` again for the agents of that machine.
+
+When the start fails, the gateway goes on without sign-in and `--begin` says `waiting` with the key that is there. The same key
+may try again. When that key is gone, `--discard` sets the unfinished start aside, on disk under another name, and another key
+can begin. A network whose sign-in was ever on takes no first key: set `authority.member` to turn it on again.
+
 ### Locked out of the CLI
 
 Every `ahto` command that talks to a gateway on this machine (`ahto ui`, `ahto p2p status`,

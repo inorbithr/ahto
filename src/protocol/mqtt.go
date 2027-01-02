@@ -42,7 +42,7 @@ import (
 // will is dropped, and a connection takes over no session of another, whatever client id it names.
 //
 // MQTT carries no session of its own: a call carries the Caller of the upgrade request, kept
-// for the life of the connection, so Options.Authorize and the write token (the Ahto-Write
+// for the life of the connection, so Identity.Authorize and the write token (the Ahto-Write
 // header of the upgrade) apply as on REST. A publish on a connection with no such Caller is
 // dropped.
 
@@ -188,7 +188,10 @@ func (g *Gateway) testerNow(ctx context.Context) string {
 	if v.link {
 		return v.tester // the proxy vouched for the connection's address; nothing signed-in to ask again
 	}
-	return g.opts.Tester(CallerOf(ctx))
+	if f := g.identity().Tester; f != nil {
+		return f(CallerOf(ctx))
+	}
+	return ""
 }
 
 // mqttHook turns a publish to "rpc/<name>" into a call.

@@ -29,7 +29,7 @@ func TestAuthorityMemberWithoutCAWarns(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = nd.Close() }()
-		m, err := authorityMember(s, s.Networks[0], nd)
+		m, err := authorityMember(s, s.Networks[0], nd, nil)
 		if err != nil {
 			t.Fatalf("a member entry must start: %v", err)
 		}

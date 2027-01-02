@@ -842,8 +842,8 @@ func TestP2PServiceInviteAndJoin(t *testing.T) {
 	saved := filepath.Join(f.dir, "saved.yaml")
 	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
-	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
-	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg), nil))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath), nil))
 
 	inv, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme", TtlSeconds: 3600})
 	if err != nil || inv.GetInvite() == "" || inv.GetFingerprint() != f.fingerprint || inv.GetNeedsPsk() {
@@ -904,8 +904,8 @@ func TestP2PServicePSKJoinFlow(t *testing.T) {
 	saved := filepath.Join(f.dir, "saved.yaml")
 	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
-	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
-	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg), nil))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath), nil))
 	ctx := t.Context()
 
 	inv, err := admin.CreateInvite(ctx, &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
@@ -975,8 +975,8 @@ func TestP2PServiceAdmitWithoutPSK(t *testing.T) {
 	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "laptop")))
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, "saved.yaml"))
 	writeConfig(t, filepath.Join(f.dir, "saved.yaml"), "protocol:\n  listen: 127.0.0.1:18099\n")
-	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
-	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg), nil))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath), nil))
 	joined, err := node.JoinNetwork(t.Context(), &p2pv1.JoinNetworkRequest{Invite: f.invite, Fingerprint: f.fingerprint})
 	if err != nil || joined.GetGrantKey() != "" {
 		t.Fatalf("JoinNetwork: %v %v", joined, err)
@@ -1004,7 +1004,7 @@ func TestP2PServiceCreateNetwork(t *testing.T) {
 	saved := filepath.Join(dir, "saved.yaml")
 	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
-	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath), nil))
 
 	res, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "home"})
 	if err != nil || res.GetPeerId() == "" || res.GetNetwork() != "home" || !res.GetRestartRequired() {
@@ -1035,7 +1035,7 @@ func TestP2PServiceCreateNetworkCodesAndLock(t *testing.T) {
 	saved := filepath.Join(dir, "saved.yaml")
 	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
-	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath), nil))
 
 	// The key cannot be made (its path is a directory): INTERNAL, and nothing saved.
 	if err := os.MkdirAll(filepath.Join(dir, "p2p", "blocked.key"), 0o755); err != nil {
@@ -1085,14 +1085,14 @@ func TestP2PServiceSecondNetworkPicksListen(t *testing.T) {
 	saved := filepath.Join(dir, "saved.yaml")
 	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(dir, "admin-saved.yaml")) // another machine
-	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg), nil))
 	ctx := t.Context()
 	inv, err := admin.CreateInvite(ctx, &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
 	if err != nil || !inv.GetNeedsPsk() {
 		t.Fatalf("CreateInvite: %v %v", inv, err)
 	}
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
-	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath), nil))
 
 	for _, id := range []string{"home", "work"} {
 		if _, err := node.CreateNetwork(ctx, &p2pv1.CreateNetworkRequest{Network: id}); err != nil {
@@ -1147,8 +1147,8 @@ func TestP2PServiceSecondJoinPicksListen(t *testing.T) {
 	saved := filepath.Join(dir, "saved.yaml")
 	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
-	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
-	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg), nil))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath), nil))
 	ctx := t.Context()
 	read := func() map[string]p2p.Network {
 		b, _ := os.ReadFile(saved)
@@ -1226,8 +1226,8 @@ func TestP2PServicePSKJoinWithQUICListener(t *testing.T) {
 	saved := filepath.Join(dir, "saved.yaml")
 	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
-	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg)))
-	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	admin := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, f.adminCfg), nil))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath), nil))
 	inv, err := admin.CreateInvite(t.Context(), &p2pv1.CreateInviteRequest{Network: "acme", Bootstrap: []string{f.boot}})
 	if err != nil || !inv.GetNeedsPsk() {
 		t.Fatalf("CreateInvite: %v %v", inv, err)
@@ -1251,7 +1251,7 @@ func TestP2PServiceCreateNetworkReasons(t *testing.T) {
 	saved := filepath.Join(dir, "saved.yaml")
 	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
-	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath), nil))
 
 	_, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "bad", Listen: []string{"not-an-address"}})
 	if status.Code(err) != codes.FailedPrecondition || protocol.Reason(err) != ReasonSettingsInvalid || !strings.Contains(err.Error(), "listen") {

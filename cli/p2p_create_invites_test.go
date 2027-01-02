@@ -45,7 +45,7 @@ func inviteNode(t *testing.T, saved string) (node *p2p.Server, dir, savedPath st
 	savedPath = filepath.Join(dir, "saved.yaml")
 	writeConfig(t, savedPath, saved)
 	t.Setenv(EnvPrefix+"SETTINGS_FILE", savedPath)
-	return p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath))), dir, savedPath
+	return p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath), nil)), dir, savedPath
 }
 
 func caFiles(dir, id string) []string {

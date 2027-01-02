@@ -276,7 +276,7 @@ func TestWriteCallerSignedIn(t *testing.T) {
 	} {
 		// A loopback caller does not stand in for a missing admin when sign-in is on.
 		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(protocol.MDLoopback, "1"))
-		got, err := writeCaller(c.st, true, false)(ctx)
+		got, err := writeCaller(func() bool { return true }, c.st, true, false)(ctx)
 		if (err == nil) != c.ok || got != c.want || (!c.ok && status.Code(err) != codes.PermissionDenied) {
 			t.Errorf("%s: %q, %v", c.name, got, err)
 		}
@@ -293,7 +293,7 @@ func TestWriteCallerSignedIn(t *testing.T) {
 		{"loopback, allow_remote, no token", false, true, false},
 		{"allow_remote with the token", true, true, true},
 	} {
-		if _, err := writeCaller(nil, c.hasToken, c.remote)(loop); (err == nil) != c.ok {
+		if _, err := writeCaller((*signIn)(nil).on, nil, c.hasToken, c.remote)(loop); (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}

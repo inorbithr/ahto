@@ -26,7 +26,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/p2p/v1/p2p.proto.
  */
 export const file_ahto_p2p_v1_p2p: GenFile = /*@__PURE__*/
-  fileDesc("ChVhaHRvL3AycC92MS9wMnAucHJvdG8SC2FodG8ucDJwLnYxIhUKE0xpc3ROZXR3b3Jrc1JlcXVlc3QiPgoUTGlzdE5ldHdvcmtzUmVzcG9uc2USJgoIbmV0d29ya3MYASADKAsyFC5haHRvLnAycC52MS5OZXR3b3JrIqsCCgdOZXR3b3JrEgoKAmlkGAEgASgJEhEKCWFkbWlzc2lvbhgCIAEoCRIKCgJjYRgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCRIPCgdwZWVyX2lkGAUgASgJEgwKBG1vZGUYBiABKAkSFAoMcmVhY2hhYmlsaXR5GAcgASgJEg8KB21lbWJlcnMYCCABKA0SEQoJY29ubmVjdGVkGAkgASgNEiIKBnNoYXJlcxgKIAMoCzISLmFodG8ucDJwLnYxLlNoYXJlEhgKEHJlc3RhcnRfcmVxdWlyZWQYCyABKAgSEQoJaXNfbWVtYmVyGAwgASgIEhQKDGhvbGRzX2NhX2tleRgNIAEoCBIUCgdydW5uaW5nGA4gASgISACIAQFCCgoIX3J1bm5pbmciJQoFU2hhcmUSDAoEcmVwbxgBIAEoCRIOCgZhY2Nlc3MYAiABKAkiIQoOR2V0U2VsZlJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSK1AgoPR2V0U2VsZlJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDwoHcGVlcl9pZBgCIAEoCRIMCgRtb2RlGAMgASgJEg4KBmxpc3RlbhgEIAMoCRINCgVhZGRycxgFIAMoCRIUCgxyZWFjaGFiaWxpdHkYBiABKAkSDwoHcm91dGluZxgHIAEoDRIpCglib290c3RyYXAYCCADKAsyFi5haHRvLnAycC52MS5Cb290c3RyYXASEwoLbG9nX2VudHJpZXMYCSABKAQSFAoMcHJpdmF0ZV9vbmx5GAogASgIEhEKCWlzX21lbWJlchgLIAEoCBIUCgxob2xkc19jYV9rZXkYDCABKAgSFwoPcmVsYXlfYWRkcmVzc2VzGA0gAygJEhQKDHJlbGF5X2NsaWVudBgOIAEoCCI+CglCb290c3RyYXASDwoHcGVlcl9pZBgBIAEoCRIRCgljb25uZWN0ZWQYAiABKAgSDQoFYWRkcnMYAyADKAkiIwoQTGlzdFBlZXJzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIjUKEUxpc3RQZWVyc1Jlc3BvbnNlEiAKBXBlZXJzGAEgAygLMhEuYWh0by5wMnAudjEuUGVlciJbCgRQZWVyEg8KB3BlZXJfaWQYASABKAkSDAoEbmFtZRgCIAEoCRINCgVhZGRycxgDIAMoCRIRCglkaXJlY3Rpb24YBCABKAkSEgoKbGF0ZW5jeV9tcxgFIAEoDSIkChFXYXRjaFBlZXJzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIjYKEldhdGNoUGVlcnNSZXNwb25zZRIgCgVwZWVycxgBIAMoCzIRLmFodG8ucDJwLnYxLlBlZXIiJQoSTGlzdE1lbWJlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiOwoTTGlzdE1lbWJlcnNSZXNwb25zZRIkCgdtZW1iZXJzGAEgAygLMhMuYWh0by5wMnAudjEuTWVtYmVyIuEBCgZNZW1iZXISDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXJvbGVzGAMgAygJEisKB2V4cGlyZXMYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB3Jldm9rZWQYBSABKAgSDAoEbGl2ZRgGIAEoCBIRCgljb25uZWN0ZWQYByABKAgSGwoTbm9fZGlhbGFibGVfYWRkcmVzcxgIIAEoCBItCglsYXN0X3NlZW4YCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIl4KEkdldE1lbWJlckF0UmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSJgoCYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIo0BChNHZXRNZW1iZXJBdFJlc3BvbnNlEg0KBWZvdW5kGAEgASgIEgwKBGxpdmUYAiABKAgSDwoHcmV2b2tlZBgDIAEoCBIMCgRuYW1lGAQgASgJEg0KBXJvbGVzGAUgAygJEisKB2V4cGlyZXMYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIk4KE0NyZWF0ZUludml0ZVJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRITCgt0dGxfc2Vjb25kcxgCIAEoAxIRCglib290c3RyYXAYAyADKAkiqwEKFENyZWF0ZUludml0ZVJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDgoGaW52aXRlGAIgASgJEhMKC2ZpbmdlcnByaW50GAMgASgJEisKB2V4cGlyZXMYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCW5lZWRzX3BzaxgGIAEoCBIRCglob3N0X29ubHkYByABKAhKBAgEEAVSBGNvZGUibAoSSm9pbk5ldHdvcmtSZXF1ZXN0Eg4KBmludml0ZRgBIAEoCRITCgtmaW5nZXJwcmludBgCIAEoCRIOCgZsaXN0ZW4YBCADKAkSFQoNbW92ZV9hbm5vdW5jZRgFIAEoCEoECAMQBFIEY29kZSLPAQoTSm9pbk5ldHdvcmtSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEhMKC2ZpbmdlcnByaW50GAIgASgJEg8KB3BlZXJfaWQYAyABKAkSEQoJaW52aXRlX2lkGAQgASgJEhAKCHNldHRpbmdzGAUgASgJEhgKEHJlc3RhcnRfcmVxdWlyZWQYBiABKAgSEQoJZ3JhbnRfa2V5GAcgASgJEhkKEW1vdmVkX2Fubm91bmNlX3RvGAggASgJEhQKDGFsc29fc3RhcnRlZBgJIAMoCSKBAQoUQ3JlYXRlTmV0d29ya1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIOCgZsaXN0ZW4YAiADKAkSFQoNdGFrZXNfaW52aXRlcxgDIAEoCBIVCg1tb3ZlX2Fubm91bmNlGAQgASgIEhoKEmlkZW50aXR5X2F1dGhvcml0eRgFIAEoCCKBAgoVQ3JlYXRlTmV0d29ya1Jlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDwoHcGVlcl9pZBgCIAEoCRIQCghzZXR0aW5ncxgDIAEoCRIYChByZXN0YXJ0X3JlcXVpcmVkGAQgASgIEhUKDXRha2VzX2ludml0ZXMYBSABKAgSEwoLZmluZ2VycHJpbnQYBiABKAkSGQoRbW92ZWRfYW5ub3VuY2VfdG8YByABKAkSGgoSaWRlbnRpdHlfYXV0aG9yaXR5GAggASgIEiEKGWlkZW50aXR5X2F1dGhvcml0eV9yZWFzb24YCSABKAkSFAoMYWxzb19zdGFydGVkGAogAygJItYBChJBZG1pdE1lbWJlclJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDQoFcm9sZXMYBCADKAkSEQoJaW52aXRlX2lkGAUgASgJEisKB2V4cGlyZXMYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCWdyYW50X2tleRgHIAEoCRIZChFncmFudF90dGxfc2Vjb25kcxgIIAEoAxITCgtzaWduaW5nX2tleRgJIAEoCSLfAQoTQWRtaXRNZW1iZXJSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSEwoLZW50cnlfaW5kZXgYAyABKAMSDQoFcm9sZXMYBCADKAkSKwoHZXhwaXJlcxgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLbG9nX2VudHJpZXMYBiABKAMSDQoFZ3JhbnQYByABKAkSMQoNZ3JhbnRfZXhwaXJlcxgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiMAoRUHVibGlzaExvZ1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIKCgJ0bxgCIAMoCSJ5ChJQdWJsaXNoTG9nUmVzcG9uc2USKwoHdGFyZ2V0cxgBIAMoCzIaLmFodG8ucDJwLnYxLlB1Ymxpc2hUYXJnZXQSEwoLbG9nX2VudHJpZXMYAiABKAMSDAoEaGVhZBgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCSI7Cg1QdWJsaXNoVGFyZ2V0Eg8KB3BlZXJfaWQYASABKAkSCgoCb2sYAiABKAgSDQoFZXJyb3IYAyABKAkiIgoRRmluaXNoSm9pblJlcXVlc3QSDQoFZ3JhbnQYASABKAkiUQoSRmluaXNoSm9pblJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSEAoIcHNrX2ZpbGUYAiABKAkSGAoQcmVzdGFydF9yZXF1aXJlZBgDIAEoCCJmChNSZXZva2VJbnZpdGVSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEQoJaW52aXRlX2lkGAIgASgJEisKB2V4cGlyZXMYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIloKFFJldm9rZUludml0ZVJlc3BvbnNlEhcKD3BlbmRpbmdfZHJvcHBlZBgBIAEoDRIpCgV1bnRpbBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAibgoTTGVhdmVOZXR3b3JrUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEhcKD2NvbmZpcm1fcGVlcl9pZBgCIAEoCRINCgVmb3JjZRgDIAEoCBIeChZjb25maXJtX2NhX2ZpbmdlcnByaW50GAQgASgJIlgKFExlYXZlTmV0d29ya1Jlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSFQoNZmlsZXNfcmVtb3ZlZBgCIAEoDRIYChByZXN0YXJ0X3JlcXVpcmVkGAMgASgIIkoKGlNldE5ldHdvcmtCb290c3RyYXBSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSCwoDYWRkGAIgAygJEg4KBnJlbW92ZRgDIAMoCSJtChtTZXROZXR3b3JrQm9vdHN0cmFwUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIRCglib290c3RyYXAYAiADKAkSEAoIc2V0dGluZ3MYAyABKAkSGAoQcmVzdGFydF9yZXF1aXJlZBgEIAEoCCKDAgoLSm9pblJlcXVlc3QSDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEiwKC2RldmljZV9raW5kGAMgASgOMhcuYWh0by5wMnAudjEuRGV2aWNlS2luZBIRCglpbnZpdGVfaWQYBCABKAkSFAoMY29tcGFyZV9jb2RlGAUgASgJEiwKCHJlY2VpdmVkGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIrCgdleHBpcmVzGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtzaWduaW5nX2tleRgIIAEoCRIOCgZrZXlfaWQYCSABKAkicgoTQW5ub3VuY2VKb2luUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg4KBmludml0ZRgCIAEoCRIMCgRuYW1lGAMgASgJEiwKC2RldmljZV9raW5kGAQgASgOMhcuYWh0by5wMnAudjEuRGV2aWNlS2luZCJDChRBbm5vdW5jZUpvaW5SZXNwb25zZRIUCgxjb21wYXJlX2NvZGUYASABKAkSFQoNYWRtaW5fcGVlcl9pZBgCIAEoCSInChRHZXRKb2luU3RhdHVzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIscBChVHZXRKb2luU3RhdHVzUmVzcG9uc2USJQoFc3RhdGUYASABKA4yFi5haHRvLnAycC52MS5Kb2luU3RhdGUSFAoMY29tcGFyZV9jb2RlGAIgASgJEhUKDWFkbWluX3BlZXJfaWQYAyABKAkSLQoJYW5ub3VuY2VkGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIrCgdjaGVja2VkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIqChdMaXN0Sm9pblJlcXVlc3RzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIkYKGExpc3RKb2luUmVxdWVzdHNSZXNwb25zZRIqCghyZXF1ZXN0cxgBIAMoCzIYLmFodG8ucDJwLnYxLkpvaW5SZXF1ZXN0IisKGFdhdGNoSm9pblJlcXVlc3RzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIj0KGURlY2xpbmVKb2luUmVxdWVzdFJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJIkIKGkRlY2xpbmVKb2luUmVxdWVzdFJlc3BvbnNlEg8KB3BlZXJfaWQYASABKAkSEwoLZW50cnlfaW5kZXgYAiABKAMiNwoTUmV2b2tlTWVtYmVyUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkiPAoUUmV2b2tlTWVtYmVyUmVzcG9uc2USDwoHcGVlcl9pZBgBIAEoCRITCgtlbnRyeV9pbmRleBgCIAEoAyJHChlXYXRjaEpvaW5SZXF1ZXN0c1Jlc3BvbnNlEioKCHJlcXVlc3RzGAEgAygLMhguYWh0by5wMnAudjEuSm9pblJlcXVlc3QqogEKCkRldmljZUtpbmQSGwoXREVWSUNFX0tJTkRfVU5TUEVDSUZJRUQQABIVChFERVZJQ0VfS0lORF9QSE9ORRABEhYKEkRFVklDRV9LSU5EX1RBQkxFVBACEhYKEkRFVklDRV9LSU5EX0xBUFRPUBADEhYKEkRFVklDRV9LSU5EX1NFUlZFUhAEEhgKFERFVklDRV9LSU5EX0NPTVBVVEVSEAUqiQEKCUpvaW5TdGF0ZRIaChZKT0lOX1NUQVRFX1VOU1BFQ0lGSUVEEAASFgoSSk9JTl9TVEFURV9QRU5ESU5HEAESFwoTSk9JTl9TVEFURV9BRE1JVFRFRBACEhcKE0pPSU5fU1RBVEVfREVDTElORUQQAxIWChJKT0lOX1NUQVRFX0VYUElSRUQQBDLFFwoKUDJQU2VydmljZRJ3Cg1DcmVhdGVOZXR3b3JrEiEuYWh0by5wMnAudjEuQ3JlYXRlTmV0d29ya1JlcXVlc3QaIi5haHRvLnAycC52MS5DcmVhdGVOZXR3b3JrUmVzcG9uc2UiH8jzGAeC0+STAhU6ASoiEC92MS9wMnAvbmV0d29ya3MSjAEKDENyZWF0ZUludml0ZRIgLmFodG8ucDJwLnYxLkNyZWF0ZUludml0ZVJlcXVlc3QaIS5haHRvLnAycC52MS5DcmVhdGVJbnZpdGVSZXNwb25zZSI3wvMYAiAByPMYB4LT5JMCJzoBKiIiL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vaW52aXRlcxJ8CgtKb2luTmV0d29yaxIfLmFodG8ucDJwLnYxLkpvaW5OZXR3b3JrUmVxdWVzdBogLmFodG8ucDJwLnYxLkpvaW5OZXR3b3JrUmVzcG9uc2UiKsLzGAIgAcjzGAeC0+STAho6ASoiFS92MS9wMnAvbmV0d29ya3M6am9pbhKSAQoMQW5ub3VuY2VKb2luEiAuYWh0by5wMnAudjEuQW5ub3VuY2VKb2luUmVxdWVzdBohLmFodG8ucDJwLnYxLkFubm91bmNlSm9pblJlc3BvbnNlIj3C8xgCIAHI8xgHgtPkkwItOgEqIigvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9qb2luOmFubm91bmNlEo0BCg1HZXRKb2luU3RhdHVzEiEuYWh0by5wMnAudjEuR2V0Sm9pblN0YXR1c1JlcXVlc3QaIi5haHRvLnAycC52MS5HZXRKb2luU3RhdHVzUmVzcG9uc2UiNZACAcjzGAeC0+STAigSJi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2pvaW4tc3RhdHVzEokBCgtBZG1pdE1lbWJlchIfLmFodG8ucDJwLnYxLkFkbWl0TWVtYmVyUmVxdWVzdBogLmFodG8ucDJwLnYxLkFkbWl0TWVtYmVyUmVzcG9uc2UiN8LzGAIgAcjzGAeC0+STAic6ASoiIi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L21lbWJlcnMShAEKClB1Ymxpc2hMb2cSHi5haHRvLnAycC52MS5QdWJsaXNoTG9nUmVxdWVzdBofLmFodG8ucDJwLnYxLlB1Ymxpc2hMb2dSZXNwb25zZSI1yPMYB4LT5JMCKzoBKiImL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbG9nOnB1Ymxpc2gSgAEKCkZpbmlzaEpvaW4SHi5haHRvLnAycC52MS5GaW5pc2hKb2luUmVxdWVzdBofLmFodG8ucDJwLnYxLkZpbmlzaEpvaW5SZXNwb25zZSIxwvMYAiAByPMYB4LT5JMCIToBKiIcL3YxL3AycC9uZXR3b3JrczpmaW5pc2gtam9pbhKhAQoMUmV2b2tlSW52aXRlEiAuYWh0by5wMnAudjEuUmV2b2tlSW52aXRlUmVxdWVzdBohLmFodG8ucDJwLnYxLlJldm9rZUludml0ZVJlc3BvbnNlIkzC8xgEEAEYAcjzGAeC0+STAjo6ASoiNS92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2ludml0ZXMve2ludml0ZV9pZH06cmV2b2tlEooBCgxMZWF2ZU5ldHdvcmsSIC5haHRvLnAycC52MS5MZWF2ZU5ldHdvcmtSZXF1ZXN0GiEuYWh0by5wMnAudjEuTGVhdmVOZXR3b3JrUmVzcG9uc2UiNcLzGAIQAcjzGAeC0+STAiU6ASoiIC92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9OmxlYXZlEp0BChNTZXROZXR3b3JrQm9vdHN0cmFwEicuYWh0by5wMnAudjEuU2V0TmV0d29ya0Jvb3RzdHJhcFJlcXVlc3QaKC5haHRvLnAycC52MS5TZXROZXR3b3JrQm9vdHN0cmFwUmVzcG9uc2UiM8jzGAeC0+STAik6ASoiJC92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2Jvb3RzdHJhcBJ0CgxMaXN0TmV0d29ya3MSIC5haHRvLnAycC52MS5MaXN0TmV0d29ya3NSZXF1ZXN0GiEuYWh0by5wMnAudjEuTGlzdE5ldHdvcmtzUmVzcG9uc2UiH5ACAcjzGAiC0+STAhISEC92MS9wMnAvbmV0d29ya3MSdAoHR2V0U2VsZhIbLmFodG8ucDJwLnYxLkdldFNlbGZSZXF1ZXN0GhwuYWh0by5wMnAudjEuR2V0U2VsZlJlc3BvbnNlIi6QAgHI8xgIgtPkkwIhEh8vdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9zZWxmEnsKCUxpc3RQZWVycxIdLmFodG8ucDJwLnYxLkxpc3RQZWVyc1JlcXVlc3QaHi5haHRvLnAycC52MS5MaXN0UGVlcnNSZXNwb25zZSIvkAIByPMYCILT5JMCIhIgL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vcGVlcnMShwEKCldhdGNoUGVlcnMSHi5haHRvLnAycC52MS5XYXRjaFBlZXJzUmVxdWVzdBofLmFodG8ucDJwLnYxLldhdGNoUGVlcnNSZXNwb25zZSI2yPMYB9DzGAGC0+STAigSJi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3BlZXJzL3dhdGNoMAESmAEKEExpc3RKb2luUmVxdWVzdHMSJC5haHRvLnAycC52MS5MaXN0Sm9pblJlcXVlc3RzUmVxdWVzdBolLmFodG8ucDJwLnYxLkxpc3RKb2luUmVxdWVzdHNSZXNwb25zZSI3kAIByPMYB4LT5JMCKhIoL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vam9pbi1yZXF1ZXN0cxKkAQoRV2F0Y2hKb2luUmVxdWVzdHMSJS5haHRvLnAycC52MS5XYXRjaEpvaW5SZXF1ZXN0c1JlcXVlc3QaJi5haHRvLnAycC52MS5XYXRjaEpvaW5SZXF1ZXN0c1Jlc3BvbnNlIj7I8xgH0PMYAYLT5JMCMBIuL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vam9pbi1yZXF1ZXN0cy93YXRjaDABErYBChJEZWNsaW5lSm9pblJlcXVlc3QSJi5haHRvLnAycC52MS5EZWNsaW5lSm9pblJlcXVlc3RSZXF1ZXN0GicuYWh0by5wMnAudjEuRGVjbGluZUpvaW5SZXF1ZXN0UmVzcG9uc2UiT8LzGAIQAcjzGAeC0+STAj86ASoiOi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2pvaW4tcmVxdWVzdHMve3BlZXJfaWR9OmRlY2xpbmUSnQEKDFJldm9rZU1lbWJlchIgLmFodG8ucDJwLnYxLlJldm9rZU1lbWJlclJlcXVlc3QaIS5haHRvLnAycC52MS5SZXZva2VNZW1iZXJSZXNwb25zZSJIwvMYAhAByPMYB4LT5JMCODoBKiIzL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbWVtYmVycy97cGVlcl9pZH06cmV2b2tlEoMBCgtMaXN0TWVtYmVycxIfLmFodG8ucDJwLnYxLkxpc3RNZW1iZXJzUmVxdWVzdBogLmFodG8ucDJwLnYxLkxpc3RNZW1iZXJzUmVzcG9uc2UiMZACAcjzGAiC0+STAiQSIi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L21lbWJlcnMSkAEKC0dldE1lbWJlckF0Eh8uYWh0by5wMnAudjEuR2V0TWVtYmVyQXRSZXF1ZXN0GiAuYWh0by5wMnAudjEuR2V0TWVtYmVyQXRSZXNwb25zZSI+kAIByPMYB4LT5JMCMRIvL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbWVtYmVycy97cGVlcl9pZH0vYXRCNFoyZ2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9wMnAvdjE7cDJwdjFiBnByb3RvMw", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChVhaHRvL3AycC92MS9wMnAucHJvdG8SC2FodG8ucDJwLnYxIhUKE0xpc3ROZXR3b3Jrc1JlcXVlc3QiPgoUTGlzdE5ldHdvcmtzUmVzcG9uc2USJgoIbmV0d29ya3MYASADKAsyFC5haHRvLnAycC52MS5OZXR3b3JrIqsCCgdOZXR3b3JrEgoKAmlkGAEgASgJEhEKCWFkbWlzc2lvbhgCIAEoCRIKCgJjYRgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCRIPCgdwZWVyX2lkGAUgASgJEgwKBG1vZGUYBiABKAkSFAoMcmVhY2hhYmlsaXR5GAcgASgJEg8KB21lbWJlcnMYCCABKA0SEQoJY29ubmVjdGVkGAkgASgNEiIKBnNoYXJlcxgKIAMoCzISLmFodG8ucDJwLnYxLlNoYXJlEhgKEHJlc3RhcnRfcmVxdWlyZWQYCyABKAgSEQoJaXNfbWVtYmVyGAwgASgIEhQKDGhvbGRzX2NhX2tleRgNIAEoCBIUCgdydW5uaW5nGA4gASgISACIAQFCCgoIX3J1bm5pbmciJQoFU2hhcmUSDAoEcmVwbxgBIAEoCRIOCgZhY2Nlc3MYAiABKAkiIQoOR2V0U2VsZlJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSK1AgoPR2V0U2VsZlJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDwoHcGVlcl9pZBgCIAEoCRIMCgRtb2RlGAMgASgJEg4KBmxpc3RlbhgEIAMoCRINCgVhZGRycxgFIAMoCRIUCgxyZWFjaGFiaWxpdHkYBiABKAkSDwoHcm91dGluZxgHIAEoDRIpCglib290c3RyYXAYCCADKAsyFi5haHRvLnAycC52MS5Cb290c3RyYXASEwoLbG9nX2VudHJpZXMYCSABKAQSFAoMcHJpdmF0ZV9vbmx5GAogASgIEhEKCWlzX21lbWJlchgLIAEoCBIUCgxob2xkc19jYV9rZXkYDCABKAgSFwoPcmVsYXlfYWRkcmVzc2VzGA0gAygJEhQKDHJlbGF5X2NsaWVudBgOIAEoCCI+CglCb290c3RyYXASDwoHcGVlcl9pZBgBIAEoCRIRCgljb25uZWN0ZWQYAiABKAgSDQoFYWRkcnMYAyADKAkiIwoQTGlzdFBlZXJzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIjUKEUxpc3RQZWVyc1Jlc3BvbnNlEiAKBXBlZXJzGAEgAygLMhEuYWh0by5wMnAudjEuUGVlciJbCgRQZWVyEg8KB3BlZXJfaWQYASABKAkSDAoEbmFtZRgCIAEoCRINCgVhZGRycxgDIAMoCRIRCglkaXJlY3Rpb24YBCABKAkSEgoKbGF0ZW5jeV9tcxgFIAEoDSIkChFXYXRjaFBlZXJzUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIjYKEldhdGNoUGVlcnNSZXNwb25zZRIgCgVwZWVycxgBIAMoCzIRLmFodG8ucDJwLnYxLlBlZXIiJQoSTGlzdE1lbWJlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiOwoTTGlzdE1lbWJlcnNSZXNwb25zZRIkCgdtZW1iZXJzGAEgAygLMhMuYWh0by5wMnAudjEuTWVtYmVyIuEBCgZNZW1iZXISDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBXJvbGVzGAMgAygJEisKB2V4cGlyZXMYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB3Jldm9rZWQYBSABKAgSDAoEbGl2ZRgGIAEoCBIRCgljb25uZWN0ZWQYByABKAgSGwoTbm9fZGlhbGFibGVfYWRkcmVzcxgIIAEoCBItCglsYXN0X3NlZW4YCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIl4KEkdldE1lbWJlckF0UmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSJgoCYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIo0BChNHZXRNZW1iZXJBdFJlc3BvbnNlEg0KBWZvdW5kGAEgASgIEgwKBGxpdmUYAiABKAgSDwoHcmV2b2tlZBgDIAEoCBIMCgRuYW1lGAQgASgJEg0KBXJvbGVzGAUgAygJEisKB2V4cGlyZXMYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIk4KE0NyZWF0ZUludml0ZVJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRITCgt0dGxfc2Vjb25kcxgCIAEoAxIRCglib290c3RyYXAYAyADKAkiqwEKFENyZWF0ZUludml0ZVJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDgoGaW52aXRlGAIgASgJEhMKC2ZpbmdlcnByaW50GAMgASgJEisKB2V4cGlyZXMYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCW5lZWRzX3BzaxgGIAEoCBIRCglob3N0X29ubHkYByABKAhKBAgEEAVSBGNvZGUibAoSSm9pbk5ldHdvcmtSZXF1ZXN0Eg4KBmludml0ZRgBIAEoCRITCgtmaW5nZXJwcmludBgCIAEoCRIOCgZsaXN0ZW4YBCADKAkSFQoNbW92ZV9hbm5vdW5jZRgFIAEoCEoECAMQBFIEY29kZSLPAQoTSm9pbk5ldHdvcmtSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEhMKC2ZpbmdlcnByaW50GAIgASgJEg8KB3BlZXJfaWQYAyABKAkSEQoJaW52aXRlX2lkGAQgASgJEhAKCHNldHRpbmdzGAUgASgJEhgKEHJlc3RhcnRfcmVxdWlyZWQYBiABKAgSEQoJZ3JhbnRfa2V5GAcgASgJEhkKEW1vdmVkX2Fubm91bmNlX3RvGAggASgJEhQKDGFsc29fc3RhcnRlZBgJIAMoCSInChRCZWdpbkZpcnN0S2V5UmVxdWVzdBIPCgduZXR3b3JrGAEgASgJIt8BChVCZWdpbkZpcnN0S2V5UmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEhMKC2ZpbmdlcnByaW50GAMgASgJEikKBXN0YXRlGAQgASgOMhouYWh0by5wMnAudjEuRmlyc3RLZXlTdGF0ZRINCgVub25jZRgFIAEoDBIuCgpleHBpcmVzX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIMCgRrZXlzGAcgAygMEhcKD2ZvdW5kaW5nX3NoYTI1NhgIIAEoCSI/ChZEaXNjYXJkRmlyc3RLZXlSZXF1ZXN0Eg0KBW5vbmNlGAEgASgMEhYKDm5vZGVfc2lnbmF0dXJlGAIgASgMIiwKF0Rpc2NhcmRGaXJzdEtleVJlc3BvbnNlEhEKCXNldF9hc2lkZRgBIAEoCSJeChVGaW5pc2hGaXJzdEtleVJlcXVlc3QSDQoFbm9uY2UYASABKAwSCwoDa2V5GAIgASgMEhEKCXNpZ25hdHVyZRgDIAEoDBIWCg5ub2RlX3NpZ25hdHVyZRgEIAEoDCJUChZGaW5pc2hGaXJzdEtleVJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSGwoTc2lnbl9pbl9maW5nZXJwcmludBgCIAEoCRIMCgRrZXlzGAMgAygMIoEBChRDcmVhdGVOZXR3b3JrUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg4KBmxpc3RlbhgCIAMoCRIVCg10YWtlc19pbnZpdGVzGAMgASgIEhUKDW1vdmVfYW5ub3VuY2UYBCABKAgSGgoSaWRlbnRpdHlfYXV0aG9yaXR5GAUgASgIIoECChVDcmVhdGVOZXR3b3JrUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEhAKCHNldHRpbmdzGAMgASgJEhgKEHJlc3RhcnRfcmVxdWlyZWQYBCABKAgSFQoNdGFrZXNfaW52aXRlcxgFIAEoCBITCgtmaW5nZXJwcmludBgGIAEoCRIZChFtb3ZlZF9hbm5vdW5jZV90bxgHIAEoCRIaChJpZGVudGl0eV9hdXRob3JpdHkYCCABKAgSIQoZaWRlbnRpdHlfYXV0aG9yaXR5X3JlYXNvbhgJIAEoCRIUCgxhbHNvX3N0YXJ0ZWQYCiADKAki1gEKEkFkbWl0TWVtYmVyUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRINCgVyb2xlcxgEIAMoCRIRCglpbnZpdGVfaWQYBSABKAkSKwoHZXhwaXJlcxgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJZ3JhbnRfa2V5GAcgASgJEhkKEWdyYW50X3R0bF9zZWNvbmRzGAggASgDEhMKC3NpZ25pbmdfa2V5GAkgASgJIt8BChNBZG1pdE1lbWJlclJlc3BvbnNlEg8KB25ldHdvcmsYASABKAkSDwoHcGVlcl9pZBgCIAEoCRITCgtlbnRyeV9pbmRleBgDIAEoAxINCgVyb2xlcxgEIAMoCRIrCgdleHBpcmVzGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtsb2dfZW50cmllcxgGIAEoAxINCgVncmFudBgHIAEoCRIxCg1ncmFudF9leHBpcmVzGAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIwChFQdWJsaXNoTG9nUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEgoKAnRvGAIgAygJInkKElB1Ymxpc2hMb2dSZXNwb25zZRIrCgd0YXJnZXRzGAEgAygLMhouYWh0by5wMnAudjEuUHVibGlzaFRhcmdldBITCgtsb2dfZW50cmllcxgCIAEoAxIMCgRoZWFkGAMgASgJEhMKC2ZpbmdlcnByaW50GAQgASgJIjsKDVB1Ymxpc2hUYXJnZXQSDwoHcGVlcl9pZBgBIAEoCRIKCgJvaxgCIAEoCBINCgVlcnJvchgDIAEoCSIiChFGaW5pc2hKb2luUmVxdWVzdBINCgVncmFudBgBIAEoCSJRChJGaW5pc2hKb2luUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIQCghwc2tfZmlsZRgCIAEoCRIYChByZXN0YXJ0X3JlcXVpcmVkGAMgASgIImYKE1Jldm9rZUludml0ZVJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIRCglpbnZpdGVfaWQYAiABKAkSKwoHZXhwaXJlcxgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiWgoUUmV2b2tlSW52aXRlUmVzcG9uc2USFwoPcGVuZGluZ19kcm9wcGVkGAEgASgNEikKBXVudGlsGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJuChNMZWF2ZU5ldHdvcmtSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSFwoPY29uZmlybV9wZWVyX2lkGAIgASgJEg0KBWZvcmNlGAMgASgIEh4KFmNvbmZpcm1fY2FfZmluZ2VycHJpbnQYBCABKAkiWAoUTGVhdmVOZXR3b3JrUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIVCg1maWxlc19yZW1vdmVkGAIgASgNEhgKEHJlc3RhcnRfcmVxdWlyZWQYAyABKAgiSgoaU2V0TmV0d29ya0Jvb3RzdHJhcFJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRILCgNhZGQYAiADKAkSDgoGcmVtb3ZlGAMgAygJIm0KG1NldE5ldHdvcmtCb290c3RyYXBSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEhEKCWJvb3RzdHJhcBgCIAMoCRIQCghzZXR0aW5ncxgDIAEoCRIYChByZXN0YXJ0X3JlcXVpcmVkGAQgASgIIoMCCgtKb2luUmVxdWVzdBIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSLAoLZGV2aWNlX2tpbmQYAyABKA4yFy5haHRvLnAycC52MS5EZXZpY2VLaW5kEhEKCWludml0ZV9pZBgEIAEoCRIUCgxjb21wYXJlX2NvZGUYBSABKAkSLAoIcmVjZWl2ZWQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEisKB2V4cGlyZXMYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC3NpZ25pbmdfa2V5GAggASgJEg4KBmtleV9pZBgJIAEoCSJyChNBbm5vdW5jZUpvaW5SZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSDgoGaW52aXRlGAIgASgJEgwKBG5hbWUYAyABKAkSLAoLZGV2aWNlX2tpbmQYBCABKA4yFy5haHRvLnAycC52MS5EZXZpY2VLaW5kIkMKFEFubm91bmNlSm9pblJlc3BvbnNlEhQKDGNvbXBhcmVfY29kZRgBIAEoCRIVCg1hZG1pbl9wZWVyX2lkGAIgASgJIicKFEdldEpvaW5TdGF0dXNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkixwEKFUdldEpvaW5TdGF0dXNSZXNwb25zZRIlCgVzdGF0ZRgBIAEoDjIWLmFodG8ucDJwLnYxLkpvaW5TdGF0ZRIUCgxjb21wYXJlX2NvZGUYAiABKAkSFQoNYWRtaW5fcGVlcl9pZBgDIAEoCRItCglhbm5vdW5jZWQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEisKB2NoZWNrZWQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIioKF0xpc3RKb2luUmVxdWVzdHNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiRgoYTGlzdEpvaW5SZXF1ZXN0c1Jlc3BvbnNlEioKCHJlcXVlc3RzGAEgAygLMhguYWh0by5wMnAudjEuSm9pblJlcXVlc3QiKwoYV2F0Y2hKb2luUmVxdWVzdHNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiPQoZRGVjbGluZUpvaW5SZXF1ZXN0UmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkiQgoaRGVjbGluZUpvaW5SZXF1ZXN0UmVzcG9uc2USDwoHcGVlcl9pZBgBIAEoCRITCgtlbnRyeV9pbmRleBgCIAEoAyI3ChNSZXZva2VNZW1iZXJSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSDwoHcGVlcl9pZBgCIAEoCSI8ChRSZXZva2VNZW1iZXJSZXNwb25zZRIPCgdwZWVyX2lkGAEgASgJEhMKC2VudHJ5X2luZGV4GAIgASgDIkcKGVdhdGNoSm9pblJlcXVlc3RzUmVzcG9uc2USKgoIcmVxdWVzdHMYASADKAsyGC5haHRvLnAycC52MS5Kb2luUmVxdWVzdCp/Cg1GaXJzdEtleVN0YXRlEh8KG0ZJUlNUX0tFWV9TVEFURV9VTlNQRUNJRklFRBAAEhgKFEZJUlNUX0tFWV9TVEFURV9OT05FEAESGwoXRklSU1RfS0VZX1NUQVRFX1dBSVRJTkcQAhIWChJGSVJTVF9LRVlfU1RBVEVfT04QAyqiAQoKRGV2aWNlS2luZBIbChdERVZJQ0VfS0lORF9VTlNQRUNJRklFRBAAEhUKEURFVklDRV9LSU5EX1BIT05FEAESFgoSREVWSUNFX0tJTkRfVEFCTEVUEAISFgoSREVWSUNFX0tJTkRfTEFQVE9QEAMSFgoSREVWSUNFX0tJTkRfU0VSVkVSEAQSGAoUREVWSUNFX0tJTkRfQ09NUFVURVIQBSqJAQoJSm9pblN0YXRlEhoKFkpPSU5fU1RBVEVfVU5TUEVDSUZJRUQQABIWChJKT0lOX1NUQVRFX1BFTkRJTkcQARIXChNKT0lOX1NUQVRFX0FETUlUVEVEEAISFwoTSk9JTl9TVEFURV9ERUNMSU5FRBADEhYKEkpPSU5fU1RBVEVfRVhQSVJFRBAEMuYaCgpQMlBTZXJ2aWNlEncKDUNyZWF0ZU5ldHdvcmsSIS5haHRvLnAycC52MS5DcmVhdGVOZXR3b3JrUmVxdWVzdBoiLmFodG8ucDJwLnYxLkNyZWF0ZU5ldHdvcmtSZXNwb25zZSIfyPMYB4LT5JMCFToBKiIQL3YxL3AycC9uZXR3b3JrcxKEAQoNQmVnaW5GaXJzdEtleRIhLmFodG8ucDJwLnYxLkJlZ2luRmlyc3RLZXlSZXF1ZXN0GiIuYWh0by5wMnAudjEuQmVnaW5GaXJzdEtleVJlc3BvbnNlIizC8xgCIAHI8xgHgtPkkwIcOgEqIhcvdjEvcDJwL2ZpcnN0LWtleTpiZWdpbhKIAQoORmluaXNoRmlyc3RLZXkSIi5haHRvLnAycC52MS5GaW5pc2hGaXJzdEtleVJlcXVlc3QaIy5haHRvLnAycC52MS5GaW5pc2hGaXJzdEtleVJlc3BvbnNlIi3C8xgCIAHI8xgHgtPkkwIdOgEqIhgvdjEvcDJwL2ZpcnN0LWtleTpmaW5pc2gSjAEKD0Rpc2NhcmRGaXJzdEtleRIjLmFodG8ucDJwLnYxLkRpc2NhcmRGaXJzdEtleVJlcXVlc3QaJC5haHRvLnAycC52MS5EaXNjYXJkRmlyc3RLZXlSZXNwb25zZSIuwvMYAiAByPMYB4LT5JMCHjoBKiIZL3YxL3AycC9maXJzdC1rZXk6ZGlzY2FyZBKMAQoMQ3JlYXRlSW52aXRlEiAuYWh0by5wMnAudjEuQ3JlYXRlSW52aXRlUmVxdWVzdBohLmFodG8ucDJwLnYxLkNyZWF0ZUludml0ZVJlc3BvbnNlIjfC8xgCIAHI8xgHgtPkkwInOgEqIiIvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9pbnZpdGVzEnwKC0pvaW5OZXR3b3JrEh8uYWh0by5wMnAudjEuSm9pbk5ldHdvcmtSZXF1ZXN0GiAuYWh0by5wMnAudjEuSm9pbk5ldHdvcmtSZXNwb25zZSIqwvMYAiAByPMYB4LT5JMCGjoBKiIVL3YxL3AycC9uZXR3b3Jrczpqb2luEpIBCgxBbm5vdW5jZUpvaW4SIC5haHRvLnAycC52MS5Bbm5vdW5jZUpvaW5SZXF1ZXN0GiEuYWh0by5wMnAudjEuQW5ub3VuY2VKb2luUmVzcG9uc2UiPcLzGAIgAcjzGAeC0+STAi06ASoiKC92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2pvaW46YW5ub3VuY2USjQEKDUdldEpvaW5TdGF0dXMSIS5haHRvLnAycC52MS5HZXRKb2luU3RhdHVzUmVxdWVzdBoiLmFodG8ucDJwLnYxLkdldEpvaW5TdGF0dXNSZXNwb25zZSI1kAIByPMYB4LT5JMCKBImL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vam9pbi1zdGF0dXMSiQEKC0FkbWl0TWVtYmVyEh8uYWh0by5wMnAudjEuQWRtaXRNZW1iZXJSZXF1ZXN0GiAuYWh0by5wMnAudjEuQWRtaXRNZW1iZXJSZXNwb25zZSI3wvMYAiAByPMYB4LT5JMCJzoBKiIiL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbWVtYmVycxKEAQoKUHVibGlzaExvZxIeLmFodG8ucDJwLnYxLlB1Ymxpc2hMb2dSZXF1ZXN0Gh8uYWh0by5wMnAudjEuUHVibGlzaExvZ1Jlc3BvbnNlIjXI8xgHgtPkkwIrOgEqIiYvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9sb2c6cHVibGlzaBKAAQoKRmluaXNoSm9pbhIeLmFodG8ucDJwLnYxLkZpbmlzaEpvaW5SZXF1ZXN0Gh8uYWh0by5wMnAudjEuRmluaXNoSm9pblJlc3BvbnNlIjHC8xgCIAHI8xgHgtPkkwIhOgEqIhwvdjEvcDJwL25ldHdvcmtzOmZpbmlzaC1qb2luEqEBCgxSZXZva2VJbnZpdGUSIC5haHRvLnAycC52MS5SZXZva2VJbnZpdGVSZXF1ZXN0GiEuYWh0by5wMnAudjEuUmV2b2tlSW52aXRlUmVzcG9uc2UiTMLzGAQQARgByPMYB4LT5JMCOjoBKiI1L3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vaW52aXRlcy97aW52aXRlX2lkfTpyZXZva2USigEKDExlYXZlTmV0d29yaxIgLmFodG8ucDJwLnYxLkxlYXZlTmV0d29ya1JlcXVlc3QaIS5haHRvLnAycC52MS5MZWF2ZU5ldHdvcmtSZXNwb25zZSI1wvMYAhAByPMYB4LT5JMCJToBKiIgL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya306bGVhdmUSnQEKE1NldE5ldHdvcmtCb290c3RyYXASJy5haHRvLnAycC52MS5TZXROZXR3b3JrQm9vdHN0cmFwUmVxdWVzdBooLmFodG8ucDJwLnYxLlNldE5ldHdvcmtCb290c3RyYXBSZXNwb25zZSIzyPMYB4LT5JMCKToBKiIkL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vYm9vdHN0cmFwEnQKDExpc3ROZXR3b3JrcxIgLmFodG8ucDJwLnYxLkxpc3ROZXR3b3Jrc1JlcXVlc3QaIS5haHRvLnAycC52MS5MaXN0TmV0d29ya3NSZXNwb25zZSIfkAIByPMYCILT5JMCEhIQL3YxL3AycC9uZXR3b3JrcxJ0CgdHZXRTZWxmEhsuYWh0by5wMnAudjEuR2V0U2VsZlJlcXVlc3QaHC5haHRvLnAycC52MS5HZXRTZWxmUmVzcG9uc2UiLpACAcjzGAiC0+STAiESHy92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3NlbGYSewoJTGlzdFBlZXJzEh0uYWh0by5wMnAudjEuTGlzdFBlZXJzUmVxdWVzdBoeLmFodG8ucDJwLnYxLkxpc3RQZWVyc1Jlc3BvbnNlIi+QAgHI8xgIgtPkkwIiEiAvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9wZWVycxKHAQoKV2F0Y2hQZWVycxIeLmFodG8ucDJwLnYxLldhdGNoUGVlcnNSZXF1ZXN0Gh8uYWh0by5wMnAudjEuV2F0Y2hQZWVyc1Jlc3BvbnNlIjbI8xgH0PMYAYLT5JMCKBImL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vcGVlcnMvd2F0Y2gwARKYAQoQTGlzdEpvaW5SZXF1ZXN0cxIkLmFodG8ucDJwLnYxLkxpc3RKb2luUmVxdWVzdHNSZXF1ZXN0GiUuYWh0by5wMnAudjEuTGlzdEpvaW5SZXF1ZXN0c1Jlc3BvbnNlIjeQAgHI8xgHgtPkkwIqEigvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9qb2luLXJlcXVlc3RzEqQBChFXYXRjaEpvaW5SZXF1ZXN0cxIlLmFodG8ucDJwLnYxLldhdGNoSm9pblJlcXVlc3RzUmVxdWVzdBomLmFodG8ucDJwLnYxLldhdGNoSm9pblJlcXVlc3RzUmVzcG9uc2UiPsjzGAfQ8xgBgtPkkwIwEi4vdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9qb2luLXJlcXVlc3RzL3dhdGNoMAEStgEKEkRlY2xpbmVKb2luUmVxdWVzdBImLmFodG8ucDJwLnYxLkRlY2xpbmVKb2luUmVxdWVzdFJlcXVlc3QaJy5haHRvLnAycC52MS5EZWNsaW5lSm9pblJlcXVlc3RSZXNwb25zZSJPwvMYAhAByPMYB4LT5JMCPzoBKiI6L3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vam9pbi1yZXF1ZXN0cy97cGVlcl9pZH06ZGVjbGluZRKdAQoMUmV2b2tlTWVtYmVyEiAuYWh0by5wMnAudjEuUmV2b2tlTWVtYmVyUmVxdWVzdBohLmFodG8ucDJwLnYxLlJldm9rZU1lbWJlclJlc3BvbnNlIkjC8xgCEAHI8xgHgtPkkwI4OgEqIjMvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9tZW1iZXJzL3twZWVyX2lkfTpyZXZva2USgwEKC0xpc3RNZW1iZXJzEh8uYWh0by5wMnAudjEuTGlzdE1lbWJlcnNSZXF1ZXN0GiAuYWh0by5wMnAudjEuTGlzdE1lbWJlcnNSZXNwb25zZSIxkAIByPMYCILT5JMCJBIiL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbWVtYmVycxKQAQoLR2V0TWVtYmVyQXQSHy5haHRvLnAycC52MS5HZXRNZW1iZXJBdFJlcXVlc3QaIC5haHRvLnAycC52MS5HZXRNZW1iZXJBdFJlc3BvbnNlIj6QAgHI8xgHgtPkkwIxEi8vdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9tZW1iZXJzL3twZWVyX2lkfS9hdEI0WjJnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3AycC92MTtwMnB2MWIGcHJvdG8z", [file_ahto_base_v1_options, file_ahto_options_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * ListNetworksRequest is the input of ListNetworks. It takes no fields.
@@ -951,6 +951,230 @@ export const JoinNetworkResponseSchema: GenMessage<JoinNetworkResponse> = /*@__P
   messageDesc(file_ahto_p2p_v1_p2p, 20);
 
 /**
+ * BeginFirstKeyRequest is the input of BeginFirstKey.
+ *
+ * @generated from message ahto.p2p.v1.BeginFirstKeyRequest
+ */
+export type BeginFirstKeyRequest = Message<"ahto.p2p.v1.BeginFirstKeyRequest"> & {
+  /**
+   * The network's id. Empty takes the one network of this node that takes invites.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.BeginFirstKeyRequest.
+ * Use `create(BeginFirstKeyRequestSchema)` to create a new message.
+ */
+export const BeginFirstKeyRequestSchema: GenMessage<BeginFirstKeyRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 21);
+
+/**
+ * BeginFirstKeyResponse is the output of BeginFirstKey. The text to sign is six lines with one line
+ * feed between them and none at the end: ahto/first-key/v1, network, peer_id, fingerprint, the nonce
+ * in lower-case hex, and the key as the log keeps it (its type byte, then the raw public key) in
+ * lower-case hex.
+ *
+ * @generated from message ahto.p2p.v1.BeginFirstKeyResponse
+ */
+export type BeginFirstKeyResponse = Message<"ahto.p2p.v1.BeginFirstKeyResponse"> & {
+  /**
+   * The network's id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * This node's peer ID in it.
+   *
+   * @generated from field: string peer_id = 2;
+   */
+  peerId: string;
+
+  /**
+   * The membership log's fingerprint, as CreateNetwork answered it.
+   *
+   * @generated from field: string fingerprint = 3;
+   */
+  fingerprint: string;
+
+  /**
+   * How far the network is.
+   *
+   * @generated from field: ahto.p2p.v1.FirstKeyState state = 4;
+   */
+  state: FirstKeyState;
+
+  /**
+   * 32 bytes, empty when sign-in is on.
+   *
+   * @generated from field: bytes nonce = 5;
+   */
+  nonce: Uint8Array;
+
+  /**
+   * When the nonce ends.
+   *
+   * @generated from field: google.protobuf.Timestamp expires_at = 6;
+   */
+  expiresAt?: Timestamp | undefined;
+
+  /**
+   * The owner's keys that wait or, with sign-in on, are in the identity log, without the node's
+   * own: each its type byte, then the raw public key.
+   *
+   * @generated from field: repeated bytes keys = 7;
+   */
+  keys: Uint8Array[];
+
+  /**
+   * The SHA-256 of the founding file, as sha256:<hex>, with the state waiting: what
+   * DiscardFirstKey signs.
+   *
+   * @generated from field: string founding_sha256 = 8;
+   */
+  foundingSha256: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.BeginFirstKeyResponse.
+ * Use `create(BeginFirstKeyResponseSchema)` to create a new message.
+ */
+export const BeginFirstKeyResponseSchema: GenMessage<BeginFirstKeyResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 22);
+
+/**
+ * DiscardFirstKeyRequest is the input of DiscardFirstKey.
+ *
+ * @generated from message ahto.p2p.v1.DiscardFirstKeyRequest
+ */
+export type DiscardFirstKeyRequest = Message<"ahto.p2p.v1.DiscardFirstKeyRequest"> & {
+  /**
+   * The nonce of BeginFirstKey.
+   *
+   * @generated from field: bytes nonce = 1;
+   */
+  nonce: Uint8Array;
+
+  /**
+   * The node key's Ed25519 signature of the SHA-256 of five lines, joined as the text of a first
+   * key is: ahto/first-key-discard/v1, network, peer_id, founding_sha256 and the nonce in
+   * lower-case hex.
+   *
+   * @generated from field: bytes node_signature = 2;
+   */
+  nodeSignature: Uint8Array;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.DiscardFirstKeyRequest.
+ * Use `create(DiscardFirstKeyRequestSchema)` to create a new message.
+ */
+export const DiscardFirstKeyRequestSchema: GenMessage<DiscardFirstKeyRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 23);
+
+/**
+ * DiscardFirstKeyResponse is the output of DiscardFirstKey.
+ *
+ * @generated from message ahto.p2p.v1.DiscardFirstKeyResponse
+ */
+export type DiscardFirstKeyResponse = Message<"ahto.p2p.v1.DiscardFirstKeyResponse"> & {
+  /**
+   * Where the founding is now, on this node.
+   *
+   * @generated from field: string set_aside = 1;
+   */
+  setAside: string;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.DiscardFirstKeyResponse.
+ * Use `create(DiscardFirstKeyResponseSchema)` to create a new message.
+ */
+export const DiscardFirstKeyResponseSchema: GenMessage<DiscardFirstKeyResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 24);
+
+/**
+ * FinishFirstKeyRequest is the input of FinishFirstKey.
+ *
+ * @generated from message ahto.p2p.v1.FinishFirstKeyRequest
+ */
+export type FinishFirstKeyRequest = Message<"ahto.p2p.v1.FinishFirstKeyRequest"> & {
+  /**
+   * The nonce of BeginFirstKey.
+   *
+   * @generated from field: bytes nonce = 1;
+   */
+  nonce: Uint8Array;
+
+  /**
+   * The new key: its type byte (1 Ed25519, 2 P-256, 3 ML-DSA-65), then the raw public key.
+   *
+   * @generated from field: bytes key = 2;
+   */
+  key: Uint8Array;
+
+  /**
+   * The new key's signature of the text (P-256 as r and s, 64 bytes, ECDSA with SHA-256).
+   *
+   * @generated from field: bytes signature = 3;
+   */
+  signature: Uint8Array;
+
+  /**
+   * The node key's Ed25519 signature of the text's SHA-256.
+   *
+   * @generated from field: bytes node_signature = 4;
+   */
+  nodeSignature: Uint8Array;
+};
+
+/**
+ * Describes the message ahto.p2p.v1.FinishFirstKeyRequest.
+ * Use `create(FinishFirstKeyRequestSchema)` to create a new message.
+ */
+export const FinishFirstKeyRequestSchema: GenMessage<FinishFirstKeyRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 25);
+
+/**
+ * FinishFirstKeyResponse is the output of FinishFirstKey.
+ *
+ * @generated from message ahto.p2p.v1.FinishFirstKeyResponse
+ */
+export type FinishFirstKeyResponse = Message<"ahto.p2p.v1.FinishFirstKeyResponse"> & {
+  /**
+   * The network's id.
+   *
+   * @generated from field: string network = 1;
+   */
+  network: string;
+
+  /**
+   * The identity log's fingerprint: the network fingerprint of a sign-in challenge.
+   *
+   * @generated from field: string sign_in_fingerprint = 2;
+   */
+  signInFingerprint: string;
+
+  /**
+   * The owner's keys in the identity log, without the node's own.
+   *
+   * @generated from field: repeated bytes keys = 3;
+   */
+  keys: Uint8Array[];
+};
+
+/**
+ * Describes the message ahto.p2p.v1.FinishFirstKeyResponse.
+ * Use `create(FinishFirstKeyResponseSchema)` to create a new message.
+ */
+export const FinishFirstKeyResponseSchema: GenMessage<FinishFirstKeyResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_p2p_v1_p2p, 26);
+
+/**
  * CreateNetworkRequest is the input of CreateNetwork.
  *
  * @generated from message ahto.p2p.v1.CreateNetworkRequest
@@ -1005,7 +1229,7 @@ export type CreateNetworkRequest = Message<"ahto.p2p.v1.CreateNetworkRequest"> &
  * Use `create(CreateNetworkRequestSchema)` to create a new message.
  */
 export const CreateNetworkRequestSchema: GenMessage<CreateNetworkRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 21);
+  messageDesc(file_ahto_p2p_v1_p2p, 27);
 
 /**
  * CreateNetworkResponse is the output of CreateNetwork.
@@ -1094,7 +1318,7 @@ export type CreateNetworkResponse = Message<"ahto.p2p.v1.CreateNetworkResponse">
  * Use `create(CreateNetworkResponseSchema)` to create a new message.
  */
 export const CreateNetworkResponseSchema: GenMessage<CreateNetworkResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 22);
+  messageDesc(file_ahto_p2p_v1_p2p, 28);
 
 /**
  * AdmitMemberRequest is the input of AdmitMember. It holds secrets.
@@ -1175,7 +1399,7 @@ export type AdmitMemberRequest = Message<"ahto.p2p.v1.AdmitMemberRequest"> & {
  * Use `create(AdmitMemberRequestSchema)` to create a new message.
  */
 export const AdmitMemberRequestSchema: GenMessage<AdmitMemberRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 23);
+  messageDesc(file_ahto_p2p_v1_p2p, 29);
 
 /**
  * AdmitMemberResponse is the output of AdmitMember. It holds a secret: show it once.
@@ -1246,7 +1470,7 @@ export type AdmitMemberResponse = Message<"ahto.p2p.v1.AdmitMemberResponse"> & {
  * Use `create(AdmitMemberResponseSchema)` to create a new message.
  */
 export const AdmitMemberResponseSchema: GenMessage<AdmitMemberResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 24);
+  messageDesc(file_ahto_p2p_v1_p2p, 30);
 
 /**
  * PublishLogRequest is the input of PublishLog.
@@ -1274,7 +1498,7 @@ export type PublishLogRequest = Message<"ahto.p2p.v1.PublishLogRequest"> & {
  * Use `create(PublishLogRequestSchema)` to create a new message.
  */
 export const PublishLogRequestSchema: GenMessage<PublishLogRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 25);
+  messageDesc(file_ahto_p2p_v1_p2p, 31);
 
 /**
  * PublishLogResponse is the output of PublishLog.
@@ -1316,7 +1540,7 @@ export type PublishLogResponse = Message<"ahto.p2p.v1.PublishLogResponse"> & {
  * Use `create(PublishLogResponseSchema)` to create a new message.
  */
 export const PublishLogResponseSchema: GenMessage<PublishLogResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 26);
+  messageDesc(file_ahto_p2p_v1_p2p, 32);
 
 /**
  * PublishTarget is one peer PublishLog handed the log to.
@@ -1351,7 +1575,7 @@ export type PublishTarget = Message<"ahto.p2p.v1.PublishTarget"> & {
  * Use `create(PublishTargetSchema)` to create a new message.
  */
 export const PublishTargetSchema: GenMessage<PublishTarget> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 27);
+  messageDesc(file_ahto_p2p_v1_p2p, 33);
 
 /**
  * FinishJoinRequest is the input of FinishJoin. It holds a secret.
@@ -1372,7 +1596,7 @@ export type FinishJoinRequest = Message<"ahto.p2p.v1.FinishJoinRequest"> & {
  * Use `create(FinishJoinRequestSchema)` to create a new message.
  */
 export const FinishJoinRequestSchema: GenMessage<FinishJoinRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 28);
+  messageDesc(file_ahto_p2p_v1_p2p, 34);
 
 /**
  * FinishJoinResponse is the output of FinishJoin.
@@ -1408,7 +1632,7 @@ export type FinishJoinResponse = Message<"ahto.p2p.v1.FinishJoinResponse"> & {
  * Use `create(FinishJoinResponseSchema)` to create a new message.
  */
 export const FinishJoinResponseSchema: GenMessage<FinishJoinResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 29);
+  messageDesc(file_ahto_p2p_v1_p2p, 35);
 
 /**
  * RevokeInviteRequest is the input of RevokeInvite.
@@ -1444,7 +1668,7 @@ export type RevokeInviteRequest = Message<"ahto.p2p.v1.RevokeInviteRequest"> & {
  * Use `create(RevokeInviteRequestSchema)` to create a new message.
  */
 export const RevokeInviteRequestSchema: GenMessage<RevokeInviteRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 30);
+  messageDesc(file_ahto_p2p_v1_p2p, 36);
 
 /**
  * RevokeInviteResponse is the output of RevokeInvite.
@@ -1472,7 +1696,7 @@ export type RevokeInviteResponse = Message<"ahto.p2p.v1.RevokeInviteResponse"> &
  * Use `create(RevokeInviteResponseSchema)` to create a new message.
  */
 export const RevokeInviteResponseSchema: GenMessage<RevokeInviteResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 31);
+  messageDesc(file_ahto_p2p_v1_p2p, 37);
 
 /**
  * LeaveNetworkRequest is the input of LeaveNetwork. It deletes files.
@@ -1515,7 +1739,7 @@ export type LeaveNetworkRequest = Message<"ahto.p2p.v1.LeaveNetworkRequest"> & {
  * Use `create(LeaveNetworkRequestSchema)` to create a new message.
  */
 export const LeaveNetworkRequestSchema: GenMessage<LeaveNetworkRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 32);
+  messageDesc(file_ahto_p2p_v1_p2p, 38);
 
 /**
  * LeaveNetworkResponse is the output of LeaveNetwork.
@@ -1550,7 +1774,7 @@ export type LeaveNetworkResponse = Message<"ahto.p2p.v1.LeaveNetworkResponse"> &
  * Use `create(LeaveNetworkResponseSchema)` to create a new message.
  */
 export const LeaveNetworkResponseSchema: GenMessage<LeaveNetworkResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 33);
+  messageDesc(file_ahto_p2p_v1_p2p, 39);
 
 /**
  * SetNetworkBootstrapRequest is the input of SetNetworkBootstrap.
@@ -1585,7 +1809,7 @@ export type SetNetworkBootstrapRequest = Message<"ahto.p2p.v1.SetNetworkBootstra
  * Use `create(SetNetworkBootstrapRequestSchema)` to create a new message.
  */
 export const SetNetworkBootstrapRequestSchema: GenMessage<SetNetworkBootstrapRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 34);
+  messageDesc(file_ahto_p2p_v1_p2p, 40);
 
 /**
  * SetNetworkBootstrapResponse is the output of SetNetworkBootstrap.
@@ -1627,7 +1851,7 @@ export type SetNetworkBootstrapResponse = Message<"ahto.p2p.v1.SetNetworkBootstr
  * Use `create(SetNetworkBootstrapResponseSchema)` to create a new message.
  */
 export const SetNetworkBootstrapResponseSchema: GenMessage<SetNetworkBootstrapResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 35);
+  messageDesc(file_ahto_p2p_v1_p2p, 41);
 
 /**
  * JoinRequest is a device waiting for the admin to admit it. Everything but peer_id,
@@ -1706,7 +1930,7 @@ export type JoinRequest = Message<"ahto.p2p.v1.JoinRequest"> & {
  * Use `create(JoinRequestSchema)` to create a new message.
  */
 export const JoinRequestSchema: GenMessage<JoinRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 36);
+  messageDesc(file_ahto_p2p_v1_p2p, 42);
 
 /**
  * AnnounceJoinRequest is the input of AnnounceJoin. It holds secrets.
@@ -1748,7 +1972,7 @@ export type AnnounceJoinRequest = Message<"ahto.p2p.v1.AnnounceJoinRequest"> & {
  * Use `create(AnnounceJoinRequestSchema)` to create a new message.
  */
 export const AnnounceJoinRequestSchema: GenMessage<AnnounceJoinRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 37);
+  messageDesc(file_ahto_p2p_v1_p2p, 43);
 
 /**
  * AnnounceJoinResponse is the output of AnnounceJoin.
@@ -1776,7 +2000,7 @@ export type AnnounceJoinResponse = Message<"ahto.p2p.v1.AnnounceJoinResponse"> &
  * Use `create(AnnounceJoinResponseSchema)` to create a new message.
  */
 export const AnnounceJoinResponseSchema: GenMessage<AnnounceJoinResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 38);
+  messageDesc(file_ahto_p2p_v1_p2p, 44);
 
 /**
  * GetJoinStatusRequest is the input of GetJoinStatus.
@@ -1797,7 +2021,7 @@ export type GetJoinStatusRequest = Message<"ahto.p2p.v1.GetJoinStatusRequest"> &
  * Use `create(GetJoinStatusRequestSchema)` to create a new message.
  */
 export const GetJoinStatusRequestSchema: GenMessage<GetJoinStatusRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 39);
+  messageDesc(file_ahto_p2p_v1_p2p, 45);
 
 /**
  * GetJoinStatusResponse is the output of GetJoinStatus.
@@ -1846,7 +2070,7 @@ export type GetJoinStatusResponse = Message<"ahto.p2p.v1.GetJoinStatusResponse">
  * Use `create(GetJoinStatusResponseSchema)` to create a new message.
  */
 export const GetJoinStatusResponseSchema: GenMessage<GetJoinStatusResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 40);
+  messageDesc(file_ahto_p2p_v1_p2p, 46);
 
 /**
  * ListJoinRequestsRequest is the input of ListJoinRequests.
@@ -1867,7 +2091,7 @@ export type ListJoinRequestsRequest = Message<"ahto.p2p.v1.ListJoinRequestsReque
  * Use `create(ListJoinRequestsRequestSchema)` to create a new message.
  */
 export const ListJoinRequestsRequestSchema: GenMessage<ListJoinRequestsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 41);
+  messageDesc(file_ahto_p2p_v1_p2p, 47);
 
 /**
  * ListJoinRequestsResponse is the output of ListJoinRequests.
@@ -1888,7 +2112,7 @@ export type ListJoinRequestsResponse = Message<"ahto.p2p.v1.ListJoinRequestsResp
  * Use `create(ListJoinRequestsResponseSchema)` to create a new message.
  */
 export const ListJoinRequestsResponseSchema: GenMessage<ListJoinRequestsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 42);
+  messageDesc(file_ahto_p2p_v1_p2p, 48);
 
 /**
  * WatchJoinRequestsRequest is the input of WatchJoinRequests.
@@ -1909,7 +2133,7 @@ export type WatchJoinRequestsRequest = Message<"ahto.p2p.v1.WatchJoinRequestsReq
  * Use `create(WatchJoinRequestsRequestSchema)` to create a new message.
  */
 export const WatchJoinRequestsRequestSchema: GenMessage<WatchJoinRequestsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 43);
+  messageDesc(file_ahto_p2p_v1_p2p, 49);
 
 /**
  * DeclineJoinRequestRequest is the input of DeclineJoinRequest.
@@ -1937,7 +2161,7 @@ export type DeclineJoinRequestRequest = Message<"ahto.p2p.v1.DeclineJoinRequestR
  * Use `create(DeclineJoinRequestRequestSchema)` to create a new message.
  */
 export const DeclineJoinRequestRequestSchema: GenMessage<DeclineJoinRequestRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 44);
+  messageDesc(file_ahto_p2p_v1_p2p, 50);
 
 /**
  * DeclineJoinRequestResponse is the output of DeclineJoinRequest.
@@ -1965,7 +2189,7 @@ export type DeclineJoinRequestResponse = Message<"ahto.p2p.v1.DeclineJoinRequest
  * Use `create(DeclineJoinRequestResponseSchema)` to create a new message.
  */
 export const DeclineJoinRequestResponseSchema: GenMessage<DeclineJoinRequestResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 45);
+  messageDesc(file_ahto_p2p_v1_p2p, 51);
 
 /**
  * RevokeMemberRequest is the input of RevokeMember.
@@ -1993,7 +2217,7 @@ export type RevokeMemberRequest = Message<"ahto.p2p.v1.RevokeMemberRequest"> & {
  * Use `create(RevokeMemberRequestSchema)` to create a new message.
  */
 export const RevokeMemberRequestSchema: GenMessage<RevokeMemberRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 46);
+  messageDesc(file_ahto_p2p_v1_p2p, 52);
 
 /**
  * RevokeMemberResponse is the output of RevokeMember.
@@ -2021,7 +2245,7 @@ export type RevokeMemberResponse = Message<"ahto.p2p.v1.RevokeMemberResponse"> &
  * Use `create(RevokeMemberResponseSchema)` to create a new message.
  */
 export const RevokeMemberResponseSchema: GenMessage<RevokeMemberResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 47);
+  messageDesc(file_ahto_p2p_v1_p2p, 53);
 
 /**
  * WatchJoinRequestsResponse is the waiting requests of a network, whole, each time they change.
@@ -2042,7 +2266,55 @@ export type WatchJoinRequestsResponse = Message<"ahto.p2p.v1.WatchJoinRequestsRe
  * Use `create(WatchJoinRequestsResponseSchema)` to create a new message.
  */
 export const WatchJoinRequestsResponseSchema: GenMessage<WatchJoinRequestsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_p2p_v1_p2p, 48);
+  messageDesc(file_ahto_p2p_v1_p2p, 54);
+
+/**
+ * FirstKeyState is how far a network is on the way to sign-in.
+ *
+ * @generated from enum ahto.p2p.v1.FirstKeyState
+ */
+export const FirstKeyState = {
+  /**
+   * Not said.
+   *
+   * @generated from enum value: FIRST_KEY_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * Sign-in is off and no key waits.
+   *
+   * @generated from enum value: FIRST_KEY_STATE_NONE = 1;
+   */
+  NONE: 1,
+
+  /**
+   * A start that did not finish left a founding with the keys named: the same key may try again.
+   *
+   * @generated from enum value: FIRST_KEY_STATE_WAITING = 2;
+   */
+  WAITING: 2,
+
+  /**
+   * Sign-in is on.
+   *
+   * @generated from enum value: FIRST_KEY_STATE_ON = 3;
+   */
+  ON: 3,
+} as const;
+
+/**
+ * FirstKeyState is how far a network is on the way to sign-in.
+ *
+ * @generated from enum ahto.p2p.v1.FirstKeyState
+ */
+export type FirstKeyState = (typeof FirstKeyState)[keyof typeof FirstKeyState] | UnknownEnum;
+
+/**
+ * Describes the enum ahto.p2p.v1.FirstKeyState.
+ */
+export const FirstKeyStateSchema: GenEnum<FirstKeyState> = /*@__PURE__*/
+  enumDesc(file_ahto_p2p_v1_p2p, 0);
 
 /**
  * DeviceKind is what a joining device says it is.
@@ -2094,7 +2366,7 @@ export type DeviceKind = (typeof DeviceKind)[keyof typeof DeviceKind] | UnknownE
  * Describes the enum ahto.p2p.v1.DeviceKind.
  */
 export const DeviceKindSchema: GenEnum<DeviceKind> = /*@__PURE__*/
-  enumDesc(file_ahto_p2p_v1_p2p, 0);
+  enumDesc(file_ahto_p2p_v1_p2p, 1);
 
 /**
  * JoinState is where a join request stands.
@@ -2149,7 +2421,7 @@ export type JoinState = (typeof JoinState)[keyof typeof JoinState] | UnknownEnum
  * Describes the enum ahto.p2p.v1.JoinState.
  */
 export const JoinStateSchema: GenEnum<JoinState> = /*@__PURE__*/
-  enumDesc(file_ahto_p2p_v1_p2p, 1);
+  enumDesc(file_ahto_p2p_v1_p2p, 2);
 
 /**
  * P2PService reports this node's networks, its own state in each, its peers and the
@@ -2183,6 +2455,52 @@ export const P2PService: GenService<{
     methodKind: "unary";
     input: typeof CreateNetworkRequestSchema;
     output: typeof CreateNetworkResponseSchema;
+  },
+  /**
+   * The first half of `ahto identity first-key`: what a person's own key signs to turn sign-in on
+   * for a network of this node that takes invites, and how far that network is. The nonce works
+   * once, for five minutes, and ends the one before; with sign-in on there is none. Nothing is
+   * written. Only for a program on this machine: a web page is refused. Errors:
+   * PERMISSION_DENIED with reason not_this_machine; FAILED_PRECONDITION with reason
+   * no_first_key_network when no network here takes invites, or several do and none is named,
+   * and sign_in_on when sign-in is on with another network.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.BeginFirstKey
+   */
+  beginFirstKey: {
+    methodKind: "unary";
+    input: typeof BeginFirstKeyRequestSchema;
+    output: typeof BeginFirstKeyResponseSchema;
+  },
+  /**
+   * The second half: turns sign-in on with the key as the owner's, while the gateway runs. Both
+   * signatures are over the text of BeginFirstKey; the node key's shows that the caller can read
+   * that key. From the answer on every caller needs a session. Errors: PERMISSION_DENIED with
+   * reason not_this_machine or first_key_signature; FAILED_PRECONDITION with reason
+   * first_key_nonce (used, replaced or too old: begin again), other_first_key (a start that did
+   * not finish left another key) or start_failed (the gateway goes on without sign-in, and the
+   * same key may try again); INTERNAL with reason saved_not_on when the setting could not be
+   * taken back after a failure: the next start of the gateway takes it back.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.FinishFirstKey
+   */
+  finishFirstKey: {
+    methodKind: "unary";
+    input: typeof FinishFirstKeyRequestSchema;
+    output: typeof FinishFirstKeyResponseSchema;
+  },
+  /**
+   * Sets the founding of a first key that did not finish aside, for a key that is gone: the next
+   * BeginFirstKey begins anew. The files stay on this node under another name. Errors:
+   * PERMISSION_DENIED with reason not_this_machine or first_key_signature; FAILED_PRECONDITION
+   * with reason first_key_nonce, or sign_in_on when sign-in was ever on with it.
+   *
+   * @generated from rpc ahto.p2p.v1.P2PService.DiscardFirstKey
+   */
+  discardFirstKey: {
+    methodKind: "unary";
+    input: typeof DiscardFirstKeyRequestSchema;
+    output: typeof DiscardFirstKeyResponseSchema;
   },
   /**
    * Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p

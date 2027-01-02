@@ -353,6 +353,29 @@ func TestCAInitFounds(t *testing.T) {
 	if !bytes.Equal(fresh(), now) {
 		t.Error("the founding changed after its group ran")
 	}
+
+	// From then on the identity log says who is a member: the command signs nothing and says where to go,
+	// as RevokeMember does. Without sign-in it signs as before.
+	members, err := os.ReadFile(v1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, cfgPath, fmt.Sprintf(cfg, keys, "      authority: {member: true}\n"))
+	// The setting put on by hand after a first key that did not finish: the group's files say it ran.
+	if err := markBegan(s, s.Networks[0], beganPending); err != nil {
+		t.Fatal(err)
+	}
+	_, err = ahto("revoke", build.String())
+	if p2p.ReasonOf(err) != p2p.ReasonIdentityMember || !strings.Contains(err.Error(), "/v1/p2p/networks/acme/members/"+build.String()+":revoke") || !strings.Contains(err.Error(), "/v1/identity/revoke") {
+		t.Errorf("a revoke with sign-in on: %v", err)
+	}
+	if b, err := os.ReadFile(v1); err != nil || !bytes.Equal(b, members) {
+		t.Errorf("the refused revoke changed the member log: %v", err)
+	}
+	writeConfig(t, cfgPath, fmt.Sprintf(cfg, keys, ""))
+	if _, err := ahto("revoke", build.String()); err != nil {
+		t.Errorf("a revoke without sign-in: %v", err)
+	}
 }
 
 // TestRekeyLandStopsWithCtx proves the wait after a rekey ends at once, with the cancel error,

@@ -158,6 +158,9 @@ ahto p2p revoke 12D3KooWQeoc...
 ahto p2p publish           # hand the log to the bootstrap peers; or --to <multiaddress>
 ```
 
+On a machine whose gateway runs the network's [sign-in](identity.md), `revoke` signs nothing: only the gateway can read the
+identity log. An admin calls [`RevokeMember`](p2p.md) there, and when it answers `identity_member`, `POST /v1/identity/revoke`.
+
 `publish` needs a `bootstrap` list, or `--to`; without one it says so. A node that reads its log
 from a file takes in a change on `SIGHUP`. With P2P off there is nothing to reload: a gateway
 started from a terminal ends on `SIGHUP`, as when that terminal is closed, and one without a

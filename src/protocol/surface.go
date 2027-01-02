@@ -29,7 +29,7 @@ type Surface interface {
 	Handler(g *Gateway) http.Handler
 }
 
-// How a surface answers to Options.Authorize. With it set, a surface that has none of these
+// How a surface answers to Identity.Authorize. With it set, a surface that has none of these
 // is not served (mount).
 type authKind uint8
 
@@ -64,18 +64,18 @@ func (s surfaceFunc) Path() string                    { return s.path }
 func (s surfaceFunc) Handler(g *Gateway) http.Handler { return s.handler(g) }
 func (s surfaceFunc) how() (authKind, Route)          { return s.auth, s.route }
 
-// authorizes is how a surface answers to Options.Authorize. Only the constructors below
+// authorizes is how a surface answers to Identity.Authorize. Only the constructors below
 // make one, so a Surface of a program that has none of them is refused.
 type authorizes interface{ how() (authKind, Route) }
 
-// NewSurface makes a Surface from a name, a path and a handler. With Options.Authorize set it
+// NewSurface makes a Surface from a name, a path and a handler. With Identity.Authorize set it
 // is not served: one of the three below says how the surface answers to it.
 func NewSurface(name, path string, handler func(g *Gateway) http.Handler) Surface {
 	return surfaceFunc{name: name, path: path, handler: handler}
 }
 
 // NewInvokingSurface is NewSurface for a handler whose every call goes through Gateway.Call,
-// Gateway.Invoke or another surface's handler (the REST handler), so Options.Authorize
+// Gateway.Invoke or another surface's handler (the REST handler), so Identity.Authorize
 // decides it there.
 func NewInvokingSurface(name, path string, handler func(g *Gateway) http.Handler) Surface {
 	return surfaceFunc{name: name, path: path, handler: handler, auth: authInvokes}
@@ -87,7 +87,7 @@ func NewPublicSurface(name, path string, handler func(g *Gateway) http.Handler) 
 	return surfaceFunc{name: name, path: path, handler: handler, auth: authPublic}
 }
 
-// NewRoutedSurface is NewSurface for a handler that reads without Invoke. With Options.Authorize
+// NewRoutedSurface is NewSurface for a handler that reads without Invoke. With Identity.Authorize
 // set the gateway runs route on each request and authorizes the rpc it names (AuthorizeHTTP)
 // before the handler: a refusal is answered as REST answers it, and the handler finds what
 // the decision pinned with Authorized.
@@ -99,19 +99,19 @@ func NewRoutedSurface(name, path string, route Route, handler func(g *Gateway) h
 type routedKey struct{}
 
 // Authorized is the request of the rpc the gateway admitted a routed surface's request as,
-// with the fields Options.Authorize pinned (the repository, as its id): a handler serves the
+// with the fields Identity.Authorize pinned (the repository, as its id): a handler serves the
 // repository this holds, never the text of the path.
 func Authorized(ctx context.Context) proto.Message {
 	m, _ := ctx.Value(routedKey{}).(proto.Message)
 	return m
 }
 
-// Authorizing reports whether Options.Authorize decides each call: sign-in is on.
-func (g *Gateway) Authorizing() bool { return g.opts.Authorize != nil }
+// Authorizing reports whether Identity.Authorize decides each call: sign-in is on.
+func (g *Gateway) Authorizing() bool { return g.identity().on() }
 
 // AuthorizeHTTP admits an HTTP request as the rpc it reads, as Invoke admits a call on any
 // other surface: the rpc must be one the gateway serves (protocol.rpcs), a call that changes
-// state, runs the caller's code or asks for what is private passes the write gate, and with Options.Authorize set that
+// state, runs the caller's code or asks for what is private passes the write gate, and with Identity.Authorize set that
 // runs with the Caller the guard built for the request (the one REST hands Invoke). It
 // answers whom the request runs as. The error is a gRPC status for FromError: NotFound for an
 // rpc the policy leaves out, Unauthenticated without a session, PermissionDenied when a
@@ -122,33 +122,37 @@ func (g *Gateway) AuthorizeHTTP(r *http.Request, rpc string, req proto.Message) 
 	if !ok {
 		return "", status.Errorf(codes.NotFound, "the rpc %s is not served", rpc)
 	}
-	c := CallerOf(r.Context())
-	if err := g.gate(r.Context(), "http", c, rp, req); err != nil {
+	c, id := CallerOf(r.Context()), g.identity()
+	visitOf(r.Context()).decidedBy(id)
+	if err := g.gate(r.Context(), id, "http", c, rp, req); err != nil {
 		return "", err
 	}
-	if g.opts.Authorize == nil {
+	if !id.on() {
 		return "", nil
 	}
-	return g.opts.Authorize(c, rp, req)
+	return id.Authorize(c, rp, req)
 }
 
 // ImmutableCache is the Cache-Control of an answer that never changes, with sign-in off.
 const ImmutableCache = "public, max-age=31536000, immutable"
 
-// SetImmutable sets the cache headers of an answer that never changes (it is named by object
-// or commit id). With sign-in on the answer is for the caller's grants alone, so a shared
-// cache must not keep it for another: private, and varied by what carries the session.
-func (g *Gateway) SetImmutable(h http.Header) {
-	g.setCache(h, ImmutableCache, "private, max-age=31536000, immutable")
+// SetImmutable sets the cache headers of an answer to the request of ctx that never changes (it is
+// named by object or commit id).
+func (g *Gateway) SetImmutable(ctx context.Context, h http.Header) {
+	g.setCache(ctx, h, ImmutableCache, "private, max-age=31536000, immutable")
 }
 
-// SetRevalidate sets the cache headers of an answer that may change though its name stays: a cache asks with the ETag
-// before it uses it again. The web app drops such an answer when the lake moves (ui/app/src/source.ts).
-func (g *Gateway) SetRevalidate(h http.Header) { g.setCache(h, "no-cache", "private, no-cache") }
+// SetRevalidate sets the cache headers of an answer to the request of ctx that may change though its name stays: a cache
+// asks with the ETag before it uses it again. The web app drops such an answer when the lake moves (ui/app/src/source.ts).
+func (g *Gateway) SetRevalidate(ctx context.Context, h http.Header) {
+	g.setCache(ctx, h, "no-cache", "private, no-cache")
+}
 
-// setCache sets the Cache-Control open with sign-in off, and signedIn with what an answer varies by with it on.
-func (g *Gateway) setCache(h http.Header, open, signedIn string) {
-	if g.opts.Authorize == nil {
+// setCache sets the Cache-Control open with sign-in off, and signedIn with what an answer varies by with it on: then the
+// answer is for the caller's grants alone, so a shared cache must not keep it for another. What counts is the sign-in that
+// let the request of ctx in, not the one in force when its answer is written.
+func (g *Gateway) setCache(ctx context.Context, h http.Header, open, signedIn string) {
+	if !g.admittedBy(ctx).on() {
 		h.Set("Cache-Control", open)
 		return
 	}
@@ -169,9 +173,6 @@ func (g *Gateway) guardSurface(s Surface, h http.Handler) http.Handler {
 	)
 	if a, ok := s.(authorizes); ok {
 		kind, route = a.how()
-	}
-	if g.opts.Authorize == nil && kind != authRoutes {
-		return h
 	}
 	switch kind {
 	case authInvokes, authPublic:
@@ -196,8 +197,14 @@ func (g *Gateway) guardSurface(s Surface, h http.Handler) http.Handler {
 			h.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
-	g.opts.Logger.Warn().Str("surface", s.Name()).Msg("protocol: a surface that does not authorize is not served while sign-in is on")
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	if g.identity().on() {
+		g.opts.Logger.Warn().Str("surface", s.Name()).Msg("protocol: a surface that does not authorize is not served while sign-in is on")
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !g.identity().on() {
+			h.ServeHTTP(w, r)
+			return
+		}
 		writeProblem(w, FromError(status.Error(codes.PermissionDenied, "this surface does not run the sign-in check, so it is not served while sign-in is on")))
 	})
 }
@@ -230,12 +237,12 @@ type Mounted struct {
 func (g *Gateway) Surfaces() []Mounted {
 	all := []Surface{
 		NewInvokingSurface(SurfaceMCP, "/mcp", (*Gateway).mcpHandler),
-		NewInvokingSurface(SurfaceMCPSSE, "/sse", (*Gateway).sseHandler),
+		NewInvokingSurface(SurfaceMCPSSE, "/sse", func(g *Gateway) http.Handler { return g.whileInForce(g.sseHandler()) }),
 		NewInvokingSurface(SurfaceJSONRPC, "/rpc", (*Gateway).jsonrpcHandler),
 		NewPublicSurface(SurfaceOpenAPI, "/openapi.json", (*Gateway).openapiHandler),
-		NewInvokingSurface(SurfaceWS, "/ws", (*Gateway).wsHandler),
+		NewInvokingSurface(SurfaceWS, "/ws", func(g *Gateway) http.Handler { return g.whileInForce(g.wsHandler()) }),
 		NewInvokingSurface(SurfaceGraphQL, "/graphql", (*Gateway).graphqlHandler),
-		NewInvokingSurface(SurfaceMQTT, "/mqtt", (*Gateway).mqttHandler),
+		NewInvokingSurface(SurfaceMQTT, "/mqtt", func(g *Gateway) http.Handler { return g.whileInForce(g.mqttHandler()) }),
 		NewPublicSurface(SurfaceLLMs, "/llms.txt", func(g *Gateway) http.Handler { return g.llmsHandler(false) }),
 		NewPublicSurface(SurfaceLLMsFull, "/llms-full.txt", func(g *Gateway) http.Handler { return g.llmsHandler(true) }),
 		NewPublicSurface(SurfaceAgent, "/agent", (*Gateway).agentHandler),

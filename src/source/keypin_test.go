@@ -23,6 +23,11 @@ import (
 func TestETagPinned(t *testing.T) {
 	t.Parallel()
 	s := &Server{version: "v1.2.3"}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
 	r := httptest.NewRequestWithContext(context.Background(), "GET", "/v1/source/tree?repo=a&at=b", nil)
 	cached := func(set func(http.Header)) string {
 		h := http.Header{}
@@ -32,21 +37,21 @@ func TestETagPinned(t *testing.T) {
 	// Without a lake that is read nothing is known of the repository: the answer has no name, and is not kept.
 	for _, st := range []*state{nil, {err: errors.New("no lake")}} {
 		s.cur = st
-		if none, cache := s.etag(&protocol.Gateway{}, r, "a"); none != "" || cached(cache) != "no-cache" {
+		if none, cache := s.etag(g, r, "a"); none != "" || cached(cache) != "no-cache" {
 			t.Errorf("without a lake: etag %q, %s", none, cached(cache))
 		}
 	}
 	s.cur = &state{engine: &query.Engine{}, catalog: crawl.NewCatalog(lake.RepositoryRow{RepoID: "a", DisplayName: "a"}), repos: map[string]*query.Repo{"a": {}}}
-	if got, cache := s.etag(&protocol.Gateway{}, r, "a"); got != "\"d3fd8564816f7b75120352eb5fa3db72\"" || cached(cache) != protocol.ImmutableCache {
+	if got, cache := s.etag(g, r, "a"); got != "\"d3fd8564816f7b75120352eb5fa3db72\"" || cached(cache) != protocol.ImmutableCache {
 		t.Errorf("etag = %s, %s", got, cached(cache))
 	}
 	// A repository that the state does not name.
-	unknown, cache := s.etag(&protocol.Gateway{}, r, "b")
-	if known, _ := s.etag(&protocol.Gateway{}, r, "a"); unknown == known || cached(cache) != "no-cache" {
+	unknown, cache := s.etag(g, r, "b")
+	if known, _ := s.etag(g, r, "a"); unknown == known || cached(cache) != "no-cache" {
 		t.Errorf("unknown repository: etag %s, %s", unknown, cached(cache))
 	}
 	// It is the state at the time of writing that says how long: the repository went, and is not known.
-	_, late := s.etag(&protocol.Gateway{}, r, "a")
+	_, late := s.etag(g, r, "a")
 	s.cur = &state{engine: &query.Engine{}, catalog: crawl.NewCatalog()}
 	if cached(late) != "no-cache" {
 		t.Errorf("an answer of a newer state: %s", cached(late))

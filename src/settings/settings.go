@@ -68,6 +68,9 @@ type Options struct {
 	// public gateway an admin still sees the paths, addresses and token sources that
 	// hidden.OnPublic blanks for anyone else. Nil means no caller is.
 	Admin func(ctx context.Context) bool
+	// SignIn, when set, says whether sign-in is on now: only then does a change need an admin. Nil
+	// means it is on when Admin is set.
+	SignIn func() bool
 	// EnvPrefix names the variable of each key: AHTO_ makes protocol.listen
 	// AHTO_PROTOCOL_LISTEN.
 	EnvPrefix string
@@ -412,16 +415,21 @@ func (s *Server) inEffect(key, next string) (string, bool) {
 	return v, ok
 }
 
+// needsAdmin says whether sign-in is on and the caller of ctx is not an admin.
+func (s *Server) needsAdmin(ctx context.Context) bool {
+	return s.opts.Admin != nil && (s.opts.SignIn == nil || s.opts.SignIn()) && !s.opts.Admin(ctx)
+}
+
 func (s *Server) list(ctx context.Context, traced []config.Traced, saved map[string]any) *settingsv1.ListSettingsResponse {
 	out := &settingsv1.ListSettingsResponse{ReadOnlyReason: s.readOnly()}
-	if out.ReadOnlyReason == "" && s.opts.Admin != nil && !s.opts.Admin(ctx) {
+	if out.ReadOnlyReason == "" && s.needsAdmin(ctx) {
 		// Sign-in is on and the caller is not an admin: UpdateSettings is NEED_ADMIN and would
 		// answer 403, so the page must not offer a control that always fails.
 		out.ReadOnlyReason = "only an admin changes settings"
 	}
 	out.Writable = out.ReadOnlyReason == ""
 	out.RestartBlockedReason = s.restartBlocked()
-	if out.RestartBlockedReason == "" && s.opts.Admin != nil && !s.opts.Admin(ctx) {
+	if out.RestartBlockedReason == "" && s.needsAdmin(ctx) {
 		out.RestartBlockedReason = "only an admin restarts the gateway"
 	}
 	out.CanRestart = out.RestartBlockedReason == ""

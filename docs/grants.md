@@ -145,9 +145,12 @@ is the `read` grant. An rpc whose grant is not served yet is open to `network.ad
 | `ahto.monitor.v1.MonitorService.WatchMonitors` | read | read, stream |
 | `ahto.p2p.v1.P2PService.AdmitMember` | network.admin | write |
 | `ahto.p2p.v1.P2PService.AnnounceJoin` | network.admin | write |
+| `ahto.p2p.v1.P2PService.BeginFirstKey` | network.admin | write |
 | `ahto.p2p.v1.P2PService.CreateInvite` | network.admin | write |
 | `ahto.p2p.v1.P2PService.CreateNetwork` | network.admin | write |
 | `ahto.p2p.v1.P2PService.DeclineJoinRequest` | network.admin | write |
+| `ahto.p2p.v1.P2PService.DiscardFirstKey` | network.admin | write |
+| `ahto.p2p.v1.P2PService.FinishFirstKey` | network.admin | write |
 | `ahto.p2p.v1.P2PService.FinishJoin` | network.admin | write |
 | `ahto.p2p.v1.P2PService.GetJoinStatus` | network.admin | read |
 | `ahto.p2p.v1.P2PService.GetMemberAt` | network.admin | read |

@@ -114,6 +114,78 @@ pub mod p2p_service_client {
                 .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "CreateNetwork"));
             self.inner.unary(req, path, codec).await
         }
+        pub async fn begin_first_key(
+            &mut self,
+            request: impl tonic::IntoRequest<super::BeginFirstKeyRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::BeginFirstKeyResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.P2PService/BeginFirstKey",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "BeginFirstKey"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn finish_first_key(
+            &mut self,
+            request: impl tonic::IntoRequest<super::FinishFirstKeyRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::FinishFirstKeyResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.P2PService/FinishFirstKey",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "FinishFirstKey"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn discard_first_key(
+            &mut self,
+            request: impl tonic::IntoRequest<super::DiscardFirstKeyRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::DiscardFirstKeyResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.p2p.v1.P2PService/DiscardFirstKey",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.p2p.v1.P2PService", "DiscardFirstKey"));
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn create_invite(
             &mut self,
             request: impl tonic::IntoRequest<super::CreateInviteRequest>,
@@ -618,6 +690,27 @@ pub mod p2p_service_server {
             tonic::Response<super::CreateNetworkResponse>,
             tonic::Status,
         >;
+        async fn begin_first_key(
+            &self,
+            request: tonic::Request<super::BeginFirstKeyRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::BeginFirstKeyResponse>,
+            tonic::Status,
+        >;
+        async fn finish_first_key(
+            &self,
+            request: tonic::Request<super::FinishFirstKeyRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::FinishFirstKeyResponse>,
+            tonic::Status,
+        >;
+        async fn discard_first_key(
+            &self,
+            request: tonic::Request<super::DiscardFirstKeyRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::DiscardFirstKeyResponse>,
+            tonic::Status,
+        >;
         async fn create_invite(
             &self,
             request: tonic::Request<super::CreateInviteRequest>,
@@ -874,6 +967,141 @@ pub mod p2p_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = CreateNetworkSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.p2p.v1.P2PService/BeginFirstKey" => {
+                    #[allow(non_camel_case_types)]
+                    struct BeginFirstKeySvc<T: P2pService>(pub Arc<T>);
+                    impl<
+                        T: P2pService,
+                    > tonic::server::UnaryService<super::BeginFirstKeyRequest>
+                    for BeginFirstKeySvc<T> {
+                        type Response = super::BeginFirstKeyResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::BeginFirstKeyRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as P2pService>::begin_first_key(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = BeginFirstKeySvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.p2p.v1.P2PService/FinishFirstKey" => {
+                    #[allow(non_camel_case_types)]
+                    struct FinishFirstKeySvc<T: P2pService>(pub Arc<T>);
+                    impl<
+                        T: P2pService,
+                    > tonic::server::UnaryService<super::FinishFirstKeyRequest>
+                    for FinishFirstKeySvc<T> {
+                        type Response = super::FinishFirstKeyResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::FinishFirstKeyRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as P2pService>::finish_first_key(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = FinishFirstKeySvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.p2p.v1.P2PService/DiscardFirstKey" => {
+                    #[allow(non_camel_case_types)]
+                    struct DiscardFirstKeySvc<T: P2pService>(pub Arc<T>);
+                    impl<
+                        T: P2pService,
+                    > tonic::server::UnaryService<super::DiscardFirstKeyRequest>
+                    for DiscardFirstKeySvc<T> {
+                        type Response = super::DiscardFirstKeyResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::DiscardFirstKeyRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as P2pService>::discard_first_key(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = DiscardFirstKeySvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

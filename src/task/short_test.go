@@ -184,7 +184,7 @@ func TestShortAnswers(t *testing.T) {
 			return err
 		}
 	}
-	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}, Redact: redact, Records: keptRecords{record.NewMemory()}})
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}, Identity: protocol.Identity{Redact: redact}, Records: keptRecords{record.NewMemory()}})
 	if err != nil {
 		t.Fatal(err)
 	}

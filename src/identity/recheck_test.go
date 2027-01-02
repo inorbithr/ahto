@@ -56,9 +56,9 @@ func TestStreamEndsWhenTheGrantIsTakenBack(t *testing.T) {
 	for _, recheck := range []bool{true, false} {
 		f := newFixture(t)
 		c, _, grant := f.withRead(t, "p1")
-		opts := protocol.Options{Version: "test", Environment: "development", Logger: f.logger, Local: []protocol.Local{f.svc.Local()}, Authorize: f.svc.Authorize, RecheckEvery: 20 * time.Millisecond}
+		opts := protocol.Options{Version: "test", Environment: "development", Logger: f.logger, Local: []protocol.Local{f.svc.Local()}, Identity: protocol.Identity{Authorize: f.svc.Authorize}, RecheckEvery: 20 * time.Millisecond}
 		if recheck {
-			opts.Recheck = f.svc.Reauthorize
+			opts.Identity.Recheck = f.svc.Reauthorize
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		g, err := protocol.New(t.Context(), protocol.Settings{}, opts)

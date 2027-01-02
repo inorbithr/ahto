@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hashicorp/raft"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
@@ -73,17 +74,23 @@ func hangup(pid int) error {
 // on SIGHUP and after a call that saves a network or p2p.enabled (Reload). With p2p off the
 // runtime is empty, so the first network starts without a restart: it opens no port, dials
 // nobody and writes no file. Bootstrap dials run in the background, so a bootstrap peer that
-// is down does not hold the gateway back. m is the node's identity (authorityMember), nil
-// when it is off. net is the P2PService over the nodes and their share lists (RFC 0034).
+// is down does not hold the gateway back. who holds the node's identity (authorityMember),
+// none while it is off. net is the P2PService over the nodes and their share lists (RFC 0034).
 // stop closes them all.
-func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err error) {
+func serveP2P(ctx context.Context) (who *signIn, net *p2p.Server, stop func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if cfg.P2P.Enabled && len(cfg.P2P.Networks) == 0 {
 		_, err := cfg.P2P.Network("")
 		return nil, nil, nil, err
 	}
+	if cfg, err = settleFirstKeys(ctx, cfg); err != nil {
+		return nil, nil, nil, err
+	}
 	nodeCtx, cancel := context.WithCancel(ctx)
-	r := &p2pRuntime{base: ctx, ctx: nodeCtx, shares: p2p.NewShares(nil)}
+	r := &p2pRuntime{who: signInOf(nil), base: ctx, ctx: nodeCtx, shares: p2p.NewShares(nil)}
+	r.who.start = func(ctx context.Context, s p2p.Settings, n p2p.Network, first *firstStart) error {
+		return r.srv.Hold(func() error { return r.turnOn(ctx, s, n, first) })
+	}
 	r.srv = p2p.NewServer(nil, r.shares).WithReload(r.reload).WithPhone(p2p.OffPhoneLink())
 	if err := r.apply(cfg, true); err != nil {
 		cancel()
@@ -105,9 +112,10 @@ func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err
 	})
 	var once sync.Once
 	if r.m != nil {
+		r.who.m.Store(r.m)
 		r.srv.SetSignIn(r.m.network)
 	}
-	return r.m, r.srv, func() {
+	return r.who, r.srv, func() {
 		once.Do(func() {
 			cancel()
 			stopHangup()
@@ -123,7 +131,8 @@ type p2pRuntime struct {
 	ctx    context.Context // lives as long as the nodes
 	srv    *p2p.Server
 	shares *p2p.Shares
-	m      *member         // the authority member, at most one, only from startup
+	m      *member         // the authority member, at most one: from the start, or since turnOn
+	who    *signIn         // what the gateway asks for m
 	push   *p2p.PushSender // of the phone link while it runs, nil when p2p.phone.push is off
 	attest p2p.PhoneSetup  // AttestMode and AttestApp of the phone link while it runs
 	phone  bool            // the phone link runs
@@ -239,8 +248,13 @@ func (r *p2pRuntime) apply(cfg Settings, startup bool) (err error) {
 				if err := freshFounding(s, n); err != nil {
 					return err
 				}
-				if nm, err = authorityMember(s, n, nd); err != nil {
+				if nm, err = authorityMember(s, n, nd, nil); err != nil {
 					return err
+				}
+				if mark, err := began(s, n); err != nil || mark != beganOn {
+					if err := markBegan(s, n, beganOn); err != nil { // a first key later is refused by the group's files too
+						log.Warn().Err(err).Str("network", n.ID).Msg("identity: the mark that sign-in began was not written")
+					}
 				}
 			}
 			st := nd.Self()
@@ -427,6 +441,57 @@ func newWithRetry(s p2p.Settings, n p2p.Network) (nd *p2p.Node, err error) {
 		}
 		time.Sleep(restartBackoff[i])
 	}
+}
+
+// authorityWait bounds the wait for a sign-in service started beside the running gateway to lead.
+const authorityWait = 10 * time.Second
+
+// turnOn starts the sign-in service of n, a network that runs here and was founded since, and puts it in
+// force without a restart: the service first, the switch once it leads (atlas/rfc/0059). The node keeps its
+// connections. After an error the gateway goes on as it
+// was; the setting and the founding files are the caller's to take back. The Server's mutex covers it, as it does apply.
+// first, when it is not nil, is a person's first key, and what has to be done between the start and
+// the switch.
+func (r *p2pRuntime) turnOn(ctx context.Context, s p2p.Settings, n p2p.Network, first *firstStart) (err error) {
+	if r.m != nil {
+		return fmt.Errorf("network %s runs this gateway's sign-in already", r.m.network)
+	}
+	i := slices.IndexFunc(r.run, func(rn runningNode) bool { return rn.id == n.ID })
+	if i < 0 || !n.Authority.Member {
+		return fmt.Errorf("network %s does not run here with sign-in", n.ID)
+	}
+	nd := r.run[i].nd
+	m, err := authorityMember(s, n, nd, first.personKey())
+	if err != nil {
+		nd.Unfollow()
+		return err
+	}
+	defer func() {
+		if err != nil {
+			m.close()
+			nd.Unfollow()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	defer cancel()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for m.group.State() != raft.Leader || m.svc.NotReady() != "" {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the sign-in of network %s was not ready in time: %w", n.ID, ctx.Err())
+		case <-tick.C:
+		}
+	}
+	if err := first.commit(ctx, nd, m); err != nil {
+		return err
+	}
+	if err := r.who.turnOn(m); err != nil {
+		return err
+	}
+	r.m, r.run[i].cfg = m, n
+	r.srv.SetSignIn(n.ID)
+	return nil
 }
 
 // close stops the server (a later reload starts nothing), drains and closes every node,

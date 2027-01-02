@@ -27,8 +27,10 @@ const (
 	// no network founded on this node waits for a restart. ReasonRestartRequired: the same call
 	// when a network was founded or joined since the gateway started, so the identity service
 	// mounts at its next start.
-	ReasonIdentityOff     = "identity_off"
-	ReasonRestartRequired = "restart_required"
+	ReasonIdentityOff = "identity_off"
+	// ReasonIdentitySwitched: sign-in was turned on since this stream began.
+	ReasonIdentitySwitched = "identity_switched"
+	ReasonRestartRequired  = "restart_required"
 	// ReasonForeignOrigin: a write that carries the session cookie from a page that is not the
 	// gateway's own origin.
 	ReasonForeignOrigin = "foreign_origin"

@@ -141,4 +141,16 @@ func TestRevokeMemberRefusals(t *testing.T) {
 	if after.Len() != l.Len() {
 		t.Errorf("the refusals left %d log entries, want %d", after.Len(), l.Len())
 	}
+
+	// With sign-in on, a member that only the member log names is still removed.
+	if !na.g.policy.Load().Allowed(b) {
+		t.Fatal("the member is not let in before its removal")
+	}
+	res, err := srv.RevokeMember(t.Context(), &p2pv1.RevokeMemberRequest{Network: "acme", PeerId: b.String()})
+	if err != nil || res.GetEntryIndex() < int64(l.Len()) { //nolint:gosec // a log length
+		t.Errorf("a member of the member log alone: %v, %v", res, err)
+	}
+	if na.g.policy.Load().Allowed(b) {
+		t.Error("the removed member is still let in")
+	}
 }

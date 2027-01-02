@@ -134,7 +134,7 @@ func TestPhoneLinkAloneMakesAPicture(t *testing.T) {
 	}
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
 		Version: "test", Environment: "development", Logger: f.logger,
-		Local: []protocol.Local{f.svc.Local(), pics}, Authorize: f.svc.Authorize, Recheck: f.svc.Reauthorize,
+		Local: []protocol.Local{f.svc.Local(), pics}, Identity: protocol.Identity{Authorize: f.svc.Authorize, Recheck: f.svc.Reauthorize},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -238,8 +238,8 @@ func TestWatchLinkEndsWhenPhoneLinkIsTakenBack(t *testing.T) {
 	watch := rpcOf(t, "phonelink", p2pv1.File_ahto_p2p_v1_phonelink_proto.Services().ByName("PhoneLinkService").Methods().ByName("WatchLink"))
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
 		Version: "test", Environment: "development", Logger: f.logger,
-		Local:     []protocol.Local{f.svc.Local(), {Name: "phonelink", Desc: &p2pv1.PhoneLinkService_ServiceDesc, Impl: phoneStub{}}},
-		Authorize: f.svc.Authorize, Recheck: f.svc.Reauthorize, RecheckEvery: 20 * time.Millisecond,
+		Local:    []protocol.Local{f.svc.Local(), {Name: "phonelink", Desc: &p2pv1.PhoneLinkService_ServiceDesc, Impl: phoneStub{}}},
+		Identity: protocol.Identity{Authorize: f.svc.Authorize, Recheck: f.svc.Reauthorize}, RecheckEvery: 20 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -34,11 +34,11 @@ func TestGetInfoWritesNeedToken(t *testing.T) {
 		{"remote on a loopback bind, token", Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: infoToken}, Options{}, true},
 		{"allow_remote off, token", Settings{WriteToken: infoToken}, Options{}, false},
 		{"allow_remote off, no token", Settings{}, Options{}, false},
-		{"sign-in on", Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: infoToken}, Options{Authorize: signIn}, false},
+		{"sign-in on", Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: infoToken}, Options{Identity: Identity{Authorize: signIn}}, false},
 		{"remote, sign-in off, no token", Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: ""}, Options{}, false},
-		{"remote, sign-in on, no token", Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: ""}, Options{Authorize: signIn}, false},
+		{"remote, sign-in on, no token", Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: ""}, Options{Identity: Identity{Authorize: signIn}}, false},
 		{"public, remote, sign-in off, token", Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: infoToken}, Options{Public: true}, true},
-		{"public, remote, sign-in on, token", Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: infoToken}, Options{Public: true, Authorize: signIn}, false},
+		{"public, remote, sign-in on, token", Settings{AllowRemote: true, Listen: "0.0.0.0:8080", WriteToken: infoToken}, Options{Public: true, Identity: Identity{Authorize: signIn}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, url := serveWith(t, tc.set, tc.opts)

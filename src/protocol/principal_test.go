@@ -24,7 +24,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
-// TestAuthorizeCaller proves the guard hands Options.Authorize the caller it saw (the
+// TestAuthorizeCaller proves the guard hands Identity.Authorize the caller it saw (the
 // session from the header, else the cookie, hashed; loopback) and that a refusal never
 // reaches the backend.
 func TestAuthorizeCaller(t *testing.T) {
@@ -32,7 +32,7 @@ func TestAuthorizeCaller(t *testing.T) {
 		mu   sync.Mutex
 		seen []Caller
 	)
-	_, url := serveWith(t, Settings{}, Options{Authorize: func(c *Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
+	_, url := serveWith(t, Settings{}, Options{Identity: Identity{Authorize: func(c *Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		seen = append(seen, *c)
@@ -40,7 +40,7 @@ func TestAuthorizeCaller(t *testing.T) {
 			return "", status.Error(codes.PermissionDenied, "no")
 		}
 		return "p1", nil
-	}})
+	}}})
 	secret := strings.Repeat("ab", 32)
 	hash := sha256.Sum256(must(hex.DecodeString(secret)))
 
@@ -85,13 +85,12 @@ func TestAuthorizeCaller(t *testing.T) {
 	}
 }
 
-// Options.Redact is asked once for each call Authorize let through and edits the answer every
+// Identity.Redact is asked once for each call Authorize let through and edits the answer every
 // surface sends; a call it returns nil for is answered as the backend sent it.
 func TestRedactEditsAnswers(t *testing.T) {
 	asked := 0
 	_, url := serveWith(t, Settings{}, Options{
-		Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil },
-		Redact: func(_ *Caller, rpc *transcode.Rpc) func(proto.Message) error {
+		Identity: Identity{Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil }, Redact: func(_ *Caller, rpc *transcode.Rpc) func(proto.Message) error {
 			asked++
 			if rpc.Short != "base.Ping" {
 				return nil
@@ -105,7 +104,7 @@ func TestRedactEditsAnswers(t *testing.T) {
 				r.Set(fd, protoreflect.ValueOfString("redacted"))
 				return nil
 			}
-		},
+		}},
 	})
 	if _, body := do(t, "GET", url+"/v1/base/ping?message=hi", ""); !strings.Contains(body, "redacted") || strings.Contains(body, "hi") {
 		t.Errorf("the answer was not edited: %s", body)
@@ -131,8 +130,7 @@ func must[T any](v T, err error) T {
 // A message of a stream that Redact refuses is left out; the stream goes on with the next one.
 func TestRedactLeavesARefusedMessageOutOfAStream(t *testing.T) {
 	g, _ := serveWith(t, Settings{}, Options{
-		Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil },
-		Redact: func(*Caller, *transcode.Rpc) func(proto.Message) error {
+		Identity: Identity{Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil }, Redact: func(*Caller, *transcode.Rpc) func(proto.Message) error {
 			return func(m proto.Message) error {
 				r := m.ProtoReflect()
 				if r.Get(r.Descriptor().Fields().ByName("sequence")).Int() == 2 {
@@ -140,7 +138,7 @@ func TestRedactLeavesARefusedMessageOutOfAStream(t *testing.T) {
 				}
 				return nil
 			}
-		},
+		}},
 	})
 	rpc := &transcode.Rpc{Backend: BaseBackend, Method: basev1.File_ahto_base_v1_base_proto.Services().ByName("BaseService").Methods().ByName("Watch"), Bindings: []transcode.Binding{{Verb: http.MethodGet}}}
 	s, err := g.Invoke(WithCaller(t.Context(), &Caller{Loopback: true}), SurfaceREST, rpc, &basev1.WatchRequest{Count: 3, IntervalMs: 1})
@@ -290,7 +288,7 @@ func TestForgedLoopbackHeaderIgnored(t *testing.T) {
 // gateway's own origin (or Sec-Fetch-Site same-origin or none when it sends no Origin). A session in the
 // header, a read, and a request with no browser headers are not held to it.
 func TestSessionWriteOwnOrigin(t *testing.T) {
-	_, url := serveWith(t, Settings{}, Options{Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil }})
+	_, url := serveWith(t, Settings{}, Options{Identity: Identity{Authorize: func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "p1", nil }}})
 	secret := strings.Repeat("ab", 32)
 	cookie := asPage(url, secret)
 	host := strings.TrimPrefix(url, "http://")

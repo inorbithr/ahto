@@ -112,7 +112,7 @@ var surfaceWhat = map[string]string{
 // guide builds the guide for a request. backend, when set, keeps one backend.
 func (g *Gateway) guide(r *http.Request, full bool, backend string) guide {
 	prefix := ForwardedPrefix(r)
-	out := guide{Version: g.opts.Version, Public: g.opts.Public, Identity: g.opts.Authorize != nil, Origin: origin(r), Prefix: prefix, Full: full}
+	out := guide{Version: g.opts.Version, Public: g.opts.Public, Identity: g.identity().on(), Origin: origin(r), Prefix: prefix, Full: full}
 	for _, m := range g.Surfaces() {
 		out.Surfaces = append(out.Surfaces, guideSurface{Name: m.Name(), Path: prefix + m.At, What: surfaceWhat[m.Name()]})
 	}

@@ -180,7 +180,7 @@ func (g *Gateway) openAPIOf(entries []apiRpc) map[string]any {
 			item[strings.ToLower(b.Verb)] = op
 		}
 	}
-	identity := g.opts.Authorize != nil
+	identity := g.identity().on()
 	components := map[string]any{"schemas": map[string]any{"Problem": map[string]any{
 		"type": "object",
 		"properties": map[string]any{

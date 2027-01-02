@@ -80,7 +80,7 @@ func (g *Gateway) Router() http.Handler {
 // set. A page on another site can make the browser call a loopback address (DNS
 // rebinding, cross-site requests); the Host and Origin headers give that away. The
 // socket peer must be loopback too: a Host header is the caller's to choose. This is
-// not authentication: it hands the request's Caller to Invoke, where Options.Authorize
+// not authentication: it hands the request's Caller to Invoke, where Identity.Authorize
 // decides when it is set, and which passes the Caller on to the backend either way.
 func (g *Gateway) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,8 +112,8 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		}
 		v := &visit{client: clientOf(r), header: w.Header(), key: r.Header.Get(HeaderIdempotencyKey)}
 		caller := callerOf(w, r, local)
-		if g.opts.Tester != nil && v.client != "" && caller.HasSession {
-			v.tester = g.opts.Tester(caller)
+		if f := g.identity().Tester; f != nil && v.client != "" && caller.HasSession {
+			v.tester = f(caller)
 		}
 		if g.testerLink != nil && v.tester == "" {
 			if v.tester = g.testerLink.of(r, v.client); v.tester != "" {
@@ -268,16 +268,13 @@ func (g *Gateway) healthz(w http.ResponseWriter, r *http.Request) {
 }
 
 // namesVisible says whether the caller of r may see repository names: as ListRepositories
-// decides it (Options.NamesVisible), so an anonymous caller of a sign-in gateway gets none.
+// decides it (Identity.NamesVisible), so an anonymous caller of a sign-in gateway gets none.
 func (g *Gateway) namesVisible(r *http.Request) bool {
-	if g.opts.NamesVisible == nil {
-		return true
-	}
 	ctx := r.Context()
 	if c := CallerOf(ctx); c != nil && c.HasSession {
 		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(MDSession, hex.EncodeToString(c.Session[:])))
 	}
-	return g.opts.NamesVisible(ctx)
+	return g.mayName(ctx)
 }
 
 func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {

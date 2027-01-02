@@ -20,13 +20,13 @@ import (
 
 // monitorService is the monitor service over the settings service, which saves the monitors
 // added through it (monitor.Store). Only `ahto serve` starts its loop (gateway).
-func monitorService(ctx context.Context, _ *ucli.Command, cfg Settings, set *settings.Server, m *member) (*monitor.Service, error) {
+func monitorService(ctx context.Context, _ *ucli.Command, cfg Settings, set *settings.Server, who *signIn) (*monitor.Service, error) {
 	return monitor.New(ctx, monitor.Options{
 		Settings: cfg.Monitors,
 		Dir:      cfg.Monitors.Dir,
 		Store:    set,
 		Public:   cfg.Public,
-		Admin:    adminOf(m),
+		Admin:    who.admin,
 	})
 }
 

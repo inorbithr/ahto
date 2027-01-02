@@ -694,7 +694,7 @@ func TestStreamQuietBeforeFirstMessage(t *testing.T) {
 	}
 	q := &quietCall{release: make(chan struct{})}
 	_, cancel := context.WithCancel(t.Context())
-	call := &Stream{gateway: g, rpc: rpc, call: q, cancel: cancel}
+	call := &Stream{gateway: g, identity: g.identity(), rpc: rpc, call: q, cancel: cancel}
 	rec := httptest.NewRecorder()
 	go func() { time.Sleep(150 * time.Millisecond); close(q.release) }()
 	writeEvents(rec, call)
@@ -710,9 +710,9 @@ func TestStreamQuietBeforeFirstMessage(t *testing.T) {
 // One person holds a few streams at most: the next is refused with a reason, and a
 // closed stream frees its slot.
 func TestStreamsPerPerson(t *testing.T) {
-	_, url := serveWith(t, Settings{Limits: Limits{Streams: 1}}, Options{Authorize: func(c *Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
+	_, url := serveWith(t, Settings{Limits: Limits{Streams: 1}}, Options{Identity: Identity{Authorize: func(c *Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
 		return "alice", nil
-	}})
+	}}})
 	open := func() (*http.Response, context.CancelFunc) {
 		ctx, cancel := context.WithCancel(t.Context())
 		req, _ := http.NewRequestWithContext(ctx, "POST", url+"/v1/base/watch", strings.NewReader(`{"count":2,"interval_ms":5000}`))
@@ -786,7 +786,7 @@ func TestStreamCloseAfterClientGone(t *testing.T) {
 	}
 	for range 200 {
 		ctx, cancel := context.WithCancel(t.Context())
-		call := &Stream{gateway: g, rpc: rpc, call: &answerThenWait{ctx: ctx}, cancel: cancel}
+		call := &Stream{gateway: g, identity: g.identity(), rpc: rpc, call: &answerThenWait{ctx: ctx}, cancel: cancel}
 		writeEvents(&deadWriter{h: http.Header{}}, call)
 		call.Close()
 	}

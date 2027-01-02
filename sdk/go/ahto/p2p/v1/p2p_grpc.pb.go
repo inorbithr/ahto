@@ -31,6 +31,9 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	P2PService_CreateNetwork_FullMethodName       = "/ahto.p2p.v1.P2PService/CreateNetwork"
+	P2PService_BeginFirstKey_FullMethodName       = "/ahto.p2p.v1.P2PService/BeginFirstKey"
+	P2PService_FinishFirstKey_FullMethodName      = "/ahto.p2p.v1.P2PService/FinishFirstKey"
+	P2PService_DiscardFirstKey_FullMethodName     = "/ahto.p2p.v1.P2PService/DiscardFirstKey"
 	P2PService_CreateInvite_FullMethodName        = "/ahto.p2p.v1.P2PService/CreateInvite"
 	P2PService_JoinNetwork_FullMethodName         = "/ahto.p2p.v1.P2PService/JoinNetwork"
 	P2PService_AnnounceJoin_FullMethodName        = "/ahto.p2p.v1.P2PService/AnnounceJoin"
@@ -78,6 +81,28 @@ type P2PServiceClient interface {
 	// when the key, the CA, the log or the settings file cannot be written; the message says
 	// when the node key was kept and will be reused.
 	CreateNetwork(ctx context.Context, in *CreateNetworkRequest, opts ...grpc.CallOption) (*CreateNetworkResponse, error)
+	// The first half of `ahto identity first-key`: what a person's own key signs to turn sign-in on
+	// for a network of this node that takes invites, and how far that network is. The nonce works
+	// once, for five minutes, and ends the one before; with sign-in on there is none. Nothing is
+	// written. Only for a program on this machine: a web page is refused. Errors:
+	// PERMISSION_DENIED with reason not_this_machine; FAILED_PRECONDITION with reason
+	// no_first_key_network when no network here takes invites, or several do and none is named,
+	// and sign_in_on when sign-in is on with another network.
+	BeginFirstKey(ctx context.Context, in *BeginFirstKeyRequest, opts ...grpc.CallOption) (*BeginFirstKeyResponse, error)
+	// The second half: turns sign-in on with the key as the owner's, while the gateway runs. Both
+	// signatures are over the text of BeginFirstKey; the node key's shows that the caller can read
+	// that key. From the answer on every caller needs a session. Errors: PERMISSION_DENIED with
+	// reason not_this_machine or first_key_signature; FAILED_PRECONDITION with reason
+	// first_key_nonce (used, replaced or too old: begin again), other_first_key (a start that did
+	// not finish left another key) or start_failed (the gateway goes on without sign-in, and the
+	// same key may try again); INTERNAL with reason saved_not_on when the setting could not be
+	// taken back after a failure: the next start of the gateway takes it back.
+	FinishFirstKey(ctx context.Context, in *FinishFirstKeyRequest, opts ...grpc.CallOption) (*FinishFirstKeyResponse, error)
+	// Sets the founding of a first key that did not finish aside, for a key that is gone: the next
+	// BeginFirstKey begins anew. The files stay on this node under another name. Errors:
+	// PERMISSION_DENIED with reason not_this_machine or first_key_signature; FAILED_PRECONDITION
+	// with reason first_key_nonce, or sign_in_on when sign-in was ever on with it.
+	DiscardFirstKey(ctx context.Context, in *DiscardFirstKeyRequest, opts ...grpc.CallOption) (*DiscardFirstKeyResponse, error)
 	// Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
 	// invite` does. The response carries the invite, the fingerprint (send it apart from the
 	// invite) and whether the network has a pre-shared key (the invite never carries it).
@@ -263,6 +288,36 @@ func (c *p2PServiceClient) CreateNetwork(ctx context.Context, in *CreateNetworkR
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateNetworkResponse)
 	err := c.cc.Invoke(ctx, P2PService_CreateNetwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) BeginFirstKey(ctx context.Context, in *BeginFirstKeyRequest, opts ...grpc.CallOption) (*BeginFirstKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BeginFirstKeyResponse)
+	err := c.cc.Invoke(ctx, P2PService_BeginFirstKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) FinishFirstKey(ctx context.Context, in *FinishFirstKeyRequest, opts ...grpc.CallOption) (*FinishFirstKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FinishFirstKeyResponse)
+	err := c.cc.Invoke(ctx, P2PService_FinishFirstKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) DiscardFirstKey(ctx context.Context, in *DiscardFirstKeyRequest, opts ...grpc.CallOption) (*DiscardFirstKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DiscardFirstKeyResponse)
+	err := c.cc.Invoke(ctx, P2PService_DiscardFirstKey_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -512,6 +567,28 @@ type P2PServiceServer interface {
 	// when the key, the CA, the log or the settings file cannot be written; the message says
 	// when the node key was kept and will be reused.
 	CreateNetwork(context.Context, *CreateNetworkRequest) (*CreateNetworkResponse, error)
+	// The first half of `ahto identity first-key`: what a person's own key signs to turn sign-in on
+	// for a network of this node that takes invites, and how far that network is. The nonce works
+	// once, for five minutes, and ends the one before; with sign-in on there is none. Nothing is
+	// written. Only for a program on this machine: a web page is refused. Errors:
+	// PERMISSION_DENIED with reason not_this_machine; FAILED_PRECONDITION with reason
+	// no_first_key_network when no network here takes invites, or several do and none is named,
+	// and sign_in_on when sign-in is on with another network.
+	BeginFirstKey(context.Context, *BeginFirstKeyRequest) (*BeginFirstKeyResponse, error)
+	// The second half: turns sign-in on with the key as the owner's, while the gateway runs. Both
+	// signatures are over the text of BeginFirstKey; the node key's shows that the caller can read
+	// that key. From the answer on every caller needs a session. Errors: PERMISSION_DENIED with
+	// reason not_this_machine or first_key_signature; FAILED_PRECONDITION with reason
+	// first_key_nonce (used, replaced or too old: begin again), other_first_key (a start that did
+	// not finish left another key) or start_failed (the gateway goes on without sign-in, and the
+	// same key may try again); INTERNAL with reason saved_not_on when the setting could not be
+	// taken back after a failure: the next start of the gateway takes it back.
+	FinishFirstKey(context.Context, *FinishFirstKeyRequest) (*FinishFirstKeyResponse, error)
+	// Sets the founding of a first key that did not finish aside, for a key that is gone: the next
+	// BeginFirstKey begins anew. The files stay on this node under another name. Errors:
+	// PERMISSION_DENIED with reason not_this_machine or first_key_signature; FAILED_PRECONDITION
+	// with reason first_key_nonce, or sign_in_on when sign-in was ever on with it.
+	DiscardFirstKey(context.Context, *DiscardFirstKeyRequest) (*DiscardFirstKeyResponse, error)
 	// Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
 	// invite` does. The response carries the invite, the fingerprint (send it apart from the
 	// invite) and whether the network has a pre-shared key (the invite never carries it).
@@ -696,6 +773,15 @@ type UnimplementedP2PServiceServer struct{}
 func (UnimplementedP2PServiceServer) CreateNetwork(context.Context, *CreateNetworkRequest) (*CreateNetworkResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateNetwork not implemented")
 }
+func (UnimplementedP2PServiceServer) BeginFirstKey(context.Context, *BeginFirstKeyRequest) (*BeginFirstKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method BeginFirstKey not implemented")
+}
+func (UnimplementedP2PServiceServer) FinishFirstKey(context.Context, *FinishFirstKeyRequest) (*FinishFirstKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FinishFirstKey not implemented")
+}
+func (UnimplementedP2PServiceServer) DiscardFirstKey(context.Context, *DiscardFirstKeyRequest) (*DiscardFirstKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DiscardFirstKey not implemented")
+}
 func (UnimplementedP2PServiceServer) CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateInvite not implemented")
 }
@@ -791,6 +877,60 @@ func _P2PService_CreateNetwork_Handler(srv interface{}, ctx context.Context, dec
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(P2PServiceServer).CreateNetwork(ctx, req.(*CreateNetworkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_BeginFirstKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BeginFirstKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).BeginFirstKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_BeginFirstKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).BeginFirstKey(ctx, req.(*BeginFirstKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_FinishFirstKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FinishFirstKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).FinishFirstKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_FinishFirstKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).FinishFirstKey(ctx, req.(*FinishFirstKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_DiscardFirstKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DiscardFirstKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).DiscardFirstKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_DiscardFirstKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).DiscardFirstKey(ctx, req.(*DiscardFirstKeyRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1151,6 +1291,18 @@ var P2PService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateNetwork",
 			Handler:    _P2PService_CreateNetwork_Handler,
+		},
+		{
+			MethodName: "BeginFirstKey",
+			Handler:    _P2PService_BeginFirstKey_Handler,
+		},
+		{
+			MethodName: "FinishFirstKey",
+			Handler:    _P2PService_FinishFirstKey_Handler,
+		},
+		{
+			MethodName: "DiscardFirstKey",
+			Handler:    _P2PService_DiscardFirstKey_Handler,
 		},
 		{
 			MethodName: "CreateInvite",

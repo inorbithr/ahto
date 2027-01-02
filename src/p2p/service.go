@@ -43,7 +43,7 @@ type Server struct {
 	applied   atomic.Pointer[Settings] // SetApplied
 	appliedMu sync.Mutex               // orders SetApplied and OnApplied
 	onApplied []func(Settings)
-	signIn    string // the network that carries the gateway's sign-in: SetSignIn
+	signIn    atomic.Value // string, the network that carries the gateway's sign-in: SetSignIn
 	// revoked is the revoked invite ids, set by WithOps when Ops.RevokedPath is.
 	revoked *Revoked
 }
@@ -69,7 +69,12 @@ type Ops struct {
 	Begin  func() (undo Undo)
 	Create func(context.Context, *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error)
 	Invite func(context.Context, *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error)
-	Join   func(context.Context, *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error)
+	// BeginFirstKey and FinishFirstKey turn sign-in on with a person's first key (RFC 0059).
+	BeginFirstKey  func(context.Context, *p2pv1.BeginFirstKeyRequest) (*p2pv1.BeginFirstKeyResponse, error)
+	FinishFirstKey func(context.Context, *p2pv1.FinishFirstKeyRequest) (*p2pv1.FinishFirstKeyResponse, error)
+	// DiscardFirstKey sets the founding of one that did not finish aside.
+	DiscardFirstKey func(context.Context, *p2pv1.DiscardFirstKeyRequest) (*p2pv1.DiscardFirstKeyResponse, error)
+	Join            func(context.Context, *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error)
 	// Admit, Publish and Finish finish a join: the admin admits the joiner (and seals the
 	// pre-shared key to it) and publishes the log; the joiner opens the grant.
 	Admit   func(context.Context, *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error)
@@ -180,6 +185,44 @@ func (s *Server) CreateNetwork(ctx context.Context, req *p2pv1.CreateNetworkRequ
 	}
 	res.RestartRequired, res.AlsoStarted = restart, s.startedSince(before, res.GetNetwork())
 	return res, nil
+}
+
+// fromThisMachine refuses a caller on another machine and any web page, also one of this gateway:
+// a page could be made to begin in the name of whoever has it open.
+func fromThisMachine(ctx context.Context) error {
+	if protocol.FromGateway(ctx, protocol.MDLoopback) != "1" || protocol.FromGateway(ctx, protocol.MDOrigin) != "" || protocol.FromGateway(ctx, protocol.MDPage) != "" {
+		return protocol.ReasonStatus(codes.PermissionDenied, protocol.ReasonNotThisMachine, "only a program on the gateway's machine may do this", nil)
+	}
+	return nil
+}
+
+// thisMachine runs op, one of the calls of a first key, for a program on this machine.
+func thisMachine[Req, Res any](ctx context.Context, req Req, op func(context.Context, Req) (Res, error)) (res Res, err error) {
+	if op == nil {
+		return res, status.Error(codes.Unimplemented, "this gateway cannot turn sign-in on")
+	}
+	if err := fromThisMachine(ctx); err != nil {
+		return res, err
+	}
+	if res, err = op(ctx, req); err != nil {
+		return res, opError(err)
+	}
+	return res, nil
+}
+
+// BeginFirstKey answers what a person's first key signs.
+func (s *Server) BeginFirstKey(ctx context.Context, req *p2pv1.BeginFirstKeyRequest) (*p2pv1.BeginFirstKeyResponse, error) {
+	return thisMachine(ctx, req, s.ops.BeginFirstKey)
+}
+
+// FinishFirstKey turns sign-in on with the key of req.
+func (s *Server) FinishFirstKey(ctx context.Context, req *p2pv1.FinishFirstKeyRequest) (*p2pv1.FinishFirstKeyResponse, error) {
+	return thisMachine(ctx, req, s.ops.FinishFirstKey)
+}
+
+// DiscardFirstKey sets the founding of a first key that did not finish aside.
+func (s *Server) DiscardFirstKey(ctx context.Context, req *p2pv1.DiscardFirstKeyRequest) (*p2pv1.DiscardFirstKeyResponse, error) {
+	return thisMachine(ctx, req, s.ops.DiscardFirstKey)
 }
 
 // CreateInvite makes an invite for a network. Its answer is never logged here.
@@ -475,7 +518,14 @@ func (s *Server) Applied() Settings {
 
 // SetSignIn names the network that carries the gateway's sign-in (authority.member); its node
 // is not taken away while the gateway runs. Set once, before the server serves.
-func (s *Server) SetSignIn(network string) { s.signIn = network }
+func (s *Server) SetSignIn(network string) { s.signIn.Store(network) }
+
+// Hold runs f while no reload runs, for a change of what runs that is not one.
+func (s *Server) Hold(f func() error) error {
+	s.rl.mu.Lock()
+	defer s.rl.mu.Unlock()
+	return f()
+}
 
 // On reports whether networking is on in this process now.
 func (s *Server) On() bool { return s.Applied().Enabled }
@@ -486,7 +536,9 @@ func (s *Server) Local() (protocol.Local, error) {
 	if err != nil {
 		return protocol.Local{}, err
 	}
-	return protocol.Local{Name: Name, Desc: &p2pv1.P2PService_ServiceDesc, Impl: s, Files: files}, nil
+	// An agent's BeginFirstKey would end the nonce the person is just signing, and none has a use for the three.
+	return protocol.Local{Name: Name, Desc: &p2pv1.P2PService_ServiceDesc, Impl: s, Files: files,
+		NoTools: []string{"BeginFirstKey", "FinishFirstKey", "DiscardFirstKey"}}, nil
 }
 
 // ListNetworks lists every network this node runs, in config order, then each network the

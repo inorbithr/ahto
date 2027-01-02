@@ -45,8 +45,9 @@ type member struct {
 // authorityMember is the identity of network n on node nd, nil (identity off) unless n's
 // authority.member is set: then this node is a voter of the network's authority group,
 // bootstrapped with authority.voters (this node alone by default), and its gateway serves
-// sign-in and asks every caller for a session.
-func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, error) {
+// sign-in and asks every caller for a session. first is the person's key a first start brings
+// (foundingKeys), nil for every other start.
+func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node, first []byte) (*member, error) {
 	if !n.Authority.Member {
 		return nil, nil
 	}
@@ -100,7 +101,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	}
 	le := authority.StartLease(g, ly, 0, nil)
 	stop := func() { le.Close(); _ = g.Close(); _ = tr.Close() }
-	guardian, root, err := founding(s, n, ca, nk, g)
+	guardian, root, err := founding(s, n, ca, nk, g, owner, first)
 	if err != nil {
 		stop()
 		return nil, err
@@ -191,10 +192,14 @@ func caHolder(s p2p.Settings, n p2p.Network) (ed25519.PrivateKey, error) {
 
 // founding hands g the founding log `ahto p2p ca init` wrote for n, when there is one, and
 // is this node's guardian, with the root of its locks to close, when the founding names its
-// key nk as one: the guardian that signed the first certificate signs its renewals.
-func founding(s p2p.Settings, n p2p.Network, ca []byte, nk ed25519.PrivateKey, g *authority.Group) (*authority.Guardian, *os.Root, error) {
+// key nk as one: the guardian that signed the first certificate signs its renewals. A founding
+// whose keys are not among mine is refused (foundingKeys).
+func founding(s p2p.Settings, n p2p.Network, ca []byte, nk ed25519.PrivateKey, g *authority.Group, mine ...[]byte) (*authority.Guardian, *os.Root, error) {
 	f, err := p2p.LoadLogV2(s.GenesisPath(n), n.ID, ca)
 	if err != nil || f.Len() == 0 {
+		return nil, nil, err
+	}
+	if err := foundingKeys(s, n, f, false, mine...); err != nil {
 		return nil, nil, err
 	}
 	g.Genesis(f)
@@ -251,22 +256,37 @@ func groupKeys(ids []peer.ID) ([]byte, error) {
 	return keys, nil
 }
 
+// providers are the secrets and client ids of the sign-in providers cfg names.
+func providers(cfg Settings) (secrets map[string]forge.Secret, ids map[string]string, err error) {
+	secrets, ids = map[string]forge.Secret{}, map[string]string{}
+	for name, p := range map[string]identity.SSOProvider{provider.NameGoogle: cfg.Identity.SSO.Google, provider.NameGitHub: cfg.Identity.SSO.GitHub} {
+		sec, err := p.Secret(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if sec != "" {
+			secrets[name] = sec
+		}
+		ids[name] = p.ClientIDFor(name)
+	}
+	return secrets, ids, nil
+}
+
+// providersSet says whether wireSignIn would mount a provider's sign-in for cfg.
+func providersSet(cfg Settings) bool {
+	secrets, ids, err := providers(cfg)
+	return err == nil && (len(secrets) > 0 || ids[provider.NameGitHub] != "")
+}
+
 // wireSignIn turns the provider sign-in of RFC 0059 on for member m: the client secrets are read
 // from the files identity.sso.<provider>.client_secret_file name, or the build's own (never logged), the sealing
 // key derives from the node key's seed, the gateway's port makes the browser's return address,
 // and a paired phone's relayed answer reaches the same completion as the loopback route. It
 // answers the surface the gateway mounts at /signin/. A provider with no secret is off (GitHub with a client id signs in by a code and needs none), and with none on it mounts nothing and answers a nil surface.
 func wireSignIn(cfg Settings, m *member, ph *p2p.PhoneLink) (protocol.Surface, error) {
-	secrets, ids := map[string]forge.Secret{}, map[string]string{}
-	for name, p := range map[string]identity.SSOProvider{provider.NameGoogle: cfg.Identity.SSO.Google, provider.NameGitHub: cfg.Identity.SSO.GitHub} {
-		sec, err := p.Secret(name)
-		if err != nil {
-			return nil, err
-		}
-		if sec != "" {
-			secrets[name] = sec
-		}
-		ids[name] = p.ClientIDFor(name)
+	secrets, ids, err := providers(cfg)
+	if err != nil {
+		return nil, err
 	}
 	// GitHub signs in by a code and needs no secret: a client id alone turns it on.
 	if len(secrets) == 0 && ids[provider.NameGitHub] == "" { // sign-in off: nothing mounted, and a listen value main accepts is not parsed

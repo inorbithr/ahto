@@ -354,7 +354,7 @@ func TestDispatchRefusals(t *testing.T) {
 			box := &fakeBox{}
 			srv, st := newPeer(t, s, box)
 			if c.opts != nil {
-				c.opts(&srv.dispatch)
+				c.opts(srv.dispatch())
 			}
 			srv.SetPublic(c.public)
 			req := c.req
@@ -931,7 +931,7 @@ func TestDispatchRecheck(t *testing.T) {
 	box, _ := blockingBox()
 	srv, st := newPeer(t, peerSettings(), box)
 	var calls atomic.Int32
-	srv.dispatch.Recheck = func(ctx context.Context) error {
+	srv.dispatch().Recheck = func(ctx context.Context) error {
 		calls.Add(1)
 		if protocol.FromGateway(ctx, protocol.MDPerson) != "p-admin" {
 			t.Error("recheck without the caller's metadata")
@@ -964,7 +964,7 @@ func TestDispatchRecheckBeforePatch(t *testing.T) {
 	box := &fakeBox{diff: []byte("diff --git a/main.go b/main.go\n")}
 	srv, _ := newPeer(t, peerSettings(), box)
 	var removed atomic.Bool
-	srv.dispatch.Recheck = func(context.Context) error {
+	srv.dispatch().Recheck = func(context.Context) error {
 		if removed.Load() {
 			return status.Error(codes.PermissionDenied, "not an admin of this network")
 		}
@@ -997,7 +997,7 @@ func TestDispatchRecheckBeforeEvents(t *testing.T) {
 	box := &fakeBox{diff: []byte("diff --git a/main.go b/main.go\n")}
 	srv, _ := newPeer(t, peerSettings(), box)
 	var removed atomic.Bool
-	srv.dispatch.Recheck = func(context.Context) error {
+	srv.dispatch().Recheck = func(context.Context) error {
 		if removed.Load() {
 			return status.Error(codes.PermissionDenied, "not an admin of this network")
 		}
@@ -1036,11 +1036,11 @@ func TestDispatchShareRecheckAtFetch(t *testing.T) {
 	box := &fakeBox{}
 	srv, _ := newPeer(t, peerSettings(), box)
 	var fetched atomic.Bool
-	srv.dispatch.Fetch = func(context.Context, string, string) ([]byte, error) {
+	srv.dispatch().Fetch = func(context.Context, string, string) ([]byte, error) {
 		fetched.Store(true)
 		return []byte("a tar"), nil
 	}
-	srv.afterAccept = func() { srv.dispatch.Shares.Set([]p2p.Network{{ID: testNetwork}}) }
+	srv.afterAccept = func() { srv.dispatch().Shares.Set([]p2p.Network{{ID: testNetwork}}) }
 	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
 	defer cancel()
 	stream, err := dial(t, srv).Dispatch(ctx, dispatchReq(nil))
@@ -1229,9 +1229,9 @@ func TestDispatchNeedsShare(t *testing.T) {
 			box := &fakeBox{}
 			srv, st := newPeer(t, peerSettings(), box)
 			if c.nilShare {
-				srv.dispatch.Shares = nil
+				srv.dispatch().Shares = nil
 			} else {
-				srv.dispatch.Shares = p2p.NewShares(c.networks)
+				srv.dispatch().Shares = p2p.NewShares(c.networks)
 			}
 			ctx := context.Background()
 			stream, err := dial(t, srv).Dispatch(asPerson(ctx, "p-admin"), dispatchReq(nil))
@@ -1267,7 +1267,7 @@ func TestDispatchNeedsShare(t *testing.T) {
 func TestDispatchFollowsReload(t *testing.T) {
 	srv, _ := newPeer(t, peerSettings(), &fakeBox{})
 	shares := p2p.NewShares([]p2p.Network{{ID: testNetwork}})
-	srv.dispatch.Shares = shares
+	srv.dispatch().Shares = shares
 	try := func() codes.Code {
 		stream, err := dial(t, srv).Dispatch(asPerson(context.Background(), "p-admin"), dispatchReq(nil))
 		if err == nil {
@@ -1693,11 +1693,11 @@ func TestDispatchMCPOptIn(t *testing.T) {
 			box := &fakeBox{}
 			srv, _ := newPeer(t, s, box)
 			var made, revoked []string
-			srv.dispatch.MCPBase = gw.URL
+			srv.dispatch().MCPBase = gw.URL
 			if c.noBase {
-				srv.dispatch.MCPBase = ""
+				srv.dispatch().MCPBase = ""
 			}
-			srv.dispatch.MCPCredential = func(_ context.Context, repo string, _ time.Duration) (string, func(context.Context), error) {
+			srv.dispatch().MCPCredential = func(_ context.Context, repo string, _ time.Duration) (string, func(context.Context), error) {
 				made = append(made, repo)
 				if !c.identity {
 					return "", func(context.Context) {}, nil
@@ -1773,7 +1773,7 @@ func TestSandboxMCPSetting(t *testing.T) {
 func TestDispatchRefusesNeverShare(t *testing.T) {
 	box := &fakeBox{}
 	srv, st := newPeer(t, peerSettings(), box)
-	srv.dispatch.Shares = p2p.NewShares([]p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
+	srv.dispatch().Shares = p2p.NewShares([]p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
 	ctx := context.Background()
 	run := func() error {
 		stream, err := dial(t, srv).Dispatch(asPerson(ctx, "p-admin"), dispatchReq(nil))
@@ -1785,7 +1785,7 @@ func TestDispatchRefusesNeverShare(t *testing.T) {
 	if err := run(); err != nil {
 		t.Fatalf("setup: the wide share refused: %v", err)
 	}
-	if err := srv.dispatch.Shares.SetNever([]string{"example.com/acme/*"}); err != nil {
+	if err := srv.dispatch().Shares.SetNever([]string{"example.com/acme/*"}); err != nil {
 		t.Fatalf("SetNever: %v", err)
 	}
 	err := run()

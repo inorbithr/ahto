@@ -37,9 +37,11 @@ func (g *Gateway) withUI(mux *http.ServeMux, next http.Handler) http.Handler {
 	// reading it. The token is injected only when the gate is live (identity off, token set)
 	// and the gateway takes no remote callers: with allow_remote the page goes to anyone who
 	// reaches the port or a proxy in front of it, and the token would open every write to them.
-	var token string
-	if g.opts.Authorize == nil && !g.settings.AllowRemote {
-		token = g.writeToken
+	pageToken := func() string {
+		if g.identity().on() || g.settings.AllowRemote {
+			return ""
+		}
+		return g.writeToken
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isGRPC(r) {
@@ -50,7 +52,7 @@ func (g *Gateway) withUI(mux *http.ServeMux, next http.Handler) http.Handler {
 			next.ServeHTTP(w, stripAPI(r))
 			return
 		}
-		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !g.owns(mux, r) && serveUI(ui, token, w, r) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !g.owns(mux, r) && serveUI(ui, pageToken(), w, r) {
 			return
 		}
 		next.ServeHTTP(w, r)

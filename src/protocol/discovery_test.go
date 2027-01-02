@@ -91,8 +91,8 @@ func TestDiscoveryAccess(t *testing.T) {
 		schemes bool
 	}{
 		{"off", Options{}, []string{"There is no authentication."}, false},
-		{"on", Options{Authorize: allow}, []string{"A call needs a session. ", "identity.VerifySignIn", "the " + SessionCookie + " cookie", "the " + SessionHeader + " header"}, true},
-		{"on, public", Options{Authorize: allow, Public: true}, []string{"A call needs a session, except a read outside identity.", "runs in public mode"}, true},
+		{"on", Options{Identity: Identity{Authorize: allow}}, []string{"A call needs a session. ", "identity.VerifySignIn", "the " + SessionCookie + " cookie", "the " + SessionHeader + " header"}, true},
+		{"on, public", Options{Identity: Identity{Authorize: allow}, Public: true}, []string{"A call needs a session, except a read outside identity.", "runs in public mode"}, true},
 	} {
 		_, url := serveWith(t, Settings{}, tc.opts)
 		var doc struct {

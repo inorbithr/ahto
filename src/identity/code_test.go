@@ -147,7 +147,7 @@ func TestOneTimeCodeAndLeaseThroughHandlerWithAllowRemote(t *testing.T) {
 	f.svc.Owner, _ = p2p.KeyV2(owner)
 	g, err := protocol.New(t.Context(), protocol.Settings{AllowRemote: true, Listen: "127.0.0.1:8080", WriteToken: "s3cret-write-token"}, protocol.Options{
 		Version: "test", Environment: "development", Logger: f.logger,
-		Local: []protocol.Local{f.svc.Local()}, Authorize: f.svc.Authorize,
+		Local: []protocol.Local{f.svc.Local()}, Identity: protocol.Identity{Authorize: f.svc.Authorize},
 	})
 	if err != nil {
 		t.Fatal(err)

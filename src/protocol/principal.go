@@ -150,7 +150,7 @@ type Authorize func(c *Caller, rpc *transcode.Rpc, req proto.Message) (string, e
 
 type callerKey struct{}
 
-// CallNote is what Options.Authorize learned about one call, for the MCP call log (atlas/rfc/0047,
+// CallNote is what Identity.Authorize learned about one call, for the MCP call log (atlas/rfc/0047,
 // P7): the person the call was made as and the grant it relied on, "" for none. It is set
 // for refused calls too, with no grant.
 type CallNote struct {
@@ -328,7 +328,7 @@ func (c *Caller) outgoing(ctx context.Context, person, surface, noFiles string, 
 }
 
 // Filtered says, in a backend, whether the gateway takes the records of some repositories out of
-// this call's answer (Options.Redact). A backend that counts, searches or pages its records leaves
+// this call's answer (Identity.Redact). A backend that counts, searches or pages its records leaves
 // those out itself, so that a total, a page token or a query says nothing about them.
 func Filtered(ctx context.Context) bool {
 	md, _ := metadata.FromIncomingContext(ctx)

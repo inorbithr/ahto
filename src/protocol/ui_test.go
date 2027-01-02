@@ -156,7 +156,7 @@ func TestWebAppWriteToken(t *testing.T) {
 
 	// Identity on (Authorize set): identity decides every call, so no token is injected.
 	auth := func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "someone", nil }
-	_, ident := serveWith(t, Settings{WriteToken: token}, Options{UI: app, Authorize: auth})
+	_, ident := serveWith(t, Settings{WriteToken: token}, Options{UI: app, Identity: Identity{Authorize: auth}})
 	if b := get(t, ident+"/").body; strings.Contains(b, "Ahto-Write") {
 		t.Errorf("index.html carries a token while identity is on:\n%.200s", b)
 	}

@@ -53,18 +53,18 @@ func onOffGateway(t *testing.T, saved string, fn func(ctx context.Context, svc *
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			m, svc, stop, err := serveP2P(ctx)
+			who, svc, stop, err := serveP2P(ctx)
 			if err != nil {
 				return err
 			}
 			defer stop()
 			cfg, _ := config.FromContext[Settings](ctx)
 			cfg.Protocol.WriteToken = "test" // the gateway checks it before the service is called
-			set, err := settingsService(ctx, cmd, cfg, agent.NewRegistry(cfg.Agents, agent.Options{}), m, svc)
+			set, err := settingsService(ctx, cmd, cfg, agent.NewRegistry(cfg.Agents, agent.Options{}), who, svc)
 			if err != nil {
 				return err
 			}
-			fn(ctx, svc.WithOps(p2pOps(ctx)), set, savedPath, keys)
+			fn(ctx, svc.WithOps(p2pOps(ctx, nil)), set, savedPath, keys)
 			return nil
 		},
 	}
@@ -730,7 +730,7 @@ func TestAnUndoneChangeKeepsOlderFiles(t *testing.T) {
 					writeConfig(t, filepath.Join(keys, f), "waiting "+f)
 				}
 				before := filesIn(t, keys+"/")
-				undo := p2pOps(ctx).Begin() // FinishJoin writes the pre-shared key and no setting
+				undo := p2pOps(ctx, nil).Begin() // FinishJoin writes the pre-shared key and no setting
 				writeConfig(t, filepath.Join(keys, "acme.psk"), "psk")
 				if err := undo("acme", func() error { return nil }); err != nil {
 					t.Fatal(err)

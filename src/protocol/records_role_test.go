@@ -52,7 +52,7 @@ func TestRecordKeepsNoAnswerOfARole(t *testing.T) {
 			for method, m := range roleCalls() {
 				rpc := catalogRpc(t, method)
 				claim := func() (*idemClaim, proto.Message, error) {
-					return g.claim(t.Context(), &visit{client: "c", key: method}, SurfaceREST, "", "", rpc, m[0])
+					return g.claim(t.Context(), g.identity(), &visit{client: "c", key: method}, SurfaceREST, "", "", rpc, m[0])
 				}
 				c, _, err := claim()
 				if c == nil || err != nil {
