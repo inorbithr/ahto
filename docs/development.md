@@ -69,7 +69,8 @@ glibc and musl alike, with no minimum glibc. DuckDB's prebuilt libraries call fo
 functions; `scripts/musl-shim.c` supplies them. The link sets an 8 MiB thread stack
 (`AHTO_STACK_SIZE`, in bytes) as musl's 128 KiB default is small, and the release links
 mimalloc (`AHTO_MALLOC_LIB`, `apk add mimalloc2-dev`) because musl's own malloc made a crawl 2.3
-times slower than glibc ([ADR 0008](../atlas/adr/0008-ahto-ships-as-one-binary.md)).
+times slower than glibc ([ADR 0008](../atlas/adr/0008-ahto-ships-as-one-binary.md)). For a test on memory, a Mac can build
+a Linux program itself ([study 0163](../atlas/studies/0163-a-linux-program-built-on-a-mac-for-tests.md)); it is never a release.
 Each build installs its own archive with `scripts/get.sh` in a clean machine and runs it: Alpine
 and Debian 12 for Linux, the macOS runner for macOS. A release published before this change
 (v0.1.5 and earlier) carries only raw files. Those clients keep working because the raw files
